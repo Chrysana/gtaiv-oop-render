@@ -25,8 +25,12 @@ today's proxy build), ready for run 1 below.
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
-`.\tools\test-proxy.ps1` passes. This isn't a git repository, so nothing is
-committed.
+`.\tools\test-proxy.ps1` passes.
+
+**Repository:** public at https://github.com/Chrysana/gtaiv-oop-render
+(branch `main`, MIT with the Commons Clause). When a step's state changes,
+update `docs/progress.json` and run `python -I tools\gen_progress.py`, so
+the README's progress card stays current.
 
 ## Next: two game runs (the game must be closed to switch)
 
