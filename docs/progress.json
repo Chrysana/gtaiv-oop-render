@@ -183,6 +183,10 @@
           "state": "todo"
         },
         {
+          "name": "beyond 60 fps: 120 fps and uncapped",
+          "state": "todo"
+        },
+        {
           "name": "FusionFix and SISCO compatibility",
           "state": "todo"
         },

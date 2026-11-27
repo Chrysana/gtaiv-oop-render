@@ -495,6 +495,14 @@ with the in-process path. Test with FusionFix and SISCO. SISCO sizes its
 budget from free address space, so coordinate with its author once there are
 results.
 
+- **Beyond 60 fps (late addition).** 60 fps is the target: the engine has
+  known oddities at higher frame rates. Players will still run at 120 fps or
+  uncapped, so test there too. At twice the frame rate the per-call cost and
+  every sync round trip count twice per second, so this is where the host's
+  overhead shows first. The bar is that the host adds no new problems at
+  those rates and stays close to in-process frame times. Engine quirks that
+  also happen in-process are out of scope.
+
 ## Open question: distribution (decide around milestone 3)
 
 The user wants to release this publicly, e.g. on Nexus Mods. How does it
