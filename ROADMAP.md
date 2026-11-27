@@ -288,7 +288,8 @@ tests the protocol before inter-process communication adds its own failures.
     happened in the 2a run too and is harmless at process exit, but the
     device wrapper then holds a dangling parent pointer. Totals are now
     also logged at IDirect3D9 release.
-- [x] **2b without verify** (2026-11-27, ~6 min). Sync calls per frame are
+- [x] **2b without verify** (2026-11-27, ~6 min, mostly a shootout standing
+      still rather than driving, so less streaming than usual). Sync calls per frame are
       down to **~590–850** (2a: ~900–2,100). The cache answered ~2 million
       calls in total, and 7.7 million more AddRef/Release matched DXVK. What's
       left per frame: surface `Release` 175–254, vertex-buffer `Lock` and
@@ -339,10 +340,34 @@ tests the protocol before inter-process communication adds its own failures.
       before and after the Reset.
       Only 4 calls can't be captured (patch draws, `GetDC`/`ReleaseDC`), and
       they're flagged if used.
-- [ ] 2c in the game: capture the startup and main menu
-      (`gta-mode.ps1 -Dev -Loopback -Capture`), then replay it. This is the
-      real test of the protocol: formats, lock patterns and object
-      lifetimes proxytest doesn't have.
+- [x] **2c in the game** (2026-11-27, run 3: verify + capture). The
+      capture hit its 4 GB cap after 1,300 frames (startup, Niko's
+      apartment, the street outside): 14.1 million records, 155k uploads,
+      0 missed calls. **It replays in the 64-bit replayer through DXVK 3.1.1
+      x64 with 0 errors**, and the dumped frames are the game's frames
+      (apartment interior, street with cars and pedestrians). The two
+      Presents that returned D3DERR_DEVICELOST in the game (fullscreen mode
+      changes before its Resets) are counted as expected, since the replay
+      runs windowed. Verify mode in the same run: 0 mismatches; surface
+      wrapper churn down from ~40k to 2 per 10 s; `GetRenderTarget` gone
+      from the unknown-state list (~23 unknown lookups a frame, from ~90).
+  - **Capture slowed the game to 2–6 fps.** It wasn't the disk (~9–15 MB/s
+    in the slow stretches). 2.3 GB of the 3 GB of uploads came from three
+    dynamic vertex buffers, refilled every frame, and the capture read the
+    locked memory back at Unlock. A benchmark against the game's DXVK:
+    dynamic default-pool buffers write at ~23 GB/s but **read at ~96 MB/s**
+    (DXVK maps them where the GPU reads them). Every other kind of buffer
+    and texture reads at ~28 GB/s. Fixed by staging: while capturing, Lock
+    on a dynamic default-pool buffer returns a normal-memory copy of the
+    buffer, and Unlock writes the locked range to the real one and records
+    it from the copy. Every write goes through a lock, so the copy holds
+    the buffer's contents (NOOVERWRITE stays correct). proxytest draws from
+    a DISCARD-then-NOOVERWRITE dynamic buffer and checks the pixels.
+    Milestone 4 needs the same thing: the game must never read from or
+    hold the real resource memory.
+  - Capture size: ~3.2 MB a frame on average here (median 1.7 MB, worst
+    63 MB, while streaming the apartment). The 4 GB cap holds ~20 s of
+    streaming-heavy play.
 
 ### 3. Out-of-process
 `RenderHost.exe` (x64) runs a shared-memory ring buffer with x64 DXVK. Goal:

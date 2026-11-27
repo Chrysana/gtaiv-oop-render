@@ -16,12 +16,14 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 2b: shadow state (`shadow.*`) | **Tested in game** (verify run, 2026-11-27): 0 mismatches. ~90 lookups/frame still find the state unknown (see below) |
 | 2b+: per-object caches (`cache.cpp`: GetDesc, GetSurfaceLevel & co.) | **Tested in game**: 0 mismatches, ~88 answers/frame checked |
 | Game-side reference counts, checked against DXVK (`wrappers.cpp`) | **Tested in game**: 0 mismatches over ~9 million AddRef/Release. Nothing deferred yet |
-| 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | Built 2026-11-27. proxytest's capture replays with 0 errors in a 64-bit process through DXVK 3.1.1 x64 (the render host's setup) and Windows' D3D9, and in a 32-bit one through the game's DXVK. **Not yet tested in game** |
+| 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | **Tested in game** (run 3): a 1,300-frame game capture replays in a 64-bit process through DXVK 3.1.1 x64 with 0 errors, and its frames match the game's. Capturing dynamic buffers is now staged (it dropped the game to 2–6 fps) |
+| **Milestone 2** | **Complete** |
 | 1c, 3–6 | Not started |
 
-**Game folder right now:** dev mode, loopback with capture
-(`-Dev -Loopback -Capture`), with the run-2 proxy build. Run 3's `-Dev ...`
-copies in the build with today's fixes.
+**Game folder right now:** dev mode, loopback with verify and capture
+(`-Dev -Loopback -Verify -Capture`), with the run-3 build (before the
+staging fix). Run `.\tools\gta-mode.ps1 -Normal` before playing for fun, or
+any `-Dev ...` to copy in the latest build.
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
@@ -62,52 +64,54 @@ ROADMAP.md under 2b:
   did record replays through DXVK x64 with 0 errors (1,800 shaders, both
   devices).
 
-## Next: run 3, verify + capture (the game must be closed to switch)
+## Run 3 (verify + capture): done, 2026-11-27
+
+Startup, Niko's apartment, the street outside. **0 mismatches.** The fixes
+work: surface wrapper churn fell from ~40,000 to 2 per 10 s, and unknown
+shadow lookups from ~90 to ~23 a frame (`GetSamplerState`, `GetTexture`:
+state blocks). The capture hit its 4 GB cap after 1,300 frames and **replays
+in the 64-bit replayer through DXVK x64 with 0 errors**; the dumped frames
+are the game's (apartment, street).
+
+While capturing, the game ran at 2–6 fps: the capture read back dynamic
+vertex buffers, whose memory reads at ~96 MB/s (writes: ~23 GB/s). Fixed by
+staging those locks in normal memory (ROADMAP.md, 2c). The frame rate came
+back to 60 the moment the capture stopped.
+
+## Optional: run 4, a short capture check
 
 ```powershell
-.\tools\gta-mode.ps1 -Dev -Loopback -Verify -Capture
+.\tools\gta-mode.ps1 -Dev -Loopback -Capture
 ```
 
-Load in, drive a few minutes, alt-tab once, quit from the menu. This checks
-today's fixes and records the capture in one go:
-- `mismatch:` lines: there should be none. The fixes change what the
-  shadow knows, so verify mode is the check that matters.
-- The `wrappers by kind` lines: `Surface (+N -N)` should drop from ~40,000
-  per 10 s to almost nothing, and `GetRenderTarget` should leave the
-  `state unknown:` list.
-- The capture records the first 3600 frames (about a minute) to
-  `captures\gtaiv.d3d9cap`, then stops by itself (`capture: stopped (frame
-  limit reached)`). Expect up to the 4 GB cap and some stutter while it
-  records. Any `capture: can't record ...` line names a missed call.
-- Then, with the game closed, Claude replays it:
-  ```powershell
-  build\x64\src\replay\RelWithDebInfo\replay.exe captures\gtaiv.d3d9cap --d3d9 dxvk-3.1.1\x64\d3d9.dll --dump 600 f600.bmp --dump 3000 f3000.bmp
-  ```
+A minute in the apartment and outside. The frame rate should stay near 60
+while recording, and the `capture:` report line should show a growing
+`locks staged` count. Not needed for the next work, which is all outside
+the game.
 
 Afterwards `.\tools\gta-mode.ps1 -Normal` to play without any of this.
 
 Optional, any time (elevated PowerShell): `.\tools\crash-dumps.ps1 -Enable`,
 so a crash leaves a dump in `crashdumps\`.
 
-## After the game runs
+## Next work (no game needed)
 
 1. Defer Release (the refcount check passed in game). Release returns the
    game-side count, and the real Release becomes a deferred command (the
-   handle is freed when the command runs). That removes ~150–200 sync calls
-   per frame.
+   handle is freed when the command runs). That removes ~200–280 sync calls
+   per frame (surface and texture `Release`).
 2. State-block-aware shadow: record what each block holds, so the 5 Applies
    a frame don't make sampler states and textures unknown (~25 lookups a
    frame).
-3. Fix whatever the capture replay finds (formats, lock patterns, missing
-   records). The capture format is the protocol milestone 3 will send live.
-4. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
+3. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
    should behave once DXVK lives in another process.
-5. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
+4. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
    and presents directly to the game's window. Its decoder is the
    replayer's (`decode.inc` + `replay.inc`). proxytest can drive it before
    the game does.
-6. Milestone 4: vertex-buffer Lock/Unlock (215–711 each per frame) through a
-   staging ring instead of a round trip.
+5. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
+   staging ring instead of a round trip. The capture's staging of dynamic
+   buffers is the first piece of it.
 
 ## Open questions and loose ends
 

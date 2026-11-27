@@ -6,12 +6,14 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <type_traits>
 #include <vector>
 
 namespace proxy::cap {
 
 bool g_on = false;
+bool g_hooks = false;
 
 namespace {
 
@@ -27,7 +29,7 @@ std::vector<uint8_t> g_out;  // records not yet written to the file
 size_t g_used = 0;
 
 struct Totals {
-    unsigned long long written = 0, records = 0, uploads = 0, uploadBytes = 0, missed = 0, frames = 0;
+    unsigned long long written = 0, records = 0, uploads = 0, uploadBytes = 0, missed = 0, frames = 0, staged = 0;
 };
 Totals g_total;
 std::set<std::string> g_missedNames;
@@ -77,6 +79,7 @@ struct LockInfo {
     const uint8_t* data = nullptr;
     // buffers
     UINT offset = 0, size = 0;
+    uint8_t* real = nullptr;    // staged: the real locked memory, written at Unlock
     // rects and boxes
     bool hasArea = false;
     RECT rect{};
@@ -85,6 +88,9 @@ struct LockInfo {
 };
 using LockKey = std::tuple<const WrapperCore*, UINT, UINT>;
 std::map<LockKey, std::vector<LockInfo>> g_locks;
+// Staged dynamic buffers: the buffer's contents in normal memory, per wrapper.
+std::unordered_map<const WrapperCore*, std::vector<uint8_t>> g_staged;
+unsigned long long g_stagedBytes = 0;
 
 constexpr DWORD kReplayableFlags = D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE | D3DLOCK_NO_DIRTY_UPDATE | D3DLOCK_NOSYSLOCK;
 
@@ -120,6 +126,21 @@ void lockBuffer(WrapperCore& c, Real* real, lb::UploadTarget target, UINT offset
     info.offset = offset;
     info.size = size ? size : (total > offset ? total - offset : 0);
     if (total && offset + info.size > total) info.size = total > offset ? total - offset : 0;
+    // Dynamic default-pool buffers: give the game the staging copy (see capture.h).
+    const DWORD usage = c.kind == Kind::VertexBuffer ? c.desc.vertexBuffer.Usage : c.desc.indexBuffer.Usage;
+    const D3DPOOL pool = c.kind == Kind::VertexBuffer ? c.desc.vertexBuffer.Pool : c.desc.indexBuffer.Pool;
+    if (c.descKnown && !info.skip && total && (usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_DEFAULT &&
+        offset + info.size <= total) {
+        std::vector<uint8_t>& copy = g_staged[&c];
+        if (copy.size() != total) {
+            copy.resize(total);  // zeros: the buffer has had no writes yet (the capture starts with the device)
+            g_stagedBytes += total;
+        }
+        info.real = static_cast<uint8_t*>(*data);
+        info.data = copy.data() + offset;
+        *data = copy.data() + offset;
+        ++g_total.staged;
+    }
     pushLock(c, 0, 0, info);
 }
 
@@ -221,6 +242,7 @@ void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD fla
         h.headerBytes = sizeof h;
         std::memcpy(grow(sizeof h), &h, sizeof h);
         g_on = true;
+        g_hooks = true;
         log("capture: recording to %s", narrow(g_path).c_str());
     }
     ++g_liveDevices;
@@ -240,9 +262,14 @@ void appendCommands(const uint8_t* data, size_t bytes)
 
 void onDestroy(const WrapperCore* core)
 {
-    if (!g_on) return;
+    if (!g_hooks) return;
     for (auto it = g_locks.begin(); it != g_locks.end();)
         it = std::get<0>(it->first) == core ? g_locks.erase(it) : std::next(it);
+    if (auto s = g_staged.find(core); s != g_staged.end()) {
+        g_stagedBytes -= s->second.size();
+        g_staged.erase(s);
+    }
+    if (!g_on) return;
     if (core->handle == 0 || core->handle == lb::kNoHandle) return;
     Record r(lb::Op::Cap_Destroy, core->handle, 0);
 }
@@ -288,9 +315,11 @@ std::string stats()
     if (!g_on && !g_finished) return {};
     char line[256];
     snprintf(line, sizeof line,
-             "capture%s: %llu frames, %.1f MB written, %llu records, %llu uploads (%.1f MB), %llu missed calls",
+             "capture%s: %llu frames, %.1f MB written, %llu records, %llu uploads (%.1f MB), %llu missed calls; "
+             "%llu locks staged (%zu dynamic buffers, %.1f MB)",
              g_on ? "" : " (stopped)", g_total.frames, g_total.written / 1048576.0, g_total.records,
-             g_total.uploads, g_total.uploadBytes / 1048576.0, g_total.missed);
+             g_total.uploads, g_total.uploadBytes / 1048576.0, g_total.missed, g_total.staged, g_staged.size(),
+             g_stagedBytes / 1048576.0);
     return line;
 }
 
@@ -423,12 +452,15 @@ void onLockBox(WrapperCore& c, IDirect3DVolume9* real, const D3DLOCKED_BOX* lbx,
 
 void onUnlock(WrapperCore& c, UINT face, UINT level)
 {
-    if (!g_on) return;
+    if (!g_hooks) return;
     auto it = g_locks.find({&c, face, level});
     if (it == g_locks.end() || it->second.empty()) return;  // locked before the capture started, or failed
     const LockInfo info = it->second.back();
     it->second.pop_back();
     if (it->second.empty()) g_locks.erase(it);
+    // A staged lock: the game wrote the copy; now the real buffer gets it (a fast write).
+    if (info.real) std::memcpy(info.real, info.data, info.size);
+    if (!g_on) return;
     if (info.missed) noteMissed(info.missed);
     if (info.skip || c.handle == lb::kNoHandle) return;
 

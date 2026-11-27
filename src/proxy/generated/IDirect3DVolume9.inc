@@ -79,6 +79,6 @@ public:
     HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetDesc(D3DVOLUME_DESC * pDesc) override;  // manual
     HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX * pLockedVolume, CONST D3DBOX* pBox, DWORD Flags) override
-    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); const HRESULT r_ = real_->LockBox(pLockedVolume, pBox, Flags); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_); } return r_; }
+    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); const HRESULT r_ = real_->LockBox(pLockedVolume, pBox, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE UnlockBox() override
-    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->UnlockBox(); }
+    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->UnlockBox(); }

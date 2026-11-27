@@ -182,9 +182,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT Level, IDirect3DVolume9** ppVolumeLevel) override;  // manual
     HRESULT STDMETHODCALLTYPE LockBox(UINT Level, D3DLOCKED_BOX* pLockedVolume, CONST D3DBOX* pBox, DWORD Flags) override
-    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); const HRESULT r_ = real_->LockBox(Level, pLockedVolume, pBox, Flags); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onLockBox(core_, real_, Level, pLockedVolume, pBox, Flags, r_); } return r_; }
+    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); const HRESULT r_ = real_->LockBox(Level, pLockedVolume, pBox, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockBox(core_, real_, Level, pLockedVolume, pBox, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE UnlockBox(UINT Level) override
-    { countCall(20); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(20); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onUnlock(core_, 0, Level); } return real_->UnlockBox(Level); }
+    { countCall(20); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(20); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, Level); } return real_->UnlockBox(Level); }
     HRESULT STDMETHODCALLTYPE AddDirtyBox(CONST D3DBOX* pDirtyBox) override  // deferred in loopback mode
     {
         countCall(21);

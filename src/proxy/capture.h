@@ -8,7 +8,14 @@
 //                      Present, Reset and the few others with side effects
 //                      (pure queries are left out)
 //   Lock/Unlock        a Cap_Upload* record at Unlock with the bytes the game
-//                      wrote (read-only locks are left out)
+//                      wrote (read-only locks are left out). Dynamic buffers
+//                      in the default pool are staged: their memory is ~250x
+//                      slower to read than to write (DXVK maps them where the
+//                      GPU reads them), so Lock hands the game a copy of the
+//                      buffer in normal memory instead, and Unlock writes the
+//                      locked range to the real buffer and records it from
+//                      the copy. Every write goes through a lock, so the copy
+//                      holds the buffer's contents, as NOOVERWRITE needs.
 //   wrapper destroyed  Cap_Destroy: the handle is gone (it may be reused)
 //   CreateDevice       Cap_CreateDevice, the first record
 //   anything else      Cap_Missed with the call's name: the capture is
@@ -37,7 +44,9 @@ struct WrapperCore;
 
 namespace proxy::cap {
 
-extern bool g_on;  // recording right now
+extern bool g_on;     // recording right now
+extern bool g_hooks;  // the Lock/Unlock hooks run: from the capture's start on, since a
+                      // staged lock may still be open when the capture stops
 
 void configure();  // from lb::init(): reads the settings (loopback mode only)
 // From CreateDevice: opens the file on the first device, then records the device.

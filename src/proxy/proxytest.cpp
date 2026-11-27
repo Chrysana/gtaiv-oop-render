@@ -345,6 +345,49 @@ int wmain(int argc, wchar_t** argv)
         release(sys);
         std::printf("      pixels: inside the triangle %06lX (want FF0000), outside %06lX (want 204060)\n", inside, outside);
         CHECK(inside == 0xFF0000 && outside == 0x204060, "Clear + DrawPrimitiveUP produce the expected pixels");
+
+        // A dynamic vertex buffer, filled the way games stream geometry: a
+        // DISCARD lock for the first triangle, then a NOOVERWRITE lock after
+        // it for the second. (While capturing, these locks are staged.)
+        IDirect3DVertexBuffer9* dyn = nullptr;
+        dev->CreateVertexBuffer(64 * sizeof(Vertex), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT,
+                                &dyn, nullptr);
+        bool locked = false;
+        if (dyn) {
+            void* p = nullptr;
+            const Vertex green[3] = {{256, 256, 0.5f, 1, 0xFF00FF00}, {130, 256, 0.5f, 1, 0xFF00FF00}, {256, 130, 0.5f, 1, 0xFF00FF00}};
+            const Vertex blue[3] = {{0, 256, 0.5f, 1, 0xFF0000FF}, {0, 130, 0.5f, 1, 0xFF0000FF}, {126, 256, 0.5f, 1, 0xFF0000FF}};
+            if (SUCCEEDED(dyn->Lock(0, 0, &p, D3DLOCK_DISCARD))) {
+                std::memcpy(p, green, sizeof green);
+                dyn->Unlock();
+                if (SUCCEEDED(dyn->Lock(sizeof green, sizeof blue, &p, D3DLOCK_NOOVERWRITE))) {
+                    std::memcpy(p, blue, sizeof blue);
+                    dyn->Unlock();
+                    locked = true;
+                }
+            }
+        }
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+        dev->BeginScene();
+        dev->SetStreamSource(0, dyn, 0, sizeof(Vertex));
+        dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 2);
+        dev->EndScene();
+        dev->SetStreamSource(0, nullptr, 0, 0);
+        DWORD g = 0, b = 0, o = 0;
+        dev->CreateOffscreenPlainSurface(256, 256, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr);
+        if (sys && SUCCEEDED(dev->GetRenderTargetData(rtSurf, sys)) && SUCCEEDED(sys->LockRect(&px, nullptr, D3DLOCK_READONLY))) {
+            auto pixel = [&](int x, int y) { return static_cast<const DWORD*>(px.pBits)[y * (px.Pitch / 4) + x] & 0xFFFFFF; };
+            g = pixel(245, 245);
+            b = pixel(10, 245);
+            o = pixel(128, 20);
+            sys->UnlockRect();
+        }
+        release(sys);
+        release(dyn);
+        std::printf("      pixels: DISCARD triangle %06lX (want 00FF00), NOOVERWRITE triangle %06lX (want 0000FF), "
+                    "elsewhere %06lX (want 204060)\n", g, b, o);
+        CHECK(locked && g == 0x00FF00 && b == 0x0000FF && o == 0x204060,
+              "a dynamic vertex buffer filled with DISCARD then NOOVERWRITE draws the expected pixels");
         dev->SetRenderState(D3DRS_ZENABLE, TRUE);
         dev->SetRenderTarget(0, bb1);
     }

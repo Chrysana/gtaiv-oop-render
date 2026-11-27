@@ -182,9 +182,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT Level, IDirect3DSurface9** ppSurfaceLevel) override;  // manual
     HRESULT STDMETHODCALLTYPE LockRect(UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override
-    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); const HRESULT r_ = real_->LockRect(Level, pLockedRect, pRect, Flags); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onLockRect(core_, real_, Level, pLockedRect, pRect, Flags, r_); } return r_; }
+    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); const HRESULT r_ = real_->LockRect(Level, pLockedRect, pRect, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockRect(core_, real_, Level, pLockedRect, pRect, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE UnlockRect(UINT Level) override
-    { countCall(20); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(20); if (proxy::cap::g_on && sync_.active()) { proxy::cap::onUnlock(core_, 0, Level); } return real_->UnlockRect(Level); }
+    { countCall(20); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(20); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, Level); } return real_->UnlockRect(Level); }
     HRESULT STDMETHODCALLTYPE AddDirtyRect(CONST RECT* pDirtyRect) override  // deferred in loopback mode
     {
         countCall(21);

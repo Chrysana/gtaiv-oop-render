@@ -47,7 +47,7 @@ std::vector<IUnknown*> g_objects;  // handle -> object; one reference held per h
 
 struct Errors {
     unsigned long long resultMismatch = 0, stale = 0, bindMismatch = 0, deferredFailed = 0, uploadFailed = 0,
-                       missed = 0, malformed = 0;
+                       missed = 0, malformed = 0, deviceLost = 0;
     unsigned long long total() const
     {
         return resultMismatch + stale + bindMismatch + deferredFailed + uploadFailed + malformed;
@@ -140,6 +140,13 @@ public:
     void result(Op op, uint32_t want, HRESULT got)
     {
         if (SUCCEEDED(static_cast<HRESULT>(want)) == SUCCEEDED(got)) return;
+        // The game lost its fullscreen device (a mode change, alt-tab); the
+        // replay is windowed and doesn't. Counted, but not an error.
+        if (SUCCEEDED(got) && (static_cast<HRESULT>(want) == D3DERR_DEVICELOST ||
+                               static_cast<HRESULT>(want) == D3DERR_DEVICENOTRESET)) {
+            ++g_err.deviceLost;
+            return;
+        }
         ++g_err.resultMismatch;
         ++g_failedByOp[opName(op)];
         report("result mismatch: %s: captured 0x%08X, replay 0x%08lX", opName(op), want,
@@ -639,6 +646,8 @@ int wmain(int argc, wchar_t** argv)
     std::printf("replayed %llu records, %llu frames in %.2f s (%.1f MB)\n", records, frames, seconds,
                 static_cast<double>(p - base) / 1048576.0);
     std::printf("objects still bound at the end: %zu\n", live);
+    if (g_err.deviceLost)
+        std::printf("the game lost its device %llu times (not an error: the replay is windowed)\n", g_err.deviceLost);
     std::printf("errors: %llu result mismatches, %llu stale handles, %llu binding mismatches, %llu deferred failures, "
                 "%llu failed uploads, %llu malformed; %llu calls the capture missed\n",
                 g_err.resultMismatch, g_err.stale, g_err.bindMismatch, g_err.deferredFailed, g_err.uploadFailed,

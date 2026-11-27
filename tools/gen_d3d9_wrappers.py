@@ -567,12 +567,13 @@ def generate(iface, methods, manual, wrapped, base_of, loopback, ops, decode, ti
         else:
             hook_stmt = f"if (sync_.active()) {{ {hook} }} " if hook else ""
             on = "if (proxy::cap::g_on && sync_.active()) "
+            hooks_on = "if (proxy::cap::g_hooks && sync_.active()) "  # staged locks can outlive the capture
             pre, post = "", ""
             if (iface, name) in CAPTURE_PRE_HOOKS:
-                pre = f"{on}{{ {CAPTURE_PRE_HOOKS[(iface, name)]} }} "
+                pre = f"{hooks_on}{{ {CAPTURE_PRE_HOOKS[(iface, name)]} }} "
                 used_capture_hooks.add((iface, name))
             if (iface, name) in CAPTURE_POST_HOOKS:
-                post = f"{on}{{ {CAPTURE_POST_HOOKS[(iface, name)]} }}"
+                post = f"{hooks_on}{{ {CAPTURE_POST_HOOKS[(iface, name)]} }}"
                 used_capture_hooks.add((iface, name))
             if captured:
                 arg_names = ", ".join(["proxyHandle()"] + [a for _, a in args] + ["static_cast<uint32_t>(r_)"])
