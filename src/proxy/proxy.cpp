@@ -416,6 +416,7 @@ void Device9Proxy::report(double seconds)
     log("  wrappers by kind (live, +created -destroyed this interval): %s", wrapperStats().c_str());
     if (lb::g_enabled) {
         log("  %s", lb::stats(frames).c_str());
+        if (const std::string s = staging::stats(frames); !s.empty()) log("  %s", s.c_str());
         log("  %s", lb::shadowStats(frames).c_str());
         log("  %s", cacheStats(frames).c_str());
         log("  %s", refcountStats().c_str());

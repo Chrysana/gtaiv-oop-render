@@ -4,6 +4,9 @@
 //   GetDesc            surfaces, volumes, vertex and index buffers: the
 //                      description is read when the wrapper is created
 //                      (wrappers.cpp, fillCaches).
+//   GetLevelDesc       textures, cube textures and volume textures: level 0's
+//                      description is read when the wrapper is created; the
+//                      others are computed from it (sizes halved per level).
 //   GetSurfaceLevel    textures, cube textures and volume textures: the level
 //   GetCubeMapSurface  wrapper is remembered the first time the device returns
 //   GetVolumeLevel     it. Levels share their texture's lifetime, so the
@@ -15,6 +18,7 @@
 
 #include "proxy.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 
@@ -165,6 +169,63 @@ HRESULT STDMETHODCALLTYPE IndexBufferProxy::GetDesc(D3DINDEXBUFFER_DESC* out)
     countCall(kIdx_GetDesc);
     return answerDesc<IndexBufferProxy>(kIdx_GetDesc, core_, core_.desc.indexBuffer, out,
                                         [&] { return real_->GetDesc(out); });
+}
+
+// ---- GetLevelDesc ----------------------------------------------------------------------
+// Level 0's description is read when the texture's wrapper is created; a
+// level's is the same with each size halved per level, down to 1.
+
+namespace {
+
+D3DSURFACE_DESC levelDesc(const D3DSURFACE_DESC& top, UINT level)
+{
+    D3DSURFACE_DESC d = top;
+    d.Width = std::max(1u, top.Width >> level);
+    d.Height = std::max(1u, top.Height >> level);
+    return d;
+}
+
+D3DVOLUME_DESC levelDesc(const D3DVOLUME_DESC& top, UINT level)
+{
+    D3DVOLUME_DESC d = top;
+    d.Width = std::max(1u, top.Width >> level);
+    d.Height = std::max(1u, top.Height >> level);
+    d.Depth = std::max(1u, top.Depth >> level);
+    return d;
+}
+
+// levels: the texture's level count. An out-of-range level goes to the device (it fails there).
+template <class W, class Desc, class Real>
+HRESULT answerLevelDesc(int idx, const WrapperCore& c, const Desc& top, UINT levels, UINT level, Desc* out, Real real)
+{
+    if (!lb::g_enabled) return real();
+    if (level < levels) return answerDesc<W>(idx, c, levelDesc(top, level), out, real);
+    lb::SyncScope sync;
+    W::countSync(idx);
+    return real();
+}
+
+}  // namespace
+
+HRESULT STDMETHODCALLTYPE TextureProxy::GetLevelDesc(UINT level, D3DSURFACE_DESC* out)
+{
+    countCall(kIdx_GetLevelDesc);
+    return answerLevelDesc<TextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.surface, core_.levelSlots, level, out,
+                                         [&] { return real_->GetLevelDesc(level, out); });
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureProxy::GetLevelDesc(UINT level, D3DSURFACE_DESC* out)
+{
+    countCall(kIdx_GetLevelDesc);
+    return answerLevelDesc<CubeTextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.surface, core_.levelSlots / 6, level,
+                                             out, [&] { return real_->GetLevelDesc(level, out); });
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureProxy::GetLevelDesc(UINT level, D3DVOLUME_DESC* out)
+{
+    countCall(kIdx_GetLevelDesc);
+    return answerLevelDesc<VolumeTextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.volume, core_.levelSlots, level,
+                                               out, [&] { return real_->GetLevelDesc(level, out); });
 }
 
 // ---- levels ---------------------------------------------------------------------------

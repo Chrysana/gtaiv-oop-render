@@ -77,9 +77,9 @@ SHADOW_POST_HOOKS = {
 # QueryInterface and Release are generated for these.
 WRAPPED = {
     "IDirect3DSwapChain9": ("SwapChainProxy", {"Present"}),
-    "IDirect3DTexture9": ("TextureProxy", {"GetSurfaceLevel"}),
-    "IDirect3DCubeTexture9": ("CubeTextureProxy", {"GetCubeMapSurface"}),
-    "IDirect3DVolumeTexture9": ("VolumeTextureProxy", {"GetVolumeLevel"}),
+    "IDirect3DTexture9": ("TextureProxy", {"GetSurfaceLevel", "GetLevelDesc"}),
+    "IDirect3DCubeTexture9": ("CubeTextureProxy", {"GetCubeMapSurface", "GetLevelDesc"}),
+    "IDirect3DVolumeTexture9": ("VolumeTextureProxy", {"GetVolumeLevel", "GetLevelDesc"}),
     "IDirect3DVertexBuffer9": ("VertexBufferProxy", {"GetDesc"}),
     "IDirect3DIndexBuffer9": ("IndexBufferProxy", {"GetDesc"}),
     "IDirect3DSurface9": ("SurfaceProxy", {"GetContainer", "GetDesc"}),
@@ -92,9 +92,10 @@ WRAPPED = {
 }
 
 # Methods answered on the game side in loopback mode because their result never
-# changes for a given object (cache.cpp): a texture's level surfaces, and the
-# descriptions of surfaces, volumes and buffers. Hand-written ("manual") above.
-CACHED_GETTERS = {"GetSurfaceLevel", "GetCubeMapSurface", "GetVolumeLevel", "GetDesc"}
+# changes for a given object (cache.cpp): a texture's level surfaces and level
+# descriptions, and the descriptions of surfaces, volumes and buffers.
+# Hand-written ("manual") above.
+CACHED_GETTERS = {"GetSurfaceLevel", "GetCubeMapSurface", "GetVolumeLevel", "GetDesc", "GetLevelDesc"}
 
 # Interface pointer types that are unwrapped going in / wrapped coming out.
 UNWRAP_TYPES = set(WRAPPED) | {"IDirect3DBaseTexture9", "IDirect3DResource9"}
@@ -177,13 +178,25 @@ CAPTURE_PRE_HOOKS = {  # before the real call
 #   Ref_AddRef, Ref_Release  a game-side AddRef/Release, with the count the game
 #                            was told (the decoder checks it against the real one)
 #   FreeHandle               the game side destroyed the wrapper: the handle is free
-PROTOCOL_OPS = ["Ref_AddRef", "Ref_Release", "FreeHandle"]
+#   UploadBuffer             bytes the game wrote into a staged buffer lock (staging.h)
+PROTOCOL_OPS = ["Ref_AddRef", "Ref_Release", "FreeHandle", "UploadBuffer"]
+# Sync calls that may be answered on the game side first (loopback mode): the
+# statement runs before the flush and returns if it handled the call.
+_STAGE_LOCK = "if (proxy::staging::lock(core_, OffsetToLock, SizeToLock, ppbData, Flags)) return D3D_OK;"
+_STAGE_UNLOCK = "if (proxy::staging::unlock(core_)) return D3D_OK;"
+FAST_PATHS = {
+    ("IDirect3DVertexBuffer9", "Lock"): _STAGE_LOCK,
+    ("IDirect3DIndexBuffer9", "Lock"): _STAGE_LOCK,
+    ("IDirect3DVertexBuffer9", "Unlock"): _STAGE_UNLOCK,
+    ("IDirect3DIndexBuffer9", "Unlock"): _STAGE_UNLOCK,
+}
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",
                "Cap_Missed", "Cap_DeferredFailed"]
 
 used_hooks = set()  # filled by generate(); every SHADOW_HOOKS entry must be used
 used_capture_hooks = set()
+used_fast_paths = set()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "src", "proxy", "generated")
@@ -597,7 +610,11 @@ def generate(iface, methods, manual, wrapped, base_of, loopback, ops, decode, ti
             if (iface, name) in SHADOW_POST_HOOKS:
                 post = f"if (sync_.active()) {{ {SHADOW_POST_HOOKS[(iface, name)]} }} {post}"
                 used_hooks.add((iface, name))
-            out += [sig, f"    {{ countCall({i}); proxy::lb::SyncScope sync_; if (sync_.active()) countSync({i}); "
+            fast = ""
+            if (iface, name) in FAST_PATHS:
+                fast = FAST_PATHS[(iface, name)] + " "
+                used_fast_paths.add((iface, name))
+            out += [sig, f"    {{ countCall({i}); {fast}proxy::lb::SyncScope sync_; if (sync_.active()) countSync({i}); "
                          f"{hook_stmt}{pre}{direct_call(ret, name, args, iface, post)} }}"]
             tiers["sync"].append(f"{iface}::{name}")
         if hook and name in manual:
@@ -657,6 +674,8 @@ def main():
     unused_shadow = (set(SHADOW_HOOKS) | set(SHADOW_POST_HOOKS)) - used_hooks
     if unused_shadow:
         sys.exit(f"shadow hooks for methods that don't exist or aren't generated: {sorted(unused_shadow)}")
+    if set(FAST_PATHS) - used_fast_paths:
+        sys.exit(f"fast paths for methods that aren't generated as sync: {sorted(set(FAST_PATHS) - used_fast_paths)}")
     print(f"loopback: {len(tiers['deferred'])} deferred methods, {len(tiers['shadow'])} shadow, {len(tiers['cached'])} cached, "
           f"{len(tiers['sync'])} sync, {len(used_hooks)} shadow hooks -> ops.inc, decode.inc, loopback_tiers.txt")
     write("kinds.inc", banner + "".join(f"PROXY_KIND({kind_name(i)})\n" for i in WRAPPED))

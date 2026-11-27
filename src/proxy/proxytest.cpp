@@ -179,6 +179,23 @@ int wmain(int argc, wchar_t** argv)
     lvl0a->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&texContainer));
     CHECK(texContainer == tex, "Surface::GetContainer(texture) returns the texture wrapper");
     release(texContainer);
+    // Level descriptions (loopback: computed from level 0's, cache.cpp).
+    {
+        D3DSURFACE_DESC d2{}, d6{};
+        const HRESULT h2 = tex->GetLevelDesc(2, &d2), h6 = tex->GetLevelDesc(6, &d6);
+        D3DSURFACE_DESC bad{};
+        const HRESULT h7 = tex->GetLevelDesc(7, &bad);  // a 64x64 chain has levels 0-6
+        CHECK(SUCCEEDED(h2) && d2.Width == 16 && d2.Height == 16 && d2.Format == D3DFMT_A8R8G8B8 &&
+                  d2.Pool == D3DPOOL_MANAGED && SUCCEEDED(h6) && d6.Width == 1 && d6.Height == 1 && FAILED(h7),
+              "Texture::GetLevelDesc: 16x16 at level 2, 1x1 at level 6, level 7 fails");
+        IDirect3DCubeTexture9* cube = nullptr;
+        D3DSURFACE_DESC c1{};
+        if (SUCCEEDED(dev->CreateCubeTexture(32, 0, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &cube, nullptr)))
+            cube->GetLevelDesc(3, &c1);
+        CHECK(cube && c1.Width == 4 && c1.Height == 4 && c1.Format == D3DFMT_DXT1,
+              "CubeTexture::GetLevelDesc: a DXT1 cube's level 3 is 4x4");
+        release(cube);
+    }
     D3DLOCKED_RECT lr{};
     hr = tex->LockRect(0, &lr, nullptr, 0);
     if (SUCCEEDED(hr)) {
@@ -423,6 +440,50 @@ int wmain(int argc, wchar_t** argv)
                     "elsewhere %06lX (want 204060)\n", g, b, o);
         CHECK(locked && g == 0x00FF00 && b == 0x0000FF && o == 0x204060,
               "a dynamic vertex buffer filled with DISCARD then NOOVERWRITE draws the expected pixels");
+
+        // Whole-buffer locks that write a little: in loopback mode only the
+        // written pages travel (staging.cpp). A 64 KB buffer, locked whole
+        // twice: first a triangle at the start, then one 40 KB in. Both must
+        // draw, so the second upload mustn't touch the first page.
+        IDirect3DVertexBuffer9* big = nullptr;
+        constexpr UINT kFar = 40000 / sizeof(Vertex);  // a vertex index well past the first pages
+        dev->CreateVertexBuffer(65536, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &big, nullptr);
+        bool bigLocked = false;
+        if (big) {
+            void* p = nullptr;
+            const Vertex near_[3] = {{256, 256, 0.5f, 1, 0xFFFF00FF}, {130, 256, 0.5f, 1, 0xFFFF00FF}, {256, 130, 0.5f, 1, 0xFFFF00FF}};
+            const Vertex far_[3] = {{0, 256, 0.5f, 1, 0xFF00FFFF}, {0, 130, 0.5f, 1, 0xFF00FFFF}, {126, 256, 0.5f, 1, 0xFF00FFFF}};
+            if (SUCCEEDED(big->Lock(0, 0, &p, D3DLOCK_DISCARD))) {
+                std::memcpy(p, near_, sizeof near_);
+                big->Unlock();
+                if (SUCCEEDED(big->Lock(0, 0, &p, D3DLOCK_NOOVERWRITE))) {
+                    std::memcpy(static_cast<Vertex*>(p) + kFar, far_, sizeof far_);
+                    big->Unlock();
+                    bigLocked = true;
+                }
+            }
+        }
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+        dev->BeginScene();
+        dev->SetStreamSource(0, big, 0, sizeof(Vertex));
+        dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1);
+        dev->DrawPrimitive(D3DPT_TRIANGLELIST, kFar, 1);
+        dev->EndScene();
+        dev->SetStreamSource(0, nullptr, 0, 0);
+        DWORD nearPx = 0, farPx = 0;
+        dev->CreateOffscreenPlainSurface(256, 256, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr);
+        if (sys && SUCCEEDED(dev->GetRenderTargetData(rtSurf, sys)) && SUCCEEDED(sys->LockRect(&px, nullptr, D3DLOCK_READONLY))) {
+            auto pixel = [&](int x, int y) { return static_cast<const DWORD*>(px.pBits)[y * (px.Pitch / 4) + x] & 0xFFFFFF; };
+            nearPx = pixel(245, 245);
+            farPx = pixel(10, 245);
+            sys->UnlockRect();
+        }
+        release(sys);
+        release(big);
+        std::printf("      pixels: whole-buffer locks, first page %06lX (want FF00FF), 40 KB in %06lX (want 00FFFF)\n",
+                    nearPx, farPx);
+        CHECK(bigLocked && nearPx == 0xFF00FF && farPx == 0x00FFFF,
+              "whole-buffer locks that write a little: both writes reach the buffer");
 
         // Releases while queued commands still use the object. In loopback
         // mode Release is answered from the game-side count and the real one

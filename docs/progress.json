@@ -116,7 +116,11 @@
           "state": "done"
         },
         {
-          "name": "round trips for sync calls",
+          "name": "buffer locks without round trips",
+          "state": "done"
+        },
+        {
+          "name": "round trips for the remaining sync calls",
           "state": "todo"
         },
         {

@@ -74,9 +74,23 @@ void fillCaches(WrapperCore& c, IDirect3DSurface9* r) { c.descKnown = SUCCEEDED(
 void fillCaches(WrapperCore& c, IDirect3DVolume9* r) { c.descKnown = SUCCEEDED(r->GetDesc(&c.desc.volume)); }
 void fillCaches(WrapperCore& c, IDirect3DVertexBuffer9* r) { c.descKnown = SUCCEEDED(r->GetDesc(&c.desc.vertexBuffer)); }
 void fillCaches(WrapperCore& c, IDirect3DIndexBuffer9* r) { c.descKnown = SUCCEEDED(r->GetDesc(&c.desc.indexBuffer)); }
-void fillCaches(WrapperCore& c, IDirect3DTexture9* r) { c.levelSlots = r->GetLevelCount(); }
-void fillCaches(WrapperCore& c, IDirect3DVolumeTexture9* r) { c.levelSlots = r->GetLevelCount(); }
-void fillCaches(WrapperCore& c, IDirect3DCubeTexture9* r) { c.levelSlots = 6 * r->GetLevelCount(); }
+// Textures: the level count, and level 0's description (the other levels'
+// are computed from it, cache.cpp).
+void fillCaches(WrapperCore& c, IDirect3DTexture9* r)
+{
+    c.levelSlots = r->GetLevelCount();
+    c.descKnown = SUCCEEDED(r->GetLevelDesc(0, &c.desc.surface));
+}
+void fillCaches(WrapperCore& c, IDirect3DVolumeTexture9* r)
+{
+    c.levelSlots = r->GetLevelCount();
+    c.descKnown = SUCCEEDED(r->GetLevelDesc(0, &c.desc.volume));
+}
+void fillCaches(WrapperCore& c, IDirect3DCubeTexture9* r)
+{
+    c.levelSlots = 6 * r->GetLevelCount();
+    c.descKnown = SUCCEEDED(r->GetLevelDesc(0, &c.desc.surface));
+}
 template <class I>
 void fillCaches(WrapperCore&, I*)
 {
@@ -119,6 +133,7 @@ void destroyTreeLocked(WrapperCore* c, Freed& freed)
     if (it != g_map.end() && it->second == c) g_map.erase(it);
     if (lb::g_enabled && c->device) c->device->shadow().forget(c);
     cap::onDestroy(c);
+    staging::onDestroy(c);
     if (lb::g_enabled && c->handle != lb::kNoHandle) freed.push_back(c->handle);
     countDestroyed(c->kind);
     c->destroy(c);
@@ -426,6 +441,7 @@ void purgeDevice(Device9Proxy* device)
         g_map.erase(c->real);
         if (lb::g_enabled) device->shadow().forget(c);
         cap::onDestroy(c);
+        staging::onDestroy(c);
         if (lb::g_enabled && c->handle != lb::kNoHandle) freed.push_back(c->handle);
         c->parent = c->firstChild = c->nextSibling = nullptr;
         countDestroyed(c->kind);

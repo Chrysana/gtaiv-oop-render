@@ -9,13 +9,11 @@
 //                      (pure queries are left out)
 //   Lock/Unlock        a Cap_Upload* record at Unlock with the bytes the game
 //                      wrote (read-only locks are left out). Dynamic buffers
-//                      in the default pool are staged: their memory is ~250x
-//                      slower to read than to write (DXVK maps them where the
-//                      GPU reads them), so Lock hands the game a copy of the
-//                      buffer in normal memory instead, and Unlock writes the
-//                      locked range to the real buffer and records it from
-//                      the copy. Every write goes through a lock, so the copy
-//                      holds the buffer's contents, as NOOVERWRITE needs.
+//                      in the default pool don't get here: their locks are
+//                      answered on the game side (staging.h), and Unlock is
+//                      an UploadBuffer command, part of the deferred calls.
+//                      (Their memory is also ~250x slower to read than to
+//                      write: DXVK maps them where the GPU reads them.)
 //   wrapper destroyed  a FreeHandle command, part of the deferred calls: the
 //                      handle is gone (it may be reused)
 //   device destroyed   Cap_Destroy with the device's handle

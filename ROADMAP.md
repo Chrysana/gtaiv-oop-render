@@ -517,6 +517,37 @@ the main menu renders.
   2. **The host answers.** Sync calls become round trips: the host runs the
      call and sends the result back on a second ring. Lock data already
      travels as upload records. Until then, the game's own DXVK answers.
+     Run 7 showed what the round trips are in steady play: ~880 of ~890
+     sync calls a frame are vertex-buffer Lock/Unlock. About 98% of the
+     uploads go to 7 dynamic buffers of 2.2 MB in all. So first:
+     - **2a, buffer locks without round trips** (`staging.cpp`, built
+       2026-11-27). Dynamic default-pool buffer locks are answered on the
+       game side from a copy in normal memory, and Unlock becomes an
+       `UploadBuffer` command in the stream, which the loopback decoder
+       and the host both execute. This replaces the capture's own staging.
+       Step 3 needs it anyway: by then there's no DXVK in the game to lock.
+       Run 8: sync calls per frame went from ~890 to a median of 38, and
+       the host had 0 errors. But GTA IV sometimes locks a whole 1.5 MB
+       dynamic buffer hundreds of times a frame to write a little of it,
+       and sending the whole range made ~100 MB a frame. So the copies are
+       write-watched memory (`MEM_WRITE_WATCH` + `GetWriteWatch`), and
+       Unlock sends only the 4 KB pages that were written.
+     - **2b, the reply channel** for the ~10 a frame that remain: creates,
+       `GetBackBuffer`, query `GetData`, `Present`, `GetFVF`, texture
+       `LockRect`. Some can go too: creates can be optimistic (the game
+       gets a handle at once; a failure shows up later), and
+       `GetBackBuffer` and `GetFVF` can be answered on the game side.
+       - Done first (built 2026-11-27): texture `GetLevelDesc` is answered
+         from level 0's description, with each size halved per level
+         (run 8 had spikes of 263 a frame). `GetFVF` after
+         `SetVertexDeclaration` is learned once per declaration, since
+         DXVK fixes it when the declaration is created. `GetBackBuffer`
+         stays sync for now (once a frame): back buffers are replaced on
+         `Reset`, so a cache needs care for little gain.
+       - Next: the reply channel itself. The host runs the request and
+         replies (result and outputs) on a second ring. While the game's
+         DXVK still renders, the game checks each reply against its own
+         answer, and the log shows round-trip times.
   3. **The host presents** into the game's window (direct mode, from the
      prototype), and the game's DXVK stops rendering.
   4. **No DXVK in the game.** The IDirect3D9 queries (adapters, caps,

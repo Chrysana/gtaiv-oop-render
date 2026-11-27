@@ -167,8 +167,7 @@ public:
         }
         real_->GenerateMipSubLevels();
     }
-    HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT Level, D3DSURFACE_DESC * pDesc) override
-    { countCall(17); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(17); return real_->GetLevelDesc(Level, pDesc); }
+    HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT Level, D3DSURFACE_DESC * pDesc) override;  // manual
     static void capture_GetSurfaceLevel(uint32_t h_, UINT Level, IDirect3DSurface9** ppSurfaceLevel, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {

@@ -86,8 +86,11 @@ shadow: IDirect3DDevice9::GetVertexShader
 shadow: IDirect3DDevice9::GetStreamSource
 shadow: IDirect3DDevice9::GetIndices
 shadow: IDirect3DDevice9::GetPixelShader
+cached: IDirect3DTexture9::GetLevelDesc
 cached: IDirect3DTexture9::GetSurfaceLevel
+cached: IDirect3DCubeTexture9::GetLevelDesc
 cached: IDirect3DCubeTexture9::GetCubeMapSurface
+cached: IDirect3DVolumeTexture9::GetLevelDesc
 cached: IDirect3DVolumeTexture9::GetVolumeLevel
 cached: IDirect3DVertexBuffer9::GetDesc
 cached: IDirect3DIndexBuffer9::GetDesc
@@ -158,7 +161,6 @@ sync: IDirect3DTexture9::SetLOD
 sync: IDirect3DTexture9::GetLOD
 sync: IDirect3DTexture9::GetLevelCount
 sync: IDirect3DTexture9::GetAutoGenFilterType
-sync: IDirect3DTexture9::GetLevelDesc
 sync: IDirect3DTexture9::LockRect
 sync: IDirect3DTexture9::UnlockRect
 sync: IDirect3DCubeTexture9::GetDevice
@@ -172,7 +174,6 @@ sync: IDirect3DCubeTexture9::SetLOD
 sync: IDirect3DCubeTexture9::GetLOD
 sync: IDirect3DCubeTexture9::GetLevelCount
 sync: IDirect3DCubeTexture9::GetAutoGenFilterType
-sync: IDirect3DCubeTexture9::GetLevelDesc
 sync: IDirect3DCubeTexture9::LockRect
 sync: IDirect3DCubeTexture9::UnlockRect
 sync: IDirect3DVolumeTexture9::GetDevice
@@ -186,7 +187,6 @@ sync: IDirect3DVolumeTexture9::SetLOD
 sync: IDirect3DVolumeTexture9::GetLOD
 sync: IDirect3DVolumeTexture9::GetLevelCount
 sync: IDirect3DVolumeTexture9::GetAutoGenFilterType
-sync: IDirect3DVolumeTexture9::GetLevelDesc
 sync: IDirect3DVolumeTexture9::LockBox
 sync: IDirect3DVolumeTexture9::UnlockBox
 sync: IDirect3DVertexBuffer9::GetDevice

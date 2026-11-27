@@ -167,8 +167,7 @@ public:
         }
         real_->GenerateMipSubLevels();
     }
-    HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT Level, D3DVOLUME_DESC * pDesc) override
-    { countCall(17); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(17); return real_->GetLevelDesc(Level, pDesc); }
+    HRESULT STDMETHODCALLTYPE GetLevelDesc(UINT Level, D3DVOLUME_DESC * pDesc) override;  // manual
     static void capture_GetVolumeLevel(uint32_t h_, UINT Level, IDirect3DVolume9** ppVolumeLevel, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {

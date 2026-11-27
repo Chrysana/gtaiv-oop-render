@@ -23,6 +23,8 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 1c: DXVK interop (`interop.cpp`) | **Done** (runs 5 and 6): SISCO only checks that the query succeeds. With the proxy's own answer (`Interop=stub`, no Vulkan in the game), SISCO sees DXVK and behaves exactly as with the real interface |
 | **Milestone 1** | **Complete** |
 | 3, step 1: the live mirror (`host.cpp`, `ring.h`, `src/host`) | **Tested in game** (run 7): `RenderHost.exe` mirrored 9 minutes of play live through x64 DXVK, 31,832 frames, **0 errors**, at 60 fps and 15–45% busy. Its dumped frames are the game's |
+| 3, step 2a: buffer locks without round trips (`staging.cpp`) | **Tested in game** (runs 8, 8b): sync calls per frame ~890 → median 8, a steady 60 fps, no ring waits, host 0 errors. The copies are write-watched, so only written pages travel. Run 8's heavy scene (whole-buffer locks, ~100 MB a frame before the fix) hasn't been replayed since the fix |
+| 3, step 2b (first part): `GetLevelDesc` and `GetFVF` on the game side | **Tested in game** (run 9, verify): 0 mismatches over 1.35 million cached answers checked against DXVK. The shadow no longer has to ask for `GetFVF` |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost` (run 7). Switch
@@ -149,10 +151,54 @@ method calls. 1c is done.
 - Before it, the DRM startup crash (open questions) hit 3 more times in a
   row. The 4th launch worked.
 
+## Run 8 (buffer locks without round trips): done, 2026-11-27
+
+`-Dev -Loopback -RenderHost`, 6 minutes.
+- **It works:** ~220–650 buffer locks a frame answered on the game side.
+  Sync calls per frame fell from ~890 to a median of 38 (5–65 in normal
+  play: texture `LockRect`, creates, `GetFVF`, `Present`, `GetBackBuffer`,
+  query `GetData`). 0 loopback errors, only the usual `BeginStateBlock`
+  failure, and the host had 0 errors over 19,959 frames.
+- **One problem:** in 4 intervals the staged locks uploaded ~100 MB a
+  frame (20–38 GB per 10 s to the host), the game waited for ring space,
+  and fps fell to 19–51. The game locked a whole 1.5 MB dynamic buffer
+  hundreds of times a frame and wrote only a little of it, and every
+  Unlock sent the whole range. The same intervals had up to 263
+  `IDirect3DTexture9::GetLevelDesc` calls a frame, which aren't cached yet.
+- **Fixed:** the copies are now write-watched memory (`MEM_WRITE_WATCH`),
+  so Unlock sends only the 4 KB pages the game wrote, as one or more
+  `UploadBuffer` commands (a DISCARD applies to the first only). There's a
+  new proxytest check for whole-buffer locks that write a little.
+
+## Run 8b (write-watched copies): done, 2026-11-27
+
+`-Dev -Loopback -RenderHost`, 6.5 minutes. **60 fps in 38 of 39
+intervals, and not one wait for ring space**, not even while loading.
+Sync calls per frame: median 8 (4–118; the 100+ were the first 30 s of
+loading). 36–850 buffer locks a frame answered on the game side, sending
+about 75–85% of the bytes locked. At most 3.3 GB per 10 s to the host, and
+the host had 0 errors over 23,902 frames, 29% busy.
+
+Run 8's heavy scene didn't come back: no 8th dynamic buffer, and no
+`GetLevelDesc` spikes. It began ~2.5 min into run 8, and live wrappers fell
+from ~45,600 to ~15,700 during it, so it looks like a big unload (a mission
+start, death, taxi skip or save load). The page-only fix is covered by
+proxytest but not yet by that scene in the game.
+
+## Run 9 (verify, the new game-side answers): done, 2026-11-27
+
+`-Dev -Loopback -Verify -RenderHost`, ~4.5 minutes. **0 cache, shadow
+or refcount mismatches**: 1.35 million cached answers (now including the
+computed `GetLevelDesc`) and 3.2 million AddRef/Release checked against
+DXVK. The shadow found no state unknown. In run 8b it asked DXVK for
+`GetFVF` once a frame, and now it's learned per declaration. The host had
+0 errors over 15,811 frames. No `GetLevelDesc` spike like run 8's came up.
+
 ## Next work (no game needed)
 
-1. Milestone 3, step 2: the host answers sync calls (ROADMAP.md, order of
-   work). Then step 3, presenting into the game's window.
+1. Milestone 3, step 2b: the reply channel for the sync calls that remain,
+   and making the creates optimistic (ROADMAP.md, order of work). Then
+   step 3, presenting into the game's window.
 2. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
    staging ring instead of a round trip. The capture's staging of dynamic
    buffers is the first piece of it.

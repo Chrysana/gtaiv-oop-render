@@ -90,6 +90,8 @@ void ShadowState::setVertexDeclaration(IDirect3DVertexDeclaration9* d)
 {
     put(decl, d);
     fvf.known = false;
+    // The FVF the device reports for a declaration is fixed: once learned (GetFVF), known again.
+    if (decl.known && decl.core && decl.core->declFvfKnown) fvf = {decl.core->declFvf, true};
 }
 
 void ShadowState::setVertexShader(IDirect3DVertexShader9* s) { put(vertexShader, s); }
@@ -490,7 +492,17 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetFVF(DWORD* out)
 {
     countCall(kIdx_GetFVF);
     if (!lb::g_enabled) return real_->GetFVF(out);
-    return answerDword(kIdx_GetFVF, &shadow_.fvf, out, "FVF", [&] { return real_->GetFVF(out); });
+    const HRESULT hr = answerDword(kIdx_GetFVF, &shadow_.fvf, out, "FVF", [&] { return real_->GetFVF(out); });
+    // Learned while a declaration is set: remember it on the declaration, so
+    // setting it again makes the FVF known (setVertexDeclaration).
+    lb::lock();
+    if (SUCCEEDED(hr) && out && shadow_.fvf.known && shadow_.decl.known && shadow_.decl.core &&
+        shadow_.decl.core->kind == Kind::VertexDeclaration) {
+        shadow_.decl.core->declFvf = shadow_.fvf.value;
+        shadow_.decl.core->declFvfKnown = true;
+    }
+    lb::unlock();
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetTexture(DWORD stage, IDirect3DBaseTexture9** out)

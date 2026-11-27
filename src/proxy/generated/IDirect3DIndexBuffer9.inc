@@ -103,7 +103,7 @@ public:
     D3DRESOURCETYPE STDMETHODCALLTYPE GetType() override
     { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); return real_->GetType(); }
     HRESULT STDMETHODCALLTYPE Lock(UINT OffsetToLock, UINT SizeToLock, void** ppbData, DWORD Flags) override
-    { countCall(11); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(11); const HRESULT r_ = real_->Lock(OffsetToLock, SizeToLock, ppbData, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLock(core_, real_, OffsetToLock, SizeToLock, ppbData, Flags, r_); } return r_; }
+    { countCall(11); if (proxy::staging::lock(core_, OffsetToLock, SizeToLock, ppbData, Flags)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(11); const HRESULT r_ = real_->Lock(OffsetToLock, SizeToLock, ppbData, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLock(core_, real_, OffsetToLock, SizeToLock, ppbData, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE Unlock() override
-    { countCall(12); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(12); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->Unlock(); }
+    { countCall(12); if (proxy::staging::unlock(core_)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(12); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->Unlock(); }
     HRESULT STDMETHODCALLTYPE GetDesc(D3DINDEXBUFFER_DESC * pDesc) override;  // manual

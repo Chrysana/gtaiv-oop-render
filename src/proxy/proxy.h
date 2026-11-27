@@ -30,6 +30,7 @@
 #include "capture.h"
 #include "loopback.h"
 #include "shadow.h"
+#include "staging.h"
 
 constexpr int kProxyProcCount = 17;
 extern "C" FARPROC g_proxyProcs[kProxyProcCount];  // real DLL's exports, by index (exports.cpp)
@@ -90,6 +91,10 @@ struct WrapperCore {
         D3DINDEXBUFFER_DESC indexBuffer;
     } desc{};
     bool descKnown = false;
+    // Vertex declarations: the FVF the device reports while this declaration
+    // is set (fixed per declaration), learned from the first GetFVF (shadow.cpp).
+    bool declFvfKnown = false;
+    DWORD declFvf = 0;
     // Textures: the wrapper of each level (cube textures: face * levels +
     // level), filled the first time GetSurfaceLevel & co. return it. The
     // levels are children of this wrapper, so they live exactly as long.

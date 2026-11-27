@@ -79,6 +79,14 @@ public:
         if (!take((n + 3) & ~3u)) return nullptr;
         return reinterpret_cast<const T*>(data);
     }
+    const uint8_t* bytes(uint32_t* n)
+    {
+        *n = get<uint32_t>();
+        if (*n == kNull) return nullptr;
+        const uint8_t* data = p_;
+        if (!take((*n + 3) & ~3u)) return nullptr;
+        return data;
+    }
     bool bad() const { return bad_; }
 
 private:
@@ -140,6 +148,36 @@ void execute(Op op, Reader& r)
         }
         freeHandle(h);
         return;
+    }
+    case Op::UploadBuffer: {  // a staged buffer lock (staging.cpp): lock the real buffer and copy the bytes in
+        const uint32_t h = r.get<uint32_t>();
+        const auto target = r.get<UploadTarget>();
+        const auto offset = r.get<UINT>();
+        const auto flags = r.get<DWORD>();
+        uint32_t n = 0;
+        const uint8_t* data = r.bytes(&n);
+        void* self = h && h < kMaxHandles ? g_handles[h] : nullptr;
+        if (!self || !data || r.bad()) {
+            staleHandle(op);
+            return;
+        }
+        void* p = nullptr;
+        if (target == UploadTarget::VertexBuffer) {
+            auto* vb = static_cast<IDirect3DVertexBuffer9*>(self);
+            hr = vb->Lock(offset, n, &p, flags);
+            if (SUCCEEDED(hr)) {
+                std::memcpy(p, data, n);
+                vb->Unlock();
+            }
+        } else {
+            auto* ib = static_cast<IDirect3DIndexBuffer9*>(self);
+            hr = ib->Lock(offset, n, &p, flags);
+            if (SUCCEEDED(hr)) {
+                std::memcpy(p, data, n);
+                ib->Unlock();
+            }
+        }
+        break;
     }
     default:
         staleHandle(op);
