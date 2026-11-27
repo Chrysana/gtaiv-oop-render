@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="576" viewBox="0 0 880 576" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title id="t">Progress: about 29% of the roadmap (estimate)</title>
+<desc id="d">Milestone 0, Measure the address space: 100%, done; Milestone 1, Pass-through D3D9 proxy: 67%, in progress; Milestone 2, Command stream, in one process: 80%, in progress; Milestone 3, Out-of-process render host: 20%, in progress; Milestone 4, Resources out of the game: 0%, not started; Milestone 5, Sync points and lifecycle: 0%, not started; Milestone 6, Performance, compatibility, release: 0%, not started</desc>
+<rect x="0.5" y="0.5" width="879" height="575" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.10)"/>
+<text x="28" y="44" font-size="18" font-weight="600" fill="#191919">Progress</text>
+<text x="28" y="66" font-size="13" fill="#666666">Out-of-process rendering for GTA IV · updated 2026-11-27</text>
+<text x="28" y="148" font-size="56" font-weight="600" fill="#191919">29%</text>
+<text x="28" y="174" font-size="13" fill="#666666">of the roadmap (estimate)</text>
+<rect x="28" y="190" width="240" height="8" rx="4" fill="#cce3fd"/>
+<rect x="28" y="190" width="69" height="8" rx="4" fill="#257de0"/>
+<rect x="300" y="92" width="268" height="66" rx="8" fill="#f9f9f9" stroke="rgba(11,11,11,0.10)"/>
+<text x="316" y="122" font-size="22" font-weight="600" fill="#191919">60 fps</text>
+<text x="316" y="144" font-size="12.5" fill="#666666">in game, through the command buffer</text>
+<rect x="584" y="92" width="268" height="66" rx="8" fill="#f9f9f9" stroke="rgba(11,11,11,0.10)"/>
+<text x="600" y="122" font-size="22" font-weight="600" fill="#191919">~1.2 GB</text>
+<text x="600" y="144" font-size="12.5" fill="#666666">used by the renderer, to move out</text>
+<rect x="300" y="174" width="268" height="66" rx="8" fill="#f9f9f9" stroke="rgba(11,11,11,0.10)"/>
+<text x="316" y="204" font-size="22" font-weight="600" fill="#191919">0 errors</text>
+<text x="316" y="226" font-size="12.5" fill="#666666">replaying a test capture in a 64-bit process</text>
+<rect x="584" y="174" width="268" height="66" rx="8" fill="#f9f9f9" stroke="rgba(11,11,11,0.10)"/>
+<text x="600" y="204" font-size="22" font-weight="600" fill="#191919">1 of 7</text>
+<text x="600" y="226" font-size="12.5" fill="#666666">milestones complete</text>
+<line x1="28" y1="262" x2="852" y2="262" stroke="#e7e7e7"/>
+<text x="28" y="294" font-size="14" font-weight="600" fill="#191919">Milestones</text>
+<text x="28" y="321" font-size="13" fill="#666666">0</text>
+<text x="50" y="321" font-size="14" fill="#191919">Measure the address space</text>
+<rect x="372" y="312" width="300" height="8" rx="4" fill="#cce3fd"/>
+<rect x="372" y="312" width="300" height="8" rx="4" fill="#257de0"/>
+<text x="724" y="321" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">100%</text>
+<text x="740" y="321" font-size="13" fill="#666666">✓ done</text>
+<text x="28" y="351" font-size="13" fill="#666666">1</text>
+<text x="50" y="351" font-size="14" fill="#191919">Pass-through D3D9 proxy</text>
+<rect x="372" y="342" width="300" height="8" rx="4" fill="#cce3fd"/>
+<rect x="372" y="342" width="200" height="8" rx="4" fill="#257de0"/>
+<text x="724" y="351" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">67%</text>
+<text x="740" y="351" font-size="13" fill="#666666">◐ in progress</text>
+<text x="28" y="381" font-size="13" fill="#666666">2</text>
+<text x="50" y="381" font-size="14" fill="#191919">Command stream, in one process</text>
+<rect x="372" y="372" width="300" height="8" rx="4" fill="#cce3fd"/>
+<rect x="372" y="372" width="240" height="8" rx="4" fill="#257de0"/>
+<text x="724" y="381" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">80%</text>
+<text x="740" y="381" font-size="13" fill="#666666">◐ in progress</text>
+<text x="28" y="411" font-size="13" fill="#666666">3</text>
+<text x="50" y="411" font-size="14" fill="#191919">Out-of-process render host</text>
+<rect x="372" y="402" width="300" height="8" rx="4" fill="#cce3fd"/>
+<rect x="372" y="402" width="60" height="8" rx="4" fill="#257de0"/>
+<text x="724" y="411" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">20%</text>
+<text x="740" y="411" font-size="13" fill="#666666">◐ in progress</text>
+<text x="28" y="441" font-size="13" fill="#666666">4</text>
+<text x="50" y="441" font-size="14" fill="#191919">Resources out of the game</text>
+<rect x="372" y="432" width="300" height="8" rx="4" fill="#cce3fd"/>
+<text x="724" y="441" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">0%</text>
+<text x="740" y="441" font-size="13" fill="#666666">○ not started</text>
+<text x="28" y="471" font-size="13" fill="#666666">5</text>
+<text x="50" y="471" font-size="14" fill="#191919">Sync points and lifecycle</text>
+<rect x="372" y="462" width="300" height="8" rx="4" fill="#cce3fd"/>
+<text x="724" y="471" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">0%</text>
+<text x="740" y="471" font-size="13" fill="#666666">○ not started</text>
+<text x="28" y="501" font-size="13" fill="#666666">6</text>
+<text x="50" y="501" font-size="14" fill="#191919">Performance, compatibility, release</text>
+<rect x="372" y="492" width="300" height="8" rx="4" fill="#cce3fd"/>
+<text x="724" y="501" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#191919">0%</text>
+<text x="740" y="501" font-size="13" fill="#666666">○ not started</text>
+<text x="28" y="552" font-size="11.5" fill="#666666">Estimate: a step tested in the game counts fully, a step built but not yet tested in it counts ¾. Milestones are weighted by size. Data: docs/progress.json</text>
+</svg>

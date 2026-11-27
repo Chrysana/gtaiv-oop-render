@@ -1,0 +1,421 @@
+#include "proxy.h"
+
+#include <share.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <set>
+#include <vector>
+
+namespace proxy {
+namespace {
+
+SRWLOCK g_logLock = SRWLOCK_INIT;
+FILE* g_log;
+
+LONG64 qpc()
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+double qpcSeconds(LONG64 ticks)
+{
+    static const double perSecond = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart);
+    }();
+    return ticks / perSecond;
+}
+
+std::string guidString(REFIID id)
+{
+    char buf[64];
+    snprintf(buf, sizeof buf, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", id.Data1, id.Data2, id.Data3,
+             id.Data4[0], id.Data4[1], id.Data4[2], id.Data4[3], id.Data4[4], id.Data4[5], id.Data4[6], id.Data4[7]);
+    return buf;
+}
+
+std::string behaviorFlags(DWORD f)
+{
+    static const struct {
+        DWORD bit;
+        const char* name;
+    } kFlags[] = {{D3DCREATE_FPU_PRESERVE, "FPU_PRESERVE"},
+                  {D3DCREATE_MULTITHREADED, "MULTITHREADED"},
+                  {D3DCREATE_PUREDEVICE, "PUREDEVICE"},
+                  {D3DCREATE_SOFTWARE_VERTEXPROCESSING, "SOFTWARE_VP"},
+                  {D3DCREATE_HARDWARE_VERTEXPROCESSING, "HARDWARE_VP"},
+                  {D3DCREATE_MIXED_VERTEXPROCESSING, "MIXED_VP"},
+                  {D3DCREATE_DISABLE_DRIVER_MANAGEMENT, "DISABLE_DRIVER_MANAGEMENT"},
+                  {D3DCREATE_ADAPTERGROUP_DEVICE, "ADAPTERGROUP"},
+                  {D3DCREATE_NOWINDOWCHANGES, "NOWINDOWCHANGES"}};
+    std::string s;
+    for (const auto& k : kFlags)
+        if (f & k.bit) s += std::string(s.empty() ? "" : "|") + k.name;
+    char rest[32];
+    snprintf(rest, sizeof rest, "%s0x%lX", s.empty() ? "" : " = ", f);
+    return s + rest;
+}
+
+void logPresentParams(const char* what, const D3DPRESENT_PARAMETERS* pp)
+{
+    if (!pp) {
+        log("  %s: (null)", what);
+        return;
+    }
+    log("  %s: %ux%u format %d x%u buffers, multisample %d/%lu, swap effect %d, window %p, %s, "
+        "auto depth %d (format %d), flags 0x%lX, refresh %u Hz, interval 0x%X",
+        what, pp->BackBufferWidth, pp->BackBufferHeight, pp->BackBufferFormat, pp->BackBufferCount,
+        pp->MultiSampleType, pp->MultiSampleQuality, pp->SwapEffect, static_cast<void*>(pp->hDeviceWindow),
+        pp->Windowed ? "windowed" : "fullscreen", pp->EnableAutoDepthStencil, pp->AutoDepthStencilFormat, pp->Flags,
+        pp->FullScreen_RefreshRateInHz, pp->PresentationInterval);
+}
+
+}  // namespace
+
+// ---- utilities --------------------------------------------------------------
+
+HMODULE self()
+{
+    static HMODULE m = [] {
+        HMODULE h = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&self), &h);
+        return h;
+    }();
+    return m;
+}
+
+std::wstring moduleDir()
+{
+    wchar_t path[MAX_PATH * 2];
+    GetModuleFileNameW(self(), path, _countof(path));
+    std::wstring dir = path;
+    return dir.substr(0, dir.find_last_of(L'\\') + 1);
+}
+
+std::string narrow(const std::wstring& w)
+{
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+void log(const char* format, ...)
+{
+    char line[2048];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    AcquireSRWLockExclusive(&g_logLock);
+    if (!g_log) {
+        const std::wstring path = moduleDir() + L"D3D9Proxy.log";
+        const std::wstring prev = moduleDir() + L"D3D9Proxy.prev.log";
+        MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
+        g_log = _wfsopen(path.c_str(), L"w", _SH_DENYNO);  // readable while the game runs
+    }
+    if (g_log) {
+        fprintf(g_log, "%02u:%02u:%02u.%03u  %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
+        fflush(g_log);
+    }
+    ReleaseSRWLockExclusive(&g_logLock);
+}
+
+void noteFirstUse(const char* iface, const char* method) { log("first use: %s::%s", iface, method); }
+
+// Logs each pass-through QueryInterface IID once per interface.
+void noteBypass(const char* who, REFIID riid, HRESULT hr)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static std::set<std::string> seen;
+    const std::string id = guidString(riid);
+    AcquireSRWLockExclusive(&lock);
+    const bool first = seen.insert(std::string(who) + id).second;
+    ReleaseSRWLockExclusive(&lock);
+    if (first)
+        log("%s::QueryInterface(%s) -> 0x%08lX, passed to the real object%s", who, id.c_str(), hr,
+            SUCCEEDED(hr) ? " (the caller now holds an unwrapped interface)" : "");
+}
+
+IDirect3D9* wrapDirect3D9(IDirect3D9* real)
+{
+    lb::init();  // decides the mode once, before any device exists
+    return new Direct3D9Proxy(real);
+}
+
+// ---- IDirect3D9 ---------------------------------------------------------------
+
+HRESULT STDMETHODCALLTYPE Direct3D9Proxy::QueryInterface(REFIID riid, void** out)
+{
+    countCall(kIdx_QueryInterface);
+    if (!out) return E_POINTER;
+    if (riid == IID_IUnknown || riid == IID_IDirect3D9) {
+        AddRef();
+        *out = this;
+        return S_OK;
+    }
+    const HRESULT hr = real_->QueryInterface(riid, out);
+    noteBypass("IDirect3D9", riid, hr);
+    return hr;
+}
+
+ULONG STDMETHODCALLTYPE Direct3D9Proxy::AddRef()
+{
+    countCall(kIdx_AddRef);
+    return real_->AddRef();
+}
+
+// The wrapper lives exactly as long as the real object: it goes when the
+// real reference count reaches zero.
+ULONG STDMETHODCALLTYPE Direct3D9Proxy::Release()
+{
+    countCall(kIdx_Release);
+    const ULONG n = real_->Release();
+    if (n == 0) {
+        log("IDirect3D9 released");
+        delete this;
+    }
+    return n;
+}
+
+HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
+                                                       D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out)
+{
+    countCall(kIdx_CreateDevice);
+    log("CreateDevice(adapter %u, type %d, focus window %p, flags %s)", adapter, type, static_cast<void*>(focus),
+        behaviorFlags(flags).c_str());
+    logPresentParams("requested", pp);
+    IDirect3DDevice9* device = nullptr;
+    const HRESULT hr = real_->CreateDevice(adapter, type, focus, flags, pp, out ? &device : nullptr);
+    if (SUCCEEDED(hr) && device) {
+        auto* wrapped = new Device9Proxy(device, this);
+        *out = wrapped;
+        if (lb::g_enabled) {
+            lb::lock();
+            cap::startDevice(wrapped->handle(), adapter, type, flags, pp);
+            lb::unlock();
+        }
+        logPresentParams("actual", pp);
+        log("  -> device %p, wrapped as %p", static_cast<void*>(device), static_cast<void*>(*out));
+    } else {
+        log("  -> failed: 0x%08lX", hr);
+    }
+    return hr;
+}
+
+// ---- IDirect3DDevice9 ---------------------------------------------------------
+
+Device9Proxy::Device9Proxy(IDirect3DDevice9* real, Direct3D9Proxy* parent) : real_(real), parent_(parent)
+{
+    parent_->AddRef();
+    if (lb::g_enabled) handle_ = lb::allocHandle(real);
+    const std::wstring ini = moduleDir() + L"D3D9Proxy.ini";
+    reportSeconds_ = std::max(1u, GetPrivateProfileIntW(L"Proxy", L"ReportSeconds", 10, ini.c_str()));
+}
+
+Device9Proxy::~Device9Proxy()
+{
+    log("device released after %u stats reports", reports_);
+    if (lb::g_enabled) log("  %s; %s", cacheTotals().c_str(), refcountTotals().c_str());
+    purgeDevice(this);
+    if (lb::g_enabled) {
+        lb::lock();
+        cap::onDeviceDestroyed(handle_);
+        lb::unlock();
+    }
+    lb::freeHandle(handle_);
+    parent_->Release();
+}
+
+HRESULT STDMETHODCALLTYPE Device9Proxy::QueryInterface(REFIID riid, void** out)
+{
+    countCall(kIdx_QueryInterface);
+    if (!out) return E_POINTER;
+    if (riid == IID_IUnknown || riid == IID_IDirect3DDevice9) {
+        AddRef();
+        *out = this;
+        return S_OK;
+    }
+    lb::SyncScope sync;
+    if (sync.active()) countSync(kIdx_QueryInterface);
+    const HRESULT hr = real_->QueryInterface(riid, out);
+    noteBypass("IDirect3DDevice9", riid, hr);
+    return hr;
+}
+
+ULONG STDMETHODCALLTYPE Device9Proxy::AddRef()
+{
+    countCall(kIdx_AddRef);
+    return real_->AddRef();
+}
+
+ULONG STDMETHODCALLTYPE Device9Proxy::Release()
+{
+    countCall(kIdx_Release);
+    lb::SyncScope sync;  // run queued commands before the device can go away
+    if (sync.active()) countSync(kIdx_Release);
+    const ULONG n = real_->Release();
+    if (n == 0) delete this;
+    return n;
+}
+
+HRESULT STDMETHODCALLTYPE Device9Proxy::GetDirect3D(IDirect3D9** out)
+{
+    countCall(kIdx_GetDirect3D);
+    if (!out) return D3DERR_INVALIDCALL;
+    parent_->AddRef();
+    *out = parent_;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
+{
+    countCall(kIdx_Reset);
+    lb::SyncScope sync;
+    if (sync.active()) countSync(kIdx_Reset);
+    log("Reset");
+    logPresentParams("requested", pp);
+    const HRESULT hr = real_->Reset(pp);
+    log("  -> 0x%08lX", hr);
+    if (cap::g_on && sync.active()) capture_Reset(handle_, pp, static_cast<uint32_t>(hr));
+    if (lb::g_enabled) {
+        shadow_.invalidate();  // Reset puts every state back to its default
+        shadow_.endRecording();
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE Device9Proxy::Present(CONST RECT* src, CONST RECT* dst, HWND window, CONST RGNDATA* dirty)
+{
+    countCall(kIdx_Present);
+    lb::SyncScope sync;
+    if (sync.active()) countSync(kIdx_Present);
+    onFrame();
+    const HRESULT hr = real_->Present(src, dst, window, dirty);
+    if (cap::g_on && sync.active()) {
+        capture_Present(handle_, src, dst, window, dirty, static_cast<uint32_t>(hr));
+        cap::onPresent();
+    }
+    return hr;
+}
+
+void Device9Proxy::onFrame()
+{
+    const LONG64 now = qpc();
+    if (!lastReport_) {  // first frame: start the clock
+        lastReport_ = now;
+        report(0);       // baseline only (seconds == 0 prints nothing)
+        return;
+    }
+    ++frames_;
+    const double elapsed = qpcSeconds(now - lastReport_);
+    if (elapsed >= reportSeconds_) {
+        report(elapsed);
+        lastReport_ = now;
+        frames_ = 0;
+    }
+}
+
+namespace {
+
+// Call counters of every wrapper class, for the periodic report.
+struct StatsSource {
+    const char* iface;
+    const char* const* names;
+    unsigned* calls;
+    unsigned* syncs;  // loopback: calls that flushed and ran directly
+    int count;
+    std::vector<unsigned> last, lastSyncs;
+};
+
+std::vector<StatsSource>& statsSources()
+{
+    static std::vector<StatsSource> sources = [] {
+        std::vector<StatsSource> v;
+#define PROXY_STATS(cls) \
+    v.push_back({cls::kInterfaceName, cls::kMethodNames, cls::calls_, cls::syncs_, cls::kMethodCount,                  std::vector<unsigned>(cls::kMethodCount), std::vector<unsigned>(cls::kMethodCount)});
+#include "generated/stats_classes.inc"
+#undef PROXY_STATS
+        return v;
+    }();
+    return sources;
+}
+
+}  // namespace
+
+// Every ReportSeconds: frame rate, D3D9 calls per frame (all interfaces), the
+// busiest methods and the number of live wrappers. Every 6th report (about a
+// minute) also lists every method used so far.
+void Device9Proxy::report(double seconds)
+{
+    struct Row {
+        unsigned delta;
+        const char* iface;
+        const char* method;
+    };
+    std::vector<Row> rows, syncRows;
+    unsigned long long total = 0;
+    int used = 0, methods = 0;
+    for (StatsSource& src : statsSources()) {
+        for (int i = 0; i < src.count; ++i) {
+            const unsigned now = src.calls[i];
+            const unsigned delta = now - src.last[i];
+            src.last[i] = now;
+            ++methods;
+            if (now) ++used;
+            if (delta) rows.push_back({delta, src.iface, src.names[i]});
+            total += delta;
+            const unsigned syncDelta = src.syncs[i] - src.lastSyncs[i];
+            src.lastSyncs[i] = src.syncs[i];
+            if (syncDelta) syncRows.push_back({syncDelta, src.iface, src.names[i]});
+        }
+    }
+    if (seconds <= 0) return;  // baseline
+
+    const auto busiestFirst = [](const Row& a, const Row& b) { return a.delta > b.delta; };
+    std::sort(rows.begin(), rows.end(), busiestFirst);
+    std::sort(syncRows.begin(), syncRows.end(), busiestFirst);
+    const double frames = frames_ ? frames_ : 1;
+    ++reports_;
+    log("--- %.1f s: %u frames (%.1f fps), %.0f D3D9 calls per frame, %d of %d methods used so far, %zu live "
+        "wrappers ---",
+        seconds, frames_, frames_ / seconds, total / frames, used, methods, liveWrappers());
+    log("  wrappers by kind (live, +created -destroyed this interval): %s", wrapperStats().c_str());
+    if (lb::g_enabled) {
+        log("  %s", lb::stats(frames).c_str());
+        log("  %s", lb::shadowStats(frames).c_str());
+        log("  %s", cacheStats(frames).c_str());
+        log("  %s", refcountStats().c_str());
+        if (const std::string c = cap::stats(); !c.empty()) log("  %s", c.c_str());
+        std::string top;
+        for (size_t i = 0; i < syncRows.size() && i < 15; ++i) {
+            char item[160];
+            snprintf(item, sizeof item, "%s%s::%s %.1f", top.empty() ? "" : ", ", syncRows[i].iface,
+                     syncRows[i].method, syncRows[i].delta / frames);
+            top += item;
+        }
+        log("  sync calls per frame (each would be a round trip): %s", top.c_str());
+    }
+    for (size_t i = 0; i < rows.size() && i < 30; ++i)
+        log("  %10.1f  %s::%s", rows[i].delta / frames, rows[i].iface, rows[i].method);
+
+    if (reports_ % 6 == 1) {
+        for (const StatsSource& src : statsSources()) {
+            std::string list;
+            for (int i = 0; i < src.count; ++i)
+                if (src.calls[i]) list += std::string(list.empty() ? "" : ", ") + src.names[i];
+            if (!list.empty()) log("  %s methods used so far: %s", src.iface, list.c_str());
+        }
+    }
+}
+
+}  // namespace proxy

@@ -1,0 +1,24 @@
+/build/
+/out/
+.vs/
+*.user
+
+# Never commit game files or copies of them.
+*.exe
+*.rpf
+*.img
+GTAIV*/
+
+# Crash dumps (tools/crash-dumps.ps1)
+/crashdumps/
+*.dmp
+
+# Captures (tools/gta-mode.ps1 -Capture)
+/captures/
+*.d3d9cap
+
+# Third-party binaries placed by hand (DXVK releases)
+/dxvk-*/
+
+# Logs (DXVK writes <exe>_d3d9.log into the working folder)
+*.log

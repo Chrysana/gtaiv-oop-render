@@ -1,0 +1,448 @@
+# Roadmap
+
+## Why this approach
+
+- **A 64-bit binary patch** isn't possible: the instruction encoding, pointer
+  sizes, struct layouts and calling conventions all change.
+- **Static recompilation** (x86 → C → x64) keeps the game's memory in a 4 GB
+  guest block, so the ceiling stays the same as with Large Address Aware
+  (GTAIV.exe 1.2.0.59 already has the LAA flag). Truly widening pointers would
+  need full-decompilation work, like re3.
+- **Out-of-process rendering** goes after the real constraint. SISCO's
+  "address-space brake" and its fragmentation warnings show that heavily
+  modded GTA IV hits the 32-bit *address space* limit. If DXVK and the driver
+  live in another process, their allocations leave the game's 4 GB.
+
+```
+GTAIV.exe (32-bit)                         RenderHost.exe (64-bit)
+┌──────────────────────────────┐           ┌───────────────────────────┐
+│ game + FusionFix + SISCO     │           │ decoder → replays calls   │
+│   ↓ D3D9 calls               │  shared   │   ↓                       │
+│ proxy d3d9 (fake devices,    │ ═memory═► │ DXVK x64 d3d9 → Vulkan    │
+│ handles, staging ring)       │   ring    │   ↓                       │
+└──────────────────────────────┘           │ GPU driver (64-bit space) │
+                                           └───────────────────────────┘
+```
+
+Split at **D3D9**, not Vulkan: DXVK ships an x64 build, so the host is just an
+ordinary 64-bit D3D9 program. Splitting at the Vulkan layer would leave DXVK
+inside the 32-bit process.
+
+## Milestones
+
+### 0. Measure (go/no-go) — *in progress*
+`src/diag/AddrSpaceDiag.asi`: snapshots of the address space showing free
+space, fragmentation, and owners by module or mapped file.
+
+**Question to answer:** how much of the 4 GB do DXVK, the Vulkan driver and
+their mappings take, compared with the game's own heaps and streaming arena?
+If the game's heaps dominate, moving rendering out frees little, and the
+project needs rethinking.
+
+- [x] Region walk, owner table, free-block histogram, CSV timeline
+- [x] First run on DXVK (2026-11-26, 70 s idle in the safehouse; findings below)
+
+**First results (idle, DXVK 3.1.1, RX 9070 XT):** about 2.6 GB of 4 GB used
+within 10 s of loading. Largest free block about 1.25 GB, so fragmentation
+isn't a problem while idle.
+
+| Owner | VA | Whose |
+|---|---|---|
+| Private, 400 MB | 400 MB | Game: streaming arena (matches SISCO's `arena 409600 KB`) |
+| Private, 152 MB | 152 MB | Game: audio heap (matches SISCO's `audio heap 152 MiB`) |
+| Private, 128 MB | 128 MB | Game: main heap (matches SISCO's `main heap 128 MiB`) |
+| `amdvlk32.dll` + `amdxc32.dll` + `amdenc32.dll` | ~305 MB | Driver code (Vulkan driver, shader compiler, encoder) |
+| Mapped `<anonymous section>` | ~130 MB growth after load | Probably DXVK/driver mappings (to confirm) |
+| Remaining private | ~1.3 GB in ~500 allocations | **Unknown**: RAGE resource data, DXVK, or driver? |
+| `vulkan.dll` (DXVK code) | 7.5 MB | DXVK |
+
+At least ~430 MB clearly belongs to the driver side and would leave the game
+process. Whether it's more than that depends on who owns the unknown 1.3 GB,
+and that's what 0b answers. Provisional verdict: **go**, pending 0b.
+- [ ] Run a long modded session **on DXVK** (see the note below) and compare it
+      with a native-D3D9 session
+- [x] **0b:** attribute `MEM_PRIVATE` memory to callers. MinHook on the
+      ntdll allocate, map, free and unmap calls. A frame-pointer stack walk
+      (with a raw-stack scan as fallback) charges each allocation to the first
+      non-Windows module. The table is lock-free, with one entry per 64 KB.
+      Verified with `loadtest.exe`.
+- [x] First driving session with 0b (2026-11-26, 131 s, SISCO budget 4000 MB)
+- [x] Lag check (run A, 111 s, same setup): no lag. The diagnostic costs
+      ~0.2% of one core in total (220 ms of hook time over 111 s, ~2 µs per
+      call, worst single call 2.2 ms), plus a ~15 ms snapshot every 10 s on
+      its own thread. The earlier lag was most likely a one-off, probably
+      first-time shader compilation; not reproduced.
+- [x] Long session (2026-11-26, 21.7 min, watched live with AddrSpaceMon):
+      usage climbed to 3.5 GB by ~10 min. Then **SISCO's brake** stepped in
+      when the largest free block hit 500 MB (`brake held at 587 s: budget
+      4000 -> 2288 MB`, then `ceiling set at 2288 MB`) and held it flat at
+      500 MB for the remaining 11 min. Normal exit, no crash. At the plateau:
+      game 1032, unrecorded ~900, driver 841, renderer ~235, other 169,
+      mods 105 MB. Movable: ~1.08 GB certain, plus ~0.9 GB unrecorded.
+      **The address space caps SISCO's streaming budget at 2288 MB, out of
+      the 4000 MB the card allows.** Raising that ceiling is the concrete,
+      measurable goal for out-of-process rendering.
+- [ ] **0c (optional):** confirm what "unrecorded" is. Hook the win32u
+      `NtGdiDdDDI*` calls (`Lock2`, `CreateAllocation`, ...) and record the
+      CPU pointers they return. By construction, unrecorded memory was
+      created by a system call other than the memory ones. The 16/32 MB fully
+      committed chunks look like GPU-heap mappings made by the graphics kernel
+      for the driver.
+
+**0b results (131 s of driving, 3405 MB used, largest free block 618 MB and falling):**
+
+| Category | MB | Notes |
+|---|---|---|
+| game | 1017 | arena 400 + audio 152 + main heap 128 + ~340 that grows while driving |
+| unrecorded | 881 | 16/32 MB private blocks created without a 32-bit ntdll call. Probably kernel WDDM allocations made for the driver. Grows while driving. |
+| GPU driver | 780 | 305 code + 467 private (amdvlk32 heaps, amdxc32 128 MB reserve) |
+| renderer | 274 | DXVK: 159 private + ~100 mapped (likely its 32-bit texture paging) |
+| mods / other / Windows / before hooks | 125 / 154 / 95 / 77 | FusionFix 94 MB private; Steam overlay and fossilize layer ~64 MB |
+
+Movable to the render host: **at least 1054 MB (31%)**, and up to **~1.9 GB
+(57%)** if the unrecorded memory is driver-side. Verdict: **go**. Address
+space ran down fast: free memory fell from 1457 MB to 691 MB in two minutes,
+with SISCO's budget set to 4000 MB.
+
+### 1. Pass-through proxy
+A 32-bit `d3d9` proxy wrapping every interface (`IDirect3D9`, `Device`,
+textures, surfaces, buffers, shaders, queries, state blocks) and forwarding to
+the real implementation in-process. The game must behave identically with
+FusionFix and SISCO.
+
+- [x] **1a:** `vulkan.dll` proxy (all 17 exports; DXVK renamed to
+      `dxvk_d3d9.dll`). Wraps `IDirect3D9` and the device, with per-frame
+      call statistics. Wrapper bodies are generated from `d3d9.h`. Tested
+      outside the game with `proxytest` and real DXVK 3.1.1.
+- [x] 1a in the game (2026-11-26): works with FusionFix's Vulkan path, SISCO
+      and the Steam overlay, with no noticeable performance change. Findings:
+  - The game **presents through the swap chain** (`GetSwapChain` is its first
+    device call, and device `Present` is never called), so frame stats need
+    swap-chain wrapping (1b).
+  - SISCO: `DXVK (version not found)`. It finds DXVK through the interop
+    QueryInterface `{3461A81B-CE41-485B-B6B5-FCF08BA6A6BD}`, which passes
+    through to DXVK, but reads DXVK's version from `vulkan.dll`. Cosmetic:
+    all of SISCO's features stay on.
+  - Startup: `Direct3DCreate9(0x80000020)`. `CreateDevice` with
+    `PUREDEVICE|MULTITHREADED` fails in DXVK, then
+    `HARDWARE_VP|MULTITHREADED` succeeds. Another component creates a
+    throwaway `SOFTWARE_VP` device (overlay vtable probing). Fullscreen
+    2560x1440 @ 360 Hz.
+  - API surface: 15 `IDirect3D9` methods and **54 of 119 device methods**,
+    including many **Get\* state queries** (`GetRenderState`,
+    `GetSamplerState`, `GetTexture`, `GetViewport`, shader and stream
+    getters). Out of process, these must be answered from a **shadow copy of
+    the device state** in the proxy, not by a round trip. Also used: state
+    blocks, `DrawPrimitiveUP` (inline vertex data), `SetStreamSourceFreq`
+    (instancing), `CreateQuery`, `EvictManagedResources`.
+  - One unexplained crash on the first launch (access violation in unmapped
+    code, before the proxy logged anything); a retry worked. Add a minidump
+    writer if it recurs.
+- [x] **1b:** wrap every object the device hands out: 13 wrapped types,
+      297 methods across 15 interfaces, generated from `d3d9.h`. Identity
+      comes from a real→wrapper map; unwrapping from cookies in a
+      `WrapperCore` placed right after each wrapper's vtable pointer.
+      Lifetime: the wrapper is freed when the real object's count reaches
+      zero, and texture surfaces and volumes are linked to their texture
+      (shared count). `proxytest` passes 35/35 checks: identity, containers,
+      locks, draws, queries, state blocks, render targets, Reset, swap-chain
+      Present, release order, and no leaks.
+- [x] 1b in the game (2026-11-26, 5 min, normal exit): **0 warnings**,
+      meaning no object reached the proxy around the wrappers. Average
+      59.1 fps (apparently capped at 60; one dip to 41). Only two
+      QueryInterface bypasses remain: DXVK interop on IDirect3D9 (SISCO) and
+      the refused Device9Ex query.
+  - **Per-frame profile in gameplay: ~51k D3D9 calls per frame on average,
+    up to 95k**, with ~7.8k draws. Biggest: `SetStreamSource` and
+    `SetIndices` (~one per draw), pixel and vertex shader constants (~15.7k),
+    `SetRenderState` (~6k), `SetTexture` (~3k). Locks: ~200 vertex-buffer
+    and ~20 texture locks per frame.
+  - **Consequence for the render host:** ~3 million calls/s at 60 fps. The
+    encoding must be batched, with no system call per call, at roughly
+    50–100 ns per call. Redundant `SetStreamSource`/`SetIndices` calls
+    should be filtered out on the game side using the shadow state.
+  - Live wrappers go up and down with streaming (max 54k, 43k at exit), so
+    no unbounded leak. Per-kind created/destroyed counts are now in the
+    stats report, to confirm next run.
+  - Per-kind run (2026-11-26, 260 s, normal exit): at exit, 16.6k textures,
+    18.8k vertex and 18.7k index buffers, 1.8k shaders, a fixed pool of 512
+    queries, 7 state blocks. Textures are destroyed as the game streams
+    (up to ~790 per 10 s); buffers mostly only grew in a run this short.
+    A second run confirmed buffers too: in one minute, vertex buffers went
+    15,943 → 15,479 and index buffers 15,856 → 15,352. **Every kind is
+    freed, so there's no wrapper leak.**
+    **The proxy's own memory is negligible:** it isn't among the owners
+    above 2.3 MB (56k wrappers × ~64 bytes ≈ 3.5 MB). The renderer's
+    ~410 MB is DXVK itself (`dxvk_d3d9.dll` 273 MB private + 109 MB mapped).
+  - **Surface churn:** ~3.6k surface wrappers created and destroyed per
+    second (~60 per frame), with only ~66 alive. These are probably
+    GetRenderTarget/GetDepthStencilSurface/GetBackBuffer results released
+    straight away: the visible count reaches 0 while DXVK keeps the surface
+    alive internally. It's harmless in-process, but the render host should
+    keep those handles cached (and answer the Get* calls from the shadow
+    state) rather than doing a round trip each time.
+  - SISCO's brake held at 184 s this run (budget 4000 → 2276, stepping down
+    to 1892 MB by 252 s), against 587 s in the 0b run. Since the proxy isn't
+    the one using memory, the difference is more likely the scene and
+    streaming than the proxy. A normal-mode run over the same route would
+    confirm it.
+- [ ] **1c:** decide what to do about QueryInterface paths that reach DXVK
+      directly (e.g. SISCO's DXVK interop query), since those won't work
+      across processes.
+
+- Log which methods GTA IV calls and how often per frame. That defines the
+  API surface that actually matters.
+- Find out **how FusionFix chooses and loads its renderer.** Its binary
+  references `d3d9.dll`, `vulkan.dll`, `vulkan-1.dll` and `winevulkan.dll`,
+  and the `GraphicsAPI` switch in `GTAIV.EFLC.FusionFix.cfg`. The proxy has to
+  sit in that chain without breaking FusionFix's own D3D9 hooks.
+- Find out whether the game uses `D3DPOOL_MANAGED`, and how textures from RAGE
+  resources get created and released.
+
+### 2. Loopback serialization
+Encode calls into a command buffer and decode them in the same process. Add
+dump-to-file, plus a 64-bit offline replayer that replays captured frames. This
+tests the protocol before inter-process communication adds its own failures.
+
+- [x] **2a: the command buffer** (`src/proxy/loopback.*`, `Mode=loopback`).
+      Objects are 32-bit handles, not pointers, and pointed-to data is
+      copied into the command. The generator sorts every device-side
+      method into one of two tiers (`generated/loopback_tiers.txt`):
+  - **69 deferred:** all Set\*, Draw\* (including the UP variants, whose
+    vertex data is copied), Clear, StretchRect, Query::Issue, StateBlock
+    Apply/Capture, … They're encoded and return `D3D_OK`; a failure at
+    execution time is logged.
+  - **163 sync:** anything that returns data or objects, plus Lock/Unlock,
+    Release, Present, Reset. These flush the buffer, then run directly, and
+    each is counted, because out of process every one is a round trip.
+  - One recursive lock orders encoding, flushing and sync calls across the
+    game's threads (the device is MULTITHREADED).
+  - proxytest passes in both modes, including a new pixel check (Clear plus
+    DrawPrimitiveUP, read back through GetRenderTargetData).
+- [x] 2a in the game (2026-11-26, 9.5 min, normal exit, two alt-tabs with
+      five Resets, all OK): **59.5–60.1 fps throughout gameplay** (capped),
+      including 80k–108k-call frames. Pass-through managed 53.7 fps at 80k.
+      20k–108k commands per frame (0.7–7.8 MB, mostly shader constants),
+      executing in 0.7–4.2 ms per frame. **0 stale handles, and 1 deferred
+      failure in total:** BeginStateBlock → INVALIDCALL once at startup,
+      probably the game's own double call (pass-through never checks).
+      The proxy's own memory stays under 2.3 MB; the renderer's ~430 MB is
+      DXVK.
+  - **Sync calls: ~900–2,100 per frame**, i.e. 55k–125k per second at
+    60 fps. Out of process, at ~5–10 µs per round trip, that's far too many,
+    so 2b and milestone 4 aren't optional. Typical per frame:
+    - vertex-buffer `Lock` + `Unlock`: 215–711 each (→ milestone 4: write
+      into a staging ring, no round trip)
+    - surface `Release` 128–178, texture `Release` ~24 (→ refcounts kept on
+      the game side; releases become deferred commands)
+    - `GetRenderTarget` 68–95, `GetSamplerState` 71, `GetViewport` 51–69,
+      `GetTexture` 32, `GetDepthStencilSurface` 21–30 (→ 2b shadow state)
+    - `GetSurfaceLevel` 43–57, `Surface::GetDesc` 25–34 (→ cached on the
+      game side: these never change for a given object)
+- [x] **2b: shadow state, built** (`src/proxy/shadow.*`). 14 Get\* methods
+      are answered on the game side: render, sampler and texture-stage
+      states, textures, render targets, depth stencil, viewport, scissor,
+      FVF, declaration, shaders, stream sources, indices. Slots start out
+      unknown, are filled by Set\* (via 17 generated hooks) or learned from
+      the device the first time they're asked for, and become unknown again
+      on Reset and StateBlock::Apply. Set\* calls made while a state block
+      records are ignored, and SetRenderTarget(0) resets the viewport and
+      scissor rect. A destroyed wrapper's slots go back to unknown.
+      `ShadowVerify=1` checks every known answer against the device and
+      logs mismatches. proxytest passes in pass-through, loopback, and
+      loopback with verify, including 12 new state-query checks, with zero
+      mismatches.
+- [x] **Per-object caches, built** (`src/proxy/cache.cpp`, 2026-11-27).
+      `GetDesc` of surfaces, volumes and buffers is read once when the
+      wrapper is created. A texture's `GetSurfaceLevel`, `GetCubeMapSurface`
+      and `GetVolumeLevel` remember the level wrapper the device returned
+      (levels live exactly as long as their texture's wrapper). `ShadowVerify=1`
+      checks these too. Together they target ~70–90 sync calls per frame.
+- [x] **Game-side reference counts, verify only** (`wrappers.cpp`). Every
+      wrapper family (a texture and its levels share one count) keeps the
+      public count as the game sees it: probed from DXVK when the wrapper is
+      created, +1 for every object a D3D9 call hands out, and followed
+      through AddRef/Release. Each AddRef/Release is compared with DXVK's
+      answer (`refcount mismatch:`). Nothing is deferred yet: that waits for
+      a game run with zero mismatches. Then Release (~150–200 per frame)
+      becomes a deferred command.
+- [x] A double `BeginStateBlock` is now logged as a `note:` line, so the
+      next loopback run shows whether the startup INVALIDCALL is the game's
+      own double call. proxytest confirms DXVK answers INVALIDCALL to it.
+- [ ] 2b in the game. First with `ShadowVerify=1`: are the shadow, cache and
+      refcount mismatch counts 0? Then without it: how far does the
+      sync-call count drop?
+- [x] **2c: capture to file and an x64 offline replayer, built**
+      (`src/proxy/capture.*`, `src/proxy/protocol.h`, `src/replay/`,
+      2026-11-27). The protocol header is shared by both architectures (all
+      fields 32-bit, nothing pointer-sized). The capture holds the deferred
+      command stream as is, a `Cap_*` record for each sync call that
+      creates or returns objects (47 methods, generated, including the
+      hand-written shadow and cache getters' device path), Present and
+      Reset (present parameters without the window handle), uploads at
+      Unlock (only the locked range, packed row by row, per format block
+      size), handle destruction, and the original run's deferred failures.
+      The replayer holds one reference per handle and checks every result
+      and every returned object against the recorded handle. proxytest's
+      capture (6.5k frames, 85k records, a Reset with resources recreated)
+      replays with 0 errors and 0 objects left over in a 64-bit process
+      through DXVK 3.1.1 x64 (the same version as the game's DXVK, so the
+      render host's setup) and Windows' D3D9, and in a 32-bit process
+      through the game's own DXVK. The dumped frames match the original,
+      before and after the Reset.
+      Only 4 calls can't be captured (patch draws, `GetDC`/`ReleaseDC`), and
+      they're flagged if used.
+- [ ] 2c in the game: capture the startup and main menu
+      (`gta-mode.ps1 -Dev -Loopback -Capture`), then replay it. This is the
+      real test of the protocol: formats, lock patterns and object
+      lifetimes proxytest doesn't have.
+
+### 3. Out-of-process
+`RenderHost.exe` (x64) runs a shared-memory ring buffer with x64 DXVK. Goal:
+the main menu renders.
+
+- **We ship our own DXVK; FusionFix's isn't used** (decided 2026-11-27,
+  because the user wants to release this, e.g. on Nexus, and not wait for
+  FusionFix to update DXVK). Once rendering is out of process, the game
+  process loads only the proxy. The host loads the x64 DXVK we bundle (zlib
+  licence: redistributable, keep its notice). DXVK 3.2 already passes
+  everything outside the game on both sides (proxytest through 3.2 x32,
+  replay through 3.2 x64), and captures don't depend on the DXVK version.
+  What still ties us to FusionFix and SISCO:
+  - FusionFix's `d3d9.dll` switcher loads a file named `vulkan.dll` when
+    `GraphicsAPI = 1`. That's where the proxy sits. The proxy exports the
+    whole d3d9 set, so it could also be installed as `d3d9.dll` for setups
+    without FusionFix.
+  - **DXVK's built-in GTAIV.exe profile.** It's chosen by exe name, so the
+    host won't get it. It must ship a `dxvk.conf` (or set `DXVK_CONFIG`)
+    with the same settings. In 3.1.1 those are `d3d9.deviceLossOnFocusLoss
+    = True`, `d3d9.supportDFFormats = False`, `dxgi.maxDeviceMemory = 128`
+    and `d3d9.hideNvidiaGpu = True`. Check the profile again for whichever
+    version we bundle. Some of them change what IDirect3D9 reports to the
+    game, so they matter for the host's answers to adapter/caps queries.
+  - FusionFix's plugin and SISCO look for `vulkan.dll` and `vulkan-1.dll`
+    to detect DXVK. SISCO says it needs DXVK (its interop interface) and is
+    tested on 3.x. Out of process, `vulkan-1.dll` won't be in the game
+    unless the proxy loads it. See 1c.
+
+- **Biggest risk: presenting to the game's window from another process.**
+  Plan A is a host-owned child window parented to the game's window (how
+  Chromium's GPU process does it). Prototype this early, even before
+  milestone 1 is finished.
+- [x] Window prototype (`src/proto/window`): `WinTestOwner.exe` (x86, a
+      window that never paints, like the game) starts `WinTestRender.exe`
+      (x64), which renders into the owner's window, either through its own
+      `WS_CHILD | WS_DISABLED` window ("child") or by handing the owner's
+      window straight to CreateDevice ("direct"). Scripted run: hit test at
+      2 s, resize to 1280x720 at 3 s, a 1.5 s owner stall at 6 s, close at 9 s.
+  - **Native D3D9 (x64), both modes pass:** CreateDevice on another process's
+    window works; ~3,600–4,100 fps; the hit test lands on the owner's window
+    in both modes (the disabled child passes mouse input through); Reset
+    follows the resize; the owner's 1.5 s stall doesn't freeze rendering
+    (worst frame ≤ 14.5 ms, 0 frames over 100 ms); the renderer notices the
+    window closing and exits cleanly.
+  - [x] **x64 DXVK 3.2** (official release, in `build\third_party\dxvk\`):
+        **both modes pass** too. ~4,300–4,900 fps, the hit test reaches the
+        owner, and real mouse movement reached the owner window (126 and 40
+        WM_MOUSEMOVE). The resize is followed (VK_SUBOPTIMAL, then the
+        swapchain is recreated), the 1.5 s owner stall doesn't freeze
+        rendering (worst ≤ 14.9 ms), and the exit is clean. The only DXVK
+        error is `Failed to get surface capabilities: -13`
+        (VK_ERROR_SURFACE_LOST) as the window closes, which is expected.
+        The first frame took 898 ms in child mode and 138 ms in direct
+        mode, which is a one-time startup cost (swapchain and pipeline
+        creation on a cold cache).
+  - **Decision:** both approaches work, so **direct mode is plan A**: fewer
+    moving parts, and no cross-process parent/child window, whose input
+    queues Windows links together. Child mode stays the fallback, for
+    example if the game's own window handling fights DXVK's.
+  - Consequence to plan for: anything that hooks Present inside the game
+    process (the Steam overlay, FusionFix's own D3D9 hooks) will have no
+    D3D9 device there to hook once rendering moves out.
+  - [ ] Still to try: borderless fullscreen at the game's 2560x1440, the
+        game's own fullscreen/alt-tab behaviour, and real input by hand
+        (`--interactive`).
+
+### 4. Resources
+Texture and buffer `Lock`/`Unlock` go through a staging ring in shared memory.
+The game never holds the real resource data. This is the milestone that
+actually frees address space.
+
+### 5. Sync points and lifecycle
+Queries, `GetRenderTargetData`, `Reset`, device loss, alt-tab, resolution
+changes. Every call that has to wait for the host stalls the pipeline, so keep
+them few and make them asynchronous where possible.
+
+### 6. Performance and compatibility
+GTA IV is CPU-bound and makes many draw calls, so the per-call encode cost has
+to be tiny: batching, and no system call per D3D9 call. Compare frame times
+with the in-process path. Test with FusionFix and SISCO. SISCO sizes its
+budget from free address space, so coordinate with its author once there are
+results.
+
+## Open question: distribution (decide around milestone 3)
+
+The user wants to release this publicly, e.g. on Nexus Mods. How does it
+install, and does it need FusionFix?
+
+- **FusionFix is not a requirement.** The proxy exports the whole d3d9 set,
+  so the same DLL works under two names:
+  - with FusionFix: `vulkan.dll`, loaded by FusionFix's `d3d9.dll` switcher
+    when its Vulkan option is on (how it runs today);
+  - without FusionFix: `d3d9.dll` in the game folder, loaded by the game
+    itself. No ASI loader is needed for the proxy (only AddrSpaceDiag, a dev
+    tool, uses one).
+  An install script or installer detects FusionFix and picks the name.
+- **Either way, the game process loads no DXVK.** The host renders with the
+  DXVK we bundle. With FusionFix, its Vulkan option is only how we get
+  loaded.
+- **Fallback:** if the host can't start, the proxy should render in-process
+  (FusionFix's DXVK, our x86 DXVK, or the system D3D9) instead of failing.
+- **Main audience:** FusionFix users with heavy mods (texture and vehicle
+  packs, high view distance). That's most modded PC players, and it's where
+  the address-space wall is (SISCO's changelog; our worst case, about 300 MB
+  largest free block, was on the user's modded setup).
+- **No other mods: gain unproven.** A native-D3D9 game also keeps the
+  driver's D3D9 code and D3D9's system-memory copies of textures in its
+  4 GB, so moving rendering out frees space there too. But a vanilla game
+  may never get near the limit, and every frame pays some overhead for
+  talking to another process. As a side effect, a non-FusionFix install
+  would also give DXVK's performance, which overlaps what FusionFix already
+  offers.
+  - **To measure:** one vanilla session (FusionFix off, ideally a separate
+    copy of the game) with `AddrSpaceMon.exe` running. It works from outside
+    the game, without the plugin. How much do the native renderer and driver
+    take, and how close does the game get to the limit?
+- **Leaning:** design for FusionFix users and treat a no-FusionFix install
+  as a cheap extra, not something to design around. Revisit after the
+  vanilla measurement.
+- Also to settle before release: licences (DXVK is zlib: bundle its notice;
+  MinHook is BSD-2, but only in AddrSpaceDiag), which game versions to
+  support (the proxy works at the D3D9 level, so it shouldn't depend on the
+  exe version, but 1.2.0.59 is the only one tested), and SISCO
+  compatibility (1c).
+
+## Reference material
+- **apitrace:** D3D9 call tracing and replay (serialization of the whole API).
+- **Wine's new WoW64 mode** (`PROTON_USE_WOW64=1`): the same goal, with
+  32-bit code thunking to 64-bit libraries.
+- **Mesa Venus / virtio-gpu:** remoting a graphics API across a boundary.
+- **Chromium's GPU process:** cross-process rendering into a browser window.
+- **DXVK** source: the x64 d3d9 build becomes the host's backend.
+
+## Notes from this machine
+- GTA IV Complete Edition **1.2.0.59**, Steam, `X:\SteamLibrary\...\GTAIV\`.
+  LAA flag set.
+- `dinput8.dll` is Ultimate ASI Loader 9.7.4.
+- **FusionFix's renderer chain** (important for milestone 1): FusionFix ships
+  its own `d3d9.dll` (v5.1.2, exports `FusionFixGraphicsApiSwitch`). It reads
+  `d3d9.cfg` (`API=`) and loads either `vulkan.dll` (FusionFix's DXVK build)
+  or the system `d3d9.dll` ("Failed to load both vulkan.dll and d3d9.dll!").
+  The in-game choice is stored as `GraphicsAPI` in
+  `plugins\GTAIV.EFLC.FusionFix.cfg` (0 = DirectX 9, 1 = Vulkan). The proxy
+  will probably sit where `vulkan.dll` sits.
+- On 2026-11-26 the switcher and FusionFix's `vulkan.dll` had been replaced
+  with DXVK 3.1.1's **x64** `d3d9.dll`, which a 32-bit game can't load.
+  FusionFix then reset `GraphicsAPI` to 0, and SISCO reported native D3D9.
+  As of 2026-11-27 the originals are back: FusionFix's DXVK is byte-identical
+  to the official DXVK 3.1.1 x32 `d3d9.dll`.

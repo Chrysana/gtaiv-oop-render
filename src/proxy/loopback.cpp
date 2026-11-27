@@ -1,0 +1,312 @@
+// Loopback serialization: the command buffer, its decoder and the handle table.
+// See loopback.h for the protocol.
+
+#include "proxy.h"
+
+#include <vector>
+
+namespace proxy::lb {
+
+bool g_enabled = false;
+bool g_verifyShadow = false;
+
+namespace {
+
+CRITICAL_SECTION g_cs;  // recursive; initialised in init()
+
+// ---- handle table -------------------------------------------------------------
+// 256k entries (1 MB) is several times the most live objects seen in the game
+// (~57k). If it ever fills up, new objects get kNoHandle and every call that
+// involves them takes the sync path, which is slower but still correct.
+constexpr uint32_t kMaxHandles = 1u << 18;
+void* g_handles[kMaxHandles];
+SRWLOCK g_handleLock = SRWLOCK_INIT;  // leaf lock: nothing is acquired while holding it
+std::vector<uint32_t> g_freeHandles;
+uint32_t g_nextHandle = 1;  // 0 is null
+bool g_tableFullLogged = false;
+
+// ---- command buffer -----------------------------------------------------------
+constexpr size_t kBufferBytes = 1 << 20;  // flushed when full; in loopback it rarely fills
+std::vector<uint8_t> g_buf;
+size_t g_used = 0;
+
+// ---- statistics (under g_cs) ----------------------------------------------------
+struct Counters {
+    unsigned long long commands = 0, bytes = 0, flushes = 0, syncs = 0, flushTicks = 0, failures = 0, stale = 0;
+};
+Counters g_total, g_reported;
+unsigned g_failuresByOp[static_cast<size_t>(Op::Count) + 1];
+unsigned g_failuresLogged = 0;
+
+LONG64 qpc()
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+// Reads one command's arguments (the decode.inc cases use it as `r`).
+class Reader {
+public:
+    Reader(const uint8_t* p, const uint8_t* end) : p_(p), end_(end) {}
+
+    template <class T>
+    T get()
+    {
+        static_assert(sizeof(T) == 4, "loopback scalars must be 32-bit");
+        T v{};
+        if (!take(4)) return v;
+        std::memcpy(&v, p_ - 4, 4);
+        return v;
+    }
+    template <class T>
+    T* object()
+    {
+        const uint32_t h = get<uint32_t>();
+        if (h == 0) return nullptr;
+        if (h >= kMaxHandles || !g_handles[h]) {
+            bad_ = true;
+            return nullptr;
+        }
+        return static_cast<T*>(g_handles[h]);
+    }
+    template <class T>
+    const T* blob()
+    {
+        const uint32_t n = get<uint32_t>();
+        if (n == kNull) return nullptr;
+        const uint8_t* data = p_;
+        if (!take((n + 3) & ~3u)) return nullptr;
+        return reinterpret_cast<const T*>(data);
+    }
+    bool bad() const { return bad_; }
+
+private:
+    bool take(size_t n)
+    {
+        if (static_cast<size_t>(end_ - p_) < n) {
+            bad_ = true;
+            return false;
+        }
+        p_ += n;
+        return true;
+    }
+    const uint8_t* p_;
+    const uint8_t* end_;
+    bool bad_ = false;
+};
+
+void staleHandle(Op op)
+{
+    if (g_total.stale++ < 20)
+        log("loopback error: %s refers to an object that no longer exists (or a malformed command); skipped",
+            opName(op));
+}
+
+void failed(Op op, HRESULT hr)
+{
+    ++g_total.failures;
+    cap::noteDeferredFailure(op, hr);  // so a replayer expects it too
+    ++g_failuresByOp[static_cast<size_t>(op)];
+    if (g_failuresLogged++ < 20)
+        log("loopback: deferred %s failed when executed: 0x%08lX (the game was told D3D_OK)", opName(op),
+            static_cast<unsigned long>(hr));
+}
+
+void execute(Op op, Reader& r)
+{
+    HRESULT hr = D3D_OK;
+    switch (op) {
+#include "generated/decode.inc"
+    default:
+        staleHandle(op);
+        return;
+    }
+    if (FAILED(hr)) failed(op, hr);
+}
+
+}  // namespace
+
+void init()
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(
+        &once,
+        [](PINIT_ONCE, PVOID, PVOID*) -> BOOL {
+            InitializeCriticalSectionAndSpinCount(&g_cs, 4000);
+            const std::wstring ini = moduleDir() + L"D3D9Proxy.ini";
+            wchar_t mode[32] = L"";
+            if (!GetEnvironmentVariableW(L"D3D9PROXY_MODE", mode, _countof(mode)))
+                GetPrivateProfileStringW(L"Proxy", L"Mode", L"passthrough", mode, _countof(mode), ini.c_str());
+            g_enabled = _wcsicmp(mode, L"loopback") == 0;
+            wchar_t verify[8] = L"";
+            if (!GetEnvironmentVariableW(L"D3D9PROXY_VERIFY", verify, _countof(verify)))
+                GetPrivateProfileStringW(L"Proxy", L"ShadowVerify", L"0", verify, _countof(verify), ini.c_str());
+            g_verifyShadow = g_enabled && _wtoi(verify) != 0;
+            if (g_enabled) g_buf.resize(kBufferBytes);
+            if (g_enabled) cap::configure();
+            log("mode: %s%s", g_enabled ? "loopback (calls go through the command buffer)" : "pass-through",
+                g_verifyShadow ? ", shadow state in verify mode" : "");
+            return TRUE;
+        },
+        nullptr, nullptr);
+}
+
+uint32_t allocHandle(void* real)
+{
+    AcquireSRWLockExclusive(&g_handleLock);
+    uint32_t h = kNoHandle;
+    if (!g_freeHandles.empty()) {
+        h = g_freeHandles.back();
+        g_freeHandles.pop_back();
+    } else if (g_nextHandle < kMaxHandles) {
+        h = g_nextHandle++;
+    }
+    if (h != kNoHandle) g_handles[h] = real;
+    const bool full = h == kNoHandle && !g_tableFullLogged;
+    if (full) g_tableFullLogged = true;
+    ReleaseSRWLockExclusive(&g_handleLock);
+    if (full) log("loopback warning: handle table full (%u); new objects take the sync path", kMaxHandles);
+    return h;
+}
+
+void freeHandle(uint32_t h)
+{
+    if (h == 0 || h >= kMaxHandles) return;
+    AcquireSRWLockExclusive(&g_handleLock);
+    g_handles[h] = nullptr;
+    g_freeHandles.push_back(h);
+    ReleaseSRWLockExclusive(&g_handleLock);
+}
+
+uint32_t handleOfCore(const void* object)
+{
+    const WrapperCore* c = coreOf(const_cast<void*>(object));
+    if (c->cookie1 == kCookie1 && c->cookie2 == kCookie2) return c->handle;
+    noteForeign("object passed to a deferred call");
+    return kNoHandle;
+}
+
+UINT vertexCount(D3DPRIMITIVETYPE type, UINT n)
+{
+    switch (type) {
+    case D3DPT_POINTLIST: return n;
+    case D3DPT_LINELIST: return n * 2;
+    case D3DPT_LINESTRIP: return n + 1;
+    case D3DPT_TRIANGLELIST: return n * 3;
+    case D3DPT_TRIANGLESTRIP:
+    case D3DPT_TRIANGLEFAN: return n + 2;
+    default: return 0;
+    }
+}
+
+void lock() { EnterCriticalSection(&g_cs); }
+void unlock() { LeaveCriticalSection(&g_cs); }
+
+void flushLocked()
+{
+    if (!g_used) return;
+    const LONG64 t0 = qpc();
+    ++g_total.flushes;
+    cap::appendCommands(g_buf.data(), g_used);  // in stream order: sync records come after a flush
+    const uint8_t* p = g_buf.data();
+    const uint8_t* end = p + g_used;
+    while (end - p >= 12) {
+        uint16_t op16;
+        uint32_t total;
+        std::memcpy(&op16, p, 2);
+        std::memcpy(&total, p + 4, 4);
+        if (total < 12 || total > static_cast<size_t>(end - p)) {
+            log("loopback error: malformed command (op %u, %u bytes) at offset %zu; dropped the rest of the buffer",
+                op16, total, static_cast<size_t>(p - g_buf.data()));
+            break;
+        }
+        Reader r(p + 8, p + total);
+        execute(static_cast<Op>(op16), r);
+        p += total;
+    }
+    g_used = 0;
+    g_total.flushTicks += static_cast<unsigned long long>(qpc() - t0);
+}
+
+Encoder::Encoder(Op op, uint32_t handle, uint32_t argBytes)
+{
+    lock();
+    const uint32_t total = 12 + argBytes;
+    if (g_used + total > g_buf.size()) {
+        flushLocked();
+        if (total > g_buf.size()) g_buf.resize(total);  // one huge command (e.g. a big DrawPrimitiveUP)
+    }
+    uint8_t* p = g_buf.data() + g_used;
+    const uint16_t op16 = static_cast<uint16_t>(op), reserved = 0;
+    std::memcpy(p, &op16, 2);
+    std::memcpy(p + 2, &reserved, 2);
+    std::memcpy(p + 4, &total, 4);
+    std::memcpy(p + 8, &handle, 4);
+    p_ = p + 12;
+    end_ = p + total;
+    g_used += total;
+    ++g_total.commands;
+    g_total.bytes += total;
+}
+
+Encoder::~Encoder()
+{
+    if (p_ != end_) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            log("loopback error: an encoder wrote %d bytes more than it reserved", static_cast<int>(p_ - end_));
+        }
+    }
+    unlock();
+}
+
+SyncScope::SyncScope() : active_(g_enabled)
+{
+    if (!active_) return;
+    lock();
+    ++g_total.syncs;
+    flushLocked();
+}
+
+SyncScope::~SyncScope()
+{
+    if (active_) unlock();
+}
+
+std::string stats(double frames)
+{
+    if (!g_enabled) return {};
+    lock();
+    const Counters now = g_total;
+    const Counters d{now.commands - g_reported.commands, now.bytes - g_reported.bytes,
+                     now.flushes - g_reported.flushes,   now.syncs - g_reported.syncs,
+                     now.flushTicks - g_reported.flushTicks, now.failures - g_reported.failures,
+                     now.stale - g_reported.stale};
+    g_reported = now;
+    std::string worst;
+    unsigned worstCount = 0;
+    for (size_t i = 0; i < static_cast<size_t>(Op::Count); ++i)
+        if (g_failuresByOp[i] > worstCount) {
+            worstCount = g_failuresByOp[i];
+            worst = kOpNames[i];
+        }
+    unlock();
+
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    if (frames <= 0) frames = 1;
+    char line[512];
+    snprintf(line, sizeof line,
+             "loopback: %.0f commands/frame (%.0f KB/frame), %.0f flushes/frame (%.0f commands per flush), "
+             "%.0f sync calls/frame, executing %.2f ms/frame; deferred failures %llu this interval, %llu in total%s%s%s, "
+             "stale handles %llu",
+             d.commands / frames, d.bytes / frames / 1024.0, d.flushes / frames,
+             d.flushes ? static_cast<double>(d.commands) / d.flushes : 0.0, d.syncs / frames,
+             1000.0 * d.flushTicks / f.QuadPart / frames, d.failures, now.failures, worst.empty() ? "" : " (most: ",
+             worst.c_str(), worst.empty() ? "" : ")", now.stale);
+    return line;
+}
+
+}  // namespace proxy::lb

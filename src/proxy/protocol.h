@@ -1,0 +1,178 @@
+// The D3D9 command protocol: shared by the 32-bit proxy (encoder, loopback
+// decoder, capture writer) and the 64-bit tools that read the stream (the
+// replayer, later the render host). Everything here has the same layout on
+// x86 and x64: every field is 32 bits, and nothing pointer-sized is sent.
+//
+// Command layout (all fields 4-byte aligned):
+//   uint16 op, uint16 reserved, uint32 total bytes, uint32 object handle, args...
+//   scalar: 4 bytes. object: its handle (0 = null). blob: uint32 byte count
+//   (kNull = null pointer), then the bytes, padded to 4.
+//
+// Captured sync calls (op names starting with Cap_, see capture.h) use the
+// same layout: the inputs in parameter order, then the result, then the
+// handle of every object the call returned.
+#pragma once
+
+#include <windows.h>
+#include <d3d9.h>
+
+#include <cstdint>
+#include <cstring>
+
+namespace proxy::lb {
+
+enum class Op : uint16_t {
+#define PROXY_OP(name) name,
+#include "generated/ops.inc"
+#undef PROXY_OP
+    Count
+};
+
+inline const char* const kOpNames[] = {
+#define PROXY_OP(name) #name,
+#include "generated/ops.inc"
+#undef PROXY_OP
+    "?"};
+
+inline const char* opName(Op op)
+{
+    const auto i = static_cast<size_t>(op);
+    return kOpNames[i < static_cast<size_t>(Op::Count) ? i : static_cast<size_t>(Op::Count)];
+}
+
+constexpr uint32_t kNull = 0xFFFFFFFF;      // blob: null pointer; returned-object handle: null out pointer
+constexpr uint32_t kNoHandle = 0xFFFFFFFF;  // object without a handle (foreign, or the table was full)
+constexpr uint32_t kHeaderBytes = 12;
+
+constexpr uint32_t blobBytes(uint32_t n) { return 4 + (n == kNull ? 0 : (n + 3) & ~3u); }
+
+// FNV-1a over every op name: a capture is only readable by a build with the same op table.
+inline uint32_t opTableHash()
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < static_cast<size_t>(Op::Count); ++i) {
+        for (const char* p = kOpNames[i]; *p; ++p) h = (h ^ static_cast<uint8_t>(*p)) * 16777619u;
+        h = (h ^ 0xFF) * 16777619u;
+    }
+    return h;
+}
+
+// ---- capture files ------------------------------------------------------------------
+
+struct CaptureHeader {
+    char magic[8];         // "D3D9CAP\0"
+    uint32_t version;      // kCaptureVersion
+    uint32_t opCount;      // Op::Count of the writer
+    uint32_t opHash;       // opTableHash() of the writer
+    uint32_t headerBytes;  // sizeof(CaptureHeader)
+};
+constexpr uint32_t kCaptureVersion = 1;
+static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
+
+// D3DPRESENT_PARAMETERS without its window handle: 14 fields of 32 bits.
+constexpr uint32_t kPresentParamsWords = 14;
+inline void packPresentParams(const D3DPRESENT_PARAMETERS& p, uint32_t out[kPresentParamsWords])
+{
+    const uint32_t v[kPresentParamsWords] = {p.BackBufferWidth,
+                                             p.BackBufferHeight,
+                                             static_cast<uint32_t>(p.BackBufferFormat),
+                                             p.BackBufferCount,
+                                             static_cast<uint32_t>(p.MultiSampleType),
+                                             p.MultiSampleQuality,
+                                             static_cast<uint32_t>(p.SwapEffect),
+                                             0,  // hDeviceWindow: the reader supplies its own window
+                                             static_cast<uint32_t>(p.Windowed),
+                                             static_cast<uint32_t>(p.EnableAutoDepthStencil),
+                                             static_cast<uint32_t>(p.AutoDepthStencilFormat),
+                                             p.Flags,
+                                             p.FullScreen_RefreshRateInHz,
+                                             p.PresentationInterval};
+    std::memcpy(out, v, sizeof v);
+}
+inline void unpackPresentParams(const uint32_t in[kPresentParamsWords], HWND window, D3DPRESENT_PARAMETERS* p)
+{
+    *p = {};
+    p->BackBufferWidth = in[0];
+    p->BackBufferHeight = in[1];
+    p->BackBufferFormat = static_cast<D3DFORMAT>(in[2]);
+    p->BackBufferCount = in[3];
+    p->MultiSampleType = static_cast<D3DMULTISAMPLE_TYPE>(in[4]);
+    p->MultiSampleQuality = in[5];
+    p->SwapEffect = static_cast<D3DSWAPEFFECT>(in[6]);
+    p->hDeviceWindow = window;
+    p->Windowed = static_cast<BOOL>(in[8]);
+    p->EnableAutoDepthStencil = static_cast<BOOL>(in[9]);
+    p->AutoDepthStencilFormat = static_cast<D3DFORMAT>(in[10]);
+    p->Flags = in[11];
+    p->FullScreen_RefreshRateInHz = in[12];
+    p->PresentationInterval = in[13];
+}
+
+// Upload records (Cap_Upload*): which part of which object the game wrote.
+enum class UploadTarget : uint32_t { VertexBuffer, IndexBuffer, Texture, CubeTexture, Surface, VolumeTexture, Volume };
+
+// Memory layout of a lockable format: blocks of blockW x blockH pixels, each
+// bytesPerBlock bytes. bytesPerBlock == 0: unknown (not captured).
+struct FormatLayout {
+    uint32_t blockW = 1, blockH = 1, bytesPerBlock = 0;
+};
+inline FormatLayout formatLayout(D3DFORMAT f)
+{
+    switch (static_cast<DWORD>(f)) {
+    case D3DFMT_A32B32G32R32F: return {1, 1, 16};
+    case D3DFMT_A16B16G16R16:
+    case D3DFMT_A16B16G16R16F:
+    case D3DFMT_Q16W16V16U16:
+    case D3DFMT_G32R32F: return {1, 1, 8};
+    case D3DFMT_A8R8G8B8:
+    case D3DFMT_X8R8G8B8:
+    case D3DFMT_A8B8G8R8:
+    case D3DFMT_X8B8G8R8:
+    case D3DFMT_A2R10G10B10:
+    case D3DFMT_A2B10G10R10:
+    case D3DFMT_G16R16:
+    case D3DFMT_G16R16F:
+    case D3DFMT_R32F:
+    case D3DFMT_Q8W8V8U8:
+    case D3DFMT_V16U16:
+    case D3DFMT_X8L8V8U8:
+    case D3DFMT_A2W10V10U10:
+    case D3DFMT_D32F_LOCKABLE:
+    case D3DFMT_D32_LOCKABLE:
+    case D3DFMT_INDEX32: return {1, 1, 4};
+    case D3DFMT_R8G8B8: return {1, 1, 3};
+    case D3DFMT_R5G6B5:
+    case D3DFMT_X1R5G5B5:
+    case D3DFMT_A1R5G5B5:
+    case D3DFMT_A4R4G4B4:
+    case D3DFMT_X4R4G4B4:
+    case D3DFMT_A8R3G3B2:
+    case D3DFMT_A8L8:
+    case D3DFMT_A8P8:
+    case D3DFMT_L16:
+    case D3DFMT_R16F:
+    case D3DFMT_V8U8:
+    case D3DFMT_L6V5U5:
+    case D3DFMT_D16_LOCKABLE:
+    case D3DFMT_INDEX16: return {1, 1, 2};
+    case D3DFMT_A8:
+    case D3DFMT_L8:
+    case D3DFMT_P8:
+    case D3DFMT_R3G3B2:
+    case D3DFMT_A4L4: return {1, 1, 1};
+    case D3DFMT_UYVY:
+    case D3DFMT_YUY2:
+    case D3DFMT_R8G8_B8G8:
+    case D3DFMT_G8R8_G8B8: return {2, 1, 4};
+    case D3DFMT_DXT1:
+    case MAKEFOURCC('A', 'T', 'I', '1'): return {4, 4, 8};
+    case D3DFMT_DXT2:
+    case D3DFMT_DXT3:
+    case D3DFMT_DXT4:
+    case D3DFMT_DXT5:
+    case MAKEFOURCC('A', 'T', 'I', '2'): return {4, 4, 16};
+    default: return {};
+    }
+}
+
+}  // namespace proxy::lb

@@ -1,0 +1,494 @@
+// proxytest: a 32-bit D3D9 program for testing the proxy outside the game.
+//   proxytest.exe <path\to\proxy\vulkan.dll> [seconds]
+// Loads the proxy explicitly (as FusionFix's switcher does), creates a
+// windowed device, and checks the wrapping rules: object identity, parent and
+// child links, locks, draws, queries, state blocks, render targets, a Reset,
+// swap-chain Present and clean release. Prints PASS/FAIL per check; the exit
+// code is the number of failures.
+//
+// It opens a visible window: never run it while the game is running.
+
+#include <windows.h>
+#include <d3d9.h>
+
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+
+static int g_failures = 0;
+#define CHECK(cond, what)                                                       \
+    do {                                                                        \
+        const bool ok_ = (cond);                                                \
+        std::printf("%s  %s\n", ok_ ? "PASS" : "FAIL", what);                   \
+        if (!ok_) ++g_failures;                                                 \
+    } while (0)
+
+static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
+
+struct Vertex {
+    float x, y, z, rhw;
+    DWORD color;
+};
+static const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
+
+template <class T>
+static void release(T*& p)
+{
+    if (p) p->Release();
+    p = nullptr;
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    if (argc < 2) {
+        std::fputs("usage: proxytest <proxy vulkan.dll> [seconds]\n", stderr);
+        return 2;
+    }
+    const int seconds = argc > 2 ? _wtoi(argv[2]) : 3;
+    wchar_t mode[32] = L"";
+    GetEnvironmentVariableW(L"D3D9PROXY_MODE", mode, _countof(mode));
+    const bool loopback = _wcsicmp(mode, L"loopback") == 0;  // as the proxy decides it (without an ini)
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = wndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"proxytest";
+    RegisterClassW(&wc);
+    HWND window = CreateWindowW(L"proxytest", L"D3D9 proxy test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 640,
+                                480, nullptr, nullptr, wc.hInstance, nullptr);
+
+    HMODULE dll = LoadLibraryW(argv[1]);
+    if (!dll) {
+        std::printf("FAIL  LoadLibrary(proxy): %lu\n", GetLastError());
+        return 1;
+    }
+    using CreateFn = IDirect3D9*(WINAPI*)(UINT);
+    auto create = reinterpret_cast<CreateFn>(GetProcAddress(dll, "Direct3DCreate9"));
+    IDirect3D9* d3d = create ? create(D3D_SDK_VERSION) : nullptr;
+    CHECK(d3d != nullptr, "Direct3DCreate9");
+    if (!d3d) return 1;
+
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+    pp.hDeviceWindow = window;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    IDirect3DDevice9* dev = nullptr;
+    HRESULT hr = d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING |
+                                   D3DCREATE_MULTITHREADED, &pp, &dev);
+    CHECK(SUCCEEDED(hr), "CreateDevice");
+    if (FAILED(hr)) return 1;
+
+    // --- top-level identity
+    IDirect3D9* parent = nullptr;
+    dev->GetDirect3D(&parent);
+    CHECK(parent == d3d, "GetDirect3D returns the IDirect3D9 wrapper");
+    release(parent);
+
+    // --- swap chain and back buffer identity
+    IDirect3DSwapChain9 *sc1 = nullptr, *sc2 = nullptr;
+    dev->GetSwapChain(0, &sc1);
+    dev->GetSwapChain(0, &sc2);
+    CHECK(sc1 && sc1 == sc2, "GetSwapChain twice returns the same wrapper");
+    IDirect3DDevice9* scDev = nullptr;
+    sc1->GetDevice(&scDev);
+    CHECK(scDev == dev, "SwapChain::GetDevice returns the device wrapper");
+    release(scDev);
+    IDirect3DSurface9 *bb1 = nullptr, *bb2 = nullptr, *rt0 = nullptr;
+    dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb1);
+    sc1->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb2);
+    dev->GetRenderTarget(0, &rt0);
+    CHECK(bb1 && bb1 == bb2 && bb1 == rt0, "back buffer: device, swap chain and GetRenderTarget agree");
+    IDirect3DSwapChain9* bbContainer = nullptr;
+    bb1->GetContainer(IID_IDirect3DSwapChain9, reinterpret_cast<void**>(&bbContainer));
+    CHECK(bbContainer == sc1, "BackBuffer::GetContainer(swap chain) returns the swap-chain wrapper");
+    release(bbContainer);
+    release(sc2);
+    release(bb2);
+    IDirect3DSurface9 *ds1 = nullptr, *ds2 = nullptr;
+    dev->GetDepthStencilSurface(&ds1);
+    dev->GetDepthStencilSurface(&ds2);
+    CHECK(ds1 && ds1 == ds2, "GetDepthStencilSurface twice returns the same wrapper");
+    release(ds2);
+
+    // --- texture, its surfaces, locks, and SetTexture/GetTexture identity
+    IDirect3DTexture9* tex = nullptr;
+    hr = dev->CreateTexture(64, 64, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr);
+    CHECK(SUCCEEDED(hr) && tex, "CreateTexture (managed, full mip chain)");
+    IDirect3DSurface9 *lvl0a = nullptr, *lvl0b = nullptr, *lvl1 = nullptr;
+    tex->GetSurfaceLevel(0, &lvl0a);
+    tex->GetSurfaceLevel(0, &lvl0b);
+    tex->GetSurfaceLevel(1, &lvl1);
+    CHECK(lvl0a && lvl0a == lvl0b && lvl1 && lvl1 != lvl0a, "GetSurfaceLevel: same level same wrapper, other level another");
+    IDirect3DTexture9* texContainer = nullptr;
+    lvl0a->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&texContainer));
+    CHECK(texContainer == tex, "Surface::GetContainer(texture) returns the texture wrapper");
+    release(texContainer);
+    D3DLOCKED_RECT lr{};
+    hr = tex->LockRect(0, &lr, nullptr, 0);
+    if (SUCCEEDED(hr)) {
+        for (int y = 0; y < 64; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x80, 64 * 4);
+        tex->UnlockRect(0);
+    }
+    CHECK(SUCCEEDED(hr), "Texture::LockRect/UnlockRect");
+    hr = lvl1->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+    if (SUCCEEDED(hr)) lvl1->UnlockRect();
+    CHECK(SUCCEEDED(hr), "Surface::LockRect (mip 1)");
+    dev->SetTexture(0, tex);
+    IDirect3DBaseTexture9* bound = nullptr;
+    dev->GetTexture(0, &bound);
+    CHECK(bound == tex, "SetTexture then GetTexture returns the same wrapper");
+    release(bound);
+    release(lvl0b);
+
+    // --- descriptions (answered from the wrapper's cache in loopback mode)
+    D3DSURFACE_DESC sd{}, sd2{};
+    hr = lvl1->GetDesc(&sd);
+    CHECK(SUCCEEDED(hr) && sd.Width == 32 && sd.Height == 32 && sd.Format == D3DFMT_A8R8G8B8 &&
+              sd.Pool == D3DPOOL_MANAGED && sd.Type == D3DRTYPE_SURFACE,
+          "Surface::GetDesc (mip 1: 32x32 A8R8G8B8, managed)");
+    lvl1->GetDesc(&sd2);
+    CHECK(std::memcmp(&sd, &sd2, sizeof sd) == 0, "Surface::GetDesc twice gives the same answer");
+    {
+        // A level's reference count is its texture's, in both directions.
+        const ULONG texUp = tex->AddRef();
+        const ULONG lvlUp = lvl1->AddRef();
+        const ULONG lvlDown = lvl1->Release();
+        const ULONG texDown = tex->Release();
+        CHECK(lvlUp == texUp + 1 && lvlDown == texUp && texDown == texUp - 1,
+              "a texture level shares its texture's reference count");
+        IDirect3DResource9* res = nullptr;
+        lvl1->QueryInterface(IID_IDirect3DResource9, reinterpret_cast<void**>(&res));
+        CHECK(res == lvl1, "Surface::QueryInterface(IDirect3DResource9) returns the wrapper");
+        release(res);
+    }
+
+    // --- cube and volume textures
+    IDirect3DCubeTexture9* cube = nullptr;
+    dev->CreateCubeTexture(32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cube, nullptr);
+    IDirect3DSurface9* face = nullptr;
+    if (cube) cube->GetCubeMapSurface(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &face);
+    IDirect3DCubeTexture9* faceContainer = nullptr;
+    if (face) face->GetContainer(IID_IDirect3DCubeTexture9, reinterpret_cast<void**>(&faceContainer));
+    CHECK(cube && face && faceContainer == cube, "cube texture: face surface's container is the cube wrapper");
+    release(faceContainer);
+    IDirect3DSurface9* face2 = nullptr;
+    if (cube) cube->GetCubeMapSurface(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &face2);
+    IDirect3DSurface9* otherFace = nullptr;
+    if (cube) cube->GetCubeMapSurface(D3DCUBEMAP_FACE_POSITIVE_Z, 0, &otherFace);
+    CHECK(face2 == face && otherFace && otherFace != face,
+          "GetCubeMapSurface: same face same wrapper, another face another");
+    release(face2);
+    release(otherFace);
+    dev->SetTexture(1, cube);
+    dev->GetTexture(1, &bound);
+    CHECK(bound == cube, "GetTexture returns a cube texture as its own wrapper");
+    release(bound);
+    dev->SetTexture(1, nullptr);
+    IDirect3DVolumeTexture9* vol = nullptr;
+    dev->CreateVolumeTexture(16, 16, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol, nullptr);
+    IDirect3DVolume9* slice = nullptr;
+    if (vol) vol->GetVolumeLevel(0, &slice);
+    IDirect3DVolumeTexture9* volContainer = nullptr;
+    if (slice) slice->GetContainer(IID_IDirect3DVolumeTexture9, reinterpret_cast<void**>(&volContainer));
+    CHECK(vol && slice && volContainer == vol, "volume texture: volume's container is the volume-texture wrapper");
+    release(volContainer);
+    IDirect3DVolume9* slice2 = nullptr;
+    if (vol) vol->GetVolumeLevel(0, &slice2);
+    D3DVOLUME_DESC vd{};
+    if (slice2) slice2->GetDesc(&vd);
+    CHECK(slice2 == slice && vd.Width == 16 && vd.Height == 16 && vd.Depth == 4,
+          "GetVolumeLevel twice returns the same wrapper; Volume::GetDesc is 16x16x4");
+    release(slice2);
+    D3DLOCKED_BOX lb{};
+    hr = slice ? slice->LockBox(&lb, nullptr, 0) : E_FAIL;
+    if (SUCCEEDED(hr)) slice->UnlockBox();
+    CHECK(SUCCEEDED(hr), "Volume::LockBox");
+
+    // --- buffers, declarations, draws
+    IDirect3DVertexBuffer9* vb = nullptr;
+    dev->CreateVertexBuffer(3 * sizeof(Vertex), D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &vb, nullptr);
+    void* data = nullptr;
+    hr = vb ? vb->Lock(0, 0, &data, D3DLOCK_DISCARD) : E_FAIL;
+    if (SUCCEEDED(hr)) {
+        const Vertex tri[3] = {{320, 50, 0.5f, 1, 0xFFFF0000}, {560, 400, 0.5f, 1, 0xFF00FF00}, {80, 400, 0.5f, 1, 0xFF0000FF}};
+        std::memcpy(data, tri, sizeof tri);
+        vb->Unlock();
+    }
+    CHECK(SUCCEEDED(hr), "VertexBuffer::Lock/Unlock");
+    IDirect3DIndexBuffer9* ib = nullptr;
+    dev->CreateIndexBuffer(3 * sizeof(WORD), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, nullptr);
+    hr = ib ? ib->Lock(0, 0, &data, 0) : E_FAIL;
+    if (SUCCEEDED(hr)) {
+        const WORD idx[3] = {0, 1, 2};
+        std::memcpy(data, idx, sizeof idx);
+        ib->Unlock();
+    }
+    CHECK(SUCCEEDED(hr), "IndexBuffer::Lock/Unlock");
+    D3DVERTEXBUFFER_DESC vbd{};
+    D3DINDEXBUFFER_DESC ibd{};
+    if (vb) vb->GetDesc(&vbd);
+    if (ib) ib->GetDesc(&ibd);
+    CHECK(vbd.Size == 3 * sizeof(Vertex) && vbd.FVF == kFvf && vbd.Pool == D3DPOOL_DEFAULT, "VertexBuffer::GetDesc");
+    CHECK(ibd.Size == 3 * sizeof(WORD) && ibd.Format == D3DFMT_INDEX16, "IndexBuffer::GetDesc");
+    dev->SetStreamSource(0, vb, 0, sizeof(Vertex));
+    IDirect3DVertexBuffer9* gotVb = nullptr;
+    UINT offset = 0, stride = 0;
+    dev->GetStreamSource(0, &gotVb, &offset, &stride);
+    CHECK(gotVb == vb && stride == sizeof(Vertex), "SetStreamSource then GetStreamSource returns the same wrapper");
+    release(gotVb);
+    dev->SetIndices(ib);
+    IDirect3DIndexBuffer9* gotIb = nullptr;
+    dev->GetIndices(&gotIb);
+    CHECK(gotIb == ib, "SetIndices then GetIndices returns the same wrapper");
+    release(gotIb);
+    const D3DVERTEXELEMENT9 elems[] = {{0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITIONT, 0},
+                                       {0, 16, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
+                                       D3DDECL_END()};
+    IDirect3DVertexDeclaration9 *decl = nullptr, *gotDecl = nullptr;
+    dev->CreateVertexDeclaration(elems, &decl);
+    dev->SetVertexDeclaration(decl);
+    dev->GetVertexDeclaration(&gotDecl);
+    CHECK(decl && gotDecl == decl, "SetVertexDeclaration then GetVertexDeclaration returns the same wrapper");
+    release(gotDecl);
+
+    // --- query and state block
+    IDirect3DQuery9* query = nullptr;
+    hr = dev->CreateQuery(D3DQUERYTYPE_EVENT, nullptr);
+    CHECK(SUCCEEDED(hr), "CreateQuery(event, null) support check");
+    dev->CreateQuery(D3DQUERYTYPE_EVENT, &query);
+    IDirect3DStateBlock9* sb = nullptr;
+    dev->CreateStateBlock(D3DSBT_ALL, &sb);
+    CHECK(query && sb, "CreateQuery and CreateStateBlock");
+    dev->BeginStateBlock();
+    dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    IDirect3DStateBlock9* recorded = nullptr;
+    dev->EndStateBlock(&recorded);
+    CHECK(recorded != nullptr, "BeginStateBlock/EndStateBlock");
+    {
+        // A second BeginStateBlock while recording: D3D9 says INVALIDCALL. In
+        // loopback mode it's deferred (D3D_OK now) and the proxy logs a note
+        // plus the deferred failure.
+        dev->BeginStateBlock();
+        const HRESULT second = dev->BeginStateBlock();
+        IDirect3DStateBlock9* twice = nullptr;
+        dev->EndStateBlock(&twice);
+        std::printf("      second BeginStateBlock returned 0x%08lX\n", static_cast<unsigned long>(second));
+        CHECK(loopback ? second == D3D_OK : second == D3DERR_INVALIDCALL,
+              "a second BeginStateBlock fails (pass-through) or is deferred (loopback)");
+        CHECK(twice != nullptr, "EndStateBlock after a double BeginStateBlock still returns a block");
+        release(twice);
+    }
+
+    // --- render to a texture, then back to the back buffer
+    IDirect3DTexture9* rtTex = nullptr;
+    dev->CreateTexture(256, 256, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &rtTex, nullptr);
+    IDirect3DSurface9* rtSurf = nullptr;
+    if (rtTex) rtTex->GetSurfaceLevel(0, &rtSurf);
+    dev->SetRenderTarget(0, rtSurf);
+    IDirect3DSurface9* gotRt = nullptr;
+    dev->GetRenderTarget(0, &gotRt);
+    CHECK(rtSurf && gotRt == rtSurf, "SetRenderTarget(texture level) then GetRenderTarget returns the same wrapper");
+    release(gotRt);
+    dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+    dev->SetRenderTarget(0, bb1);
+    hr = dev->StretchRect(rtSurf, nullptr, bb1, nullptr, D3DTEXF_LINEAR);
+    CHECK(SUCCEEDED(hr), "StretchRect(texture surface -> back buffer)");
+
+    // --- pixels: the deferred calls (in loopback mode) really execute, in order.
+    // Clear the 256x256 target, draw a red triangle in its top-left half, read back.
+    {
+        dev->SetRenderTarget(0, rtSurf);
+        dev->SetRenderState(D3DRS_ZENABLE, FALSE);
+        dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+        dev->BeginScene();
+        dev->SetTexture(0, nullptr);
+        dev->SetFVF(kFvf);
+        const Vertex red[3] = {{0, 0, 0.5f, 1, 0xFFFF0000}, {200, 0, 0.5f, 1, 0xFFFF0000}, {0, 200, 0.5f, 1, 0xFFFF0000}};
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, red, sizeof(Vertex));
+        dev->EndScene();
+        IDirect3DSurface9* sys = nullptr;
+        dev->CreateOffscreenPlainSurface(256, 256, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr);
+        DWORD inside = 0, outside = 0;
+        D3DLOCKED_RECT px{};
+        if (sys && SUCCEEDED(dev->GetRenderTargetData(rtSurf, sys)) && SUCCEEDED(sys->LockRect(&px, nullptr, D3DLOCK_READONLY))) {
+            auto pixel = [&](int x, int y) { return static_cast<const DWORD*>(px.pBits)[y * (px.Pitch / 4) + x] & 0xFFFFFF; };
+            inside = pixel(20, 20);
+            outside = pixel(250, 250);
+            sys->UnlockRect();
+        }
+        release(sys);
+        std::printf("      pixels: inside the triangle %06lX (want FF0000), outside %06lX (want 204060)\n", inside, outside);
+        CHECK(inside == 0xFF0000 && outside == 0x204060, "Clear + DrawPrimitiveUP produce the expected pixels");
+        dev->SetRenderState(D3DRS_ZENABLE, TRUE);
+        dev->SetRenderTarget(0, bb1);
+    }
+
+    // --- state queries (answered from the shadow state in loopback mode)
+    {
+        DWORD v = 0;
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x42);
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(v == 0x42, "SetRenderState then GetRenderState");
+        dev->SetSamplerState(1, D3DSAMP_MAXANISOTROPY, 4);
+        dev->GetSamplerState(1, D3DSAMP_MAXANISOTROPY, &v);
+        CHECK(v == 4, "SetSamplerState then GetSamplerState");
+        dev->SetFVF(kFvf);
+        dev->GetFVF(&v);
+        CHECK(v == kFvf, "SetFVF then GetFVF");
+
+        dev->SetTexture(2, tex);
+        IDirect3DBaseTexture9* gotTex = nullptr;
+        dev->GetTexture(2, &gotTex);
+        CHECK(gotTex == tex, "SetTexture then GetTexture returns the same wrapper");
+        release(gotTex);
+        dev->SetTexture(2, nullptr);
+        dev->GetTexture(2, &gotTex);
+        CHECK(gotTex == nullptr, "GetTexture after unbinding returns null");
+
+        dev->SetStreamSource(1, vb, 12, sizeof(Vertex));
+        IDirect3DVertexBuffer9* gotStream = nullptr;
+        UINT gotOffset = 0, gotStride = 0;
+        dev->GetStreamSource(1, &gotStream, &gotOffset, &gotStride);
+        CHECK(gotStream == vb && gotOffset == 12 && gotStride == sizeof(Vertex), "SetStreamSource then GetStreamSource");
+        release(gotStream);
+        dev->SetStreamSource(1, nullptr, 0, 0);
+
+        // SetRenderTarget(0) resets the viewport and scissor rect to the target's size.
+        dev->SetRenderTarget(0, rtSurf);
+        D3DVIEWPORT9 vp{};
+        RECT sc{};
+        dev->GetViewport(&vp);
+        dev->GetScissorRect(&sc);
+        CHECK(vp.X == 0 && vp.Y == 0 && vp.Width == 256 && vp.Height == 256 && vp.MinZ == 0 && vp.MaxZ == 1,
+              "SetRenderTarget(0) resets the viewport to the target's size");
+        CHECK(sc.left == 0 && sc.top == 0 && sc.right == 256 && sc.bottom == 256,
+              "SetRenderTarget(0) resets the scissor rect to the target's size");
+        const D3DVIEWPORT9 custom{10, 20, 30, 40, 0.25f, 0.75f};
+        dev->SetViewport(&custom);
+        dev->GetViewport(&vp);
+        CHECK(std::memcmp(&vp, &custom, sizeof vp) == 0, "SetViewport then GetViewport");
+        dev->SetRenderTarget(0, bb1);
+
+        // While a state block records, Set* calls don't change the device...
+        dev->BeginStateBlock();
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x99);
+        IDirect3DStateBlock9* block = nullptr;
+        dev->EndStateBlock(&block);
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(v == 0x42, "a Set* recorded into a state block leaves the device state alone");
+        // ...until the block is applied.
+        if (block) block->Apply();
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(v == 0x99, "StateBlock::Apply changes the state");
+        release(block);
+    }
+
+    // --- render loop: present through the swap chain (as GTA IV does)
+    const ULONGLONG end = GetTickCount64() + seconds * 1000ull;
+    unsigned frames = 0;
+    bool didReset = false, presentOk = true;
+    while (GetTickCount64() < end) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(frames % 256, 32, 64), 1.0f, 0);
+        dev->BeginScene();
+        sb->Capture();
+        dev->SetTexture(0, nullptr);
+        dev->SetFVF(kFvf);
+        dev->SetStreamSource(0, vb, 0, sizeof(Vertex));
+        dev->SetIndices(ib);
+        dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, 3, 0, 1);
+        const Vertex up[3] = {{20, 20, 0.5f, 1, 0xFFFFFFFF}, {120, 20, 0.5f, 1, 0xFFFFFFFF}, {20, 120, 0.5f, 1, 0xFFFFFFFF}};
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, up, sizeof(Vertex));
+        sb->Apply();
+        dev->EndScene();
+        query->Issue(D3DISSUE_END);
+        presentOk = presentOk && SUCCEEDED(sc1->Present(nullptr, nullptr, nullptr, nullptr, 0));
+        ++frames;
+
+        if (!didReset && GetTickCount64() + seconds * 500ull > end) {
+            // Halfway: Reset. D3D9 requires releasing every DEFAULT-pool
+            // resource and back-buffer/depth reference first.
+            BOOL done = FALSE;
+            while (query->GetData(&done, sizeof done, D3DGETDATA_FLUSH) == S_FALSE) {
+            }
+            CHECK(done == TRUE, "event query completes");
+            dev->SetRenderTarget(0, bb1);
+            dev->SetStreamSource(0, nullptr, 0, 0);
+            dev->SetIndices(nullptr);
+            release(rtSurf);
+            release(rtTex);
+            release(vb);
+            release(ib);
+            release(query);
+            release(sb);
+            release(recorded);
+            release(bb1);
+            release(rt0);
+            release(ds1);
+            hr = dev->Reset(&pp);
+            CHECK(SUCCEEDED(hr), "Reset after releasing DEFAULT-pool resources");
+            dev->CreateVertexBuffer(3 * sizeof(Vertex), D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &vb, nullptr);
+            if (SUCCEEDED(vb->Lock(0, 0, &data, D3DLOCK_DISCARD))) {
+                const Vertex tri[3] = {{320, 50, 0.5f, 1, 0xFFFF00FF}, {560, 400, 0.5f, 1, 0xFF00FFFF}, {80, 400, 0.5f, 1, 0xFFFFFF00}};
+                std::memcpy(data, tri, sizeof tri);
+                vb->Unlock();
+            }
+            dev->CreateIndexBuffer(3 * sizeof(WORD), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, nullptr);
+            if (SUCCEEDED(ib->Lock(0, 0, &data, 0))) {
+                const WORD idx[3] = {0, 1, 2};
+                std::memcpy(data, idx, sizeof idx);
+                ib->Unlock();
+            }
+            dev->CreateQuery(D3DQUERYTYPE_EVENT, &query);
+            dev->CreateStateBlock(D3DSBT_ALL, &sb);
+            IDirect3DSurface9* newBb = nullptr;
+            sc1->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &newBb);
+            IDirect3DSurface9* newRt = nullptr;
+            dev->GetRenderTarget(0, &newRt);
+            CHECK(newBb && newBb == newRt, "after Reset: back buffer and render target agree");
+            release(newRt);
+            release(newBb);
+            didReset = true;
+        }
+    }
+    CHECK(presentOk, "SwapChain::Present every frame");
+    std::printf("rendered %u frames in %d s\n", frames, seconds);
+
+    // --- release order: surface outlives its texture (shared count)
+    release(lvl1);
+    tex->Release();  // texture first...
+    tex = nullptr;
+    const ULONG lastRef = lvl0a->Release();  // ...its surface last frees both
+    CHECK(lastRef == 0, "releasing a texture's last surface reference frees the texture");
+    lvl0a = nullptr;
+    dev->SetTexture(0, nullptr);
+    release(face);
+    release(cube);
+    release(slice);
+    release(vol);
+    release(vb);
+    release(ib);
+    release(decl);
+    release(query);
+    release(sb);
+    release(sc1);
+    dev->SetVertexDeclaration(nullptr);
+
+    const ULONG deviceLeft = dev->Release();
+    const ULONG d3dLeft = d3d->Release();
+    std::printf("final refcounts: device %lu, d3d %lu\n", deviceLeft, d3dLeft);
+    CHECK(deviceLeft == 0 && d3dLeft == 0, "device and IDirect3D9 fully released");
+    DestroyWindow(window);
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures;
+}

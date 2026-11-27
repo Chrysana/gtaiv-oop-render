@@ -1,0 +1,4 @@
+# Keep LF in the repository and the working tree: the generators write LF,
+# so regenerated files stay byte-identical.
+* text=auto eol=lf
+*.svg text eol=lf

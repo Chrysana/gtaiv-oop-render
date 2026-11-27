@@ -1,0 +1,192 @@
+{
+  "updated": "2026-11-27",
+  "note": "Edit this file, then run: python -I tools/gen_progress.py. Step states: done (works, tested in the game or against its data), built (works outside the game, not yet tested in it), todo. Each milestone's weight is its share of the whole project. A stat value of {milestones_done} is filled in by the script.",
+  "credit": {
+    "done": 1.0,
+    "built": 0.75,
+    "todo": 0.0
+  },
+  "stats": [
+    {
+      "value": "60 fps",
+      "label": "in game, through the command buffer"
+    },
+    {
+      "value": "~1.2 GB",
+      "label": "used by the renderer, to move out"
+    },
+    {
+      "value": "0 errors",
+      "label": "replaying a test capture in a 64-bit process"
+    },
+    {
+      "value": "{milestones_done}",
+      "label": "milestones complete"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "0",
+      "name": "Measure the address space",
+      "weight": 5,
+      "works": "An in-game profiler and a live monitor show who uses the 4 GB: DXVK and the driver take ~1.2 GB, plus up to ~1 GB unattributed.",
+      "next": "-",
+      "steps": [
+        {
+          "name": "address-space profiler (AddrSpaceDiag.asi)",
+          "state": "done"
+        },
+        {
+          "name": "live monitor (AddrSpaceMon.exe)",
+          "state": "done"
+        },
+        {
+          "name": "go/no-go measurement",
+          "state": "done"
+        }
+      ]
+    },
+    {
+      "id": "1",
+      "name": "Pass-through D3D9 proxy",
+      "weight": 10,
+      "works": "The proxy sits where FusionFix loads DXVK, wraps every D3D9 object and forwards every call; the game runs normally through it.",
+      "next": "How SISCO's DXVK interop query behaves once DXVK leaves the game (1c).",
+      "steps": [
+        {
+          "name": "1a: load and forward",
+          "state": "done"
+        },
+        {
+          "name": "1b: wrap every object",
+          "state": "done"
+        },
+        {
+          "name": "1c: SISCO's DXVK interop",
+          "state": "todo"
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "name": "Command stream, in one process",
+      "weight": 15,
+      "works": "Calls go through a command buffer at a steady 60 fps in game. Game-side answers for state queries, a capture-to-file and a 64-bit replayer.",
+      "next": "In-game test of the shadow state, caches, refcount checks and capture.",
+      "steps": [
+        {
+          "name": "2a: command buffer (loopback)",
+          "state": "done"
+        },
+        {
+          "name": "2b: shadow state",
+          "state": "built"
+        },
+        {
+          "name": "2b: per-object caches",
+          "state": "built"
+        },
+        {
+          "name": "2b: game-side reference counts",
+          "state": "built"
+        },
+        {
+          "name": "2c: capture and 64-bit replay",
+          "state": "built"
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "name": "Out-of-process render host",
+      "weight": 25,
+      "works": "A 64-bit process can render into a 32-bit process's window (prototype).",
+      "next": "RenderHost.exe takes the stream over shared memory; goal: the main menu renders.",
+      "steps": [
+        {
+          "name": "cross-process window prototype",
+          "state": "done"
+        },
+        {
+          "name": "shared-memory command ring",
+          "state": "todo"
+        },
+        {
+          "name": "round trips for sync calls",
+          "state": "todo"
+        },
+        {
+          "name": "present to the game's window",
+          "state": "todo"
+        },
+        {
+          "name": "DXVK profile and config in the host",
+          "state": "todo"
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "name": "Resources out of the game",
+      "weight": 20,
+      "works": "-",
+      "next": "Lock/Unlock through a staging ring, so the game never holds resource data. This is what frees the address space.",
+      "steps": [
+        {
+          "name": "buffer uploads through a staging ring",
+          "state": "todo"
+        },
+        {
+          "name": "texture uploads through a staging ring",
+          "state": "todo"
+        },
+        {
+          "name": "measure the address space freed",
+          "state": "todo"
+        }
+      ]
+    },
+    {
+      "id": "5",
+      "name": "Sync points and lifecycle",
+      "weight": 10,
+      "works": "-",
+      "next": "Queries, read-backs, Reset, device loss, alt-tab and resolution changes across processes.",
+      "steps": [
+        {
+          "name": "queries and read-backs",
+          "state": "todo"
+        },
+        {
+          "name": "Reset and device loss",
+          "state": "todo"
+        },
+        {
+          "name": "alt-tab and resolution changes",
+          "state": "todo"
+        }
+      ]
+    },
+    {
+      "id": "6",
+      "name": "Performance, compatibility, release",
+      "weight": 15,
+      "works": "-",
+      "next": "Frame times close to in-process; works with FusionFix and SISCO; an installer and a public release.",
+      "steps": [
+        {
+          "name": "frame-time parity",
+          "state": "todo"
+        },
+        {
+          "name": "FusionFix and SISCO compatibility",
+          "state": "todo"
+        },
+        {
+          "name": "packaging and release",
+          "state": "todo"
+        }
+      ]
+    }
+  ]
+}

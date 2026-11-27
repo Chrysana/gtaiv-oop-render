@@ -1,0 +1,231 @@
+// D3D9 pass-through proxy (milestone 1). Installed as vulkan.dll, where
+// FusionFix's d3d9.dll switcher loads DXVK from. It loads the real DXVK
+// (renamed to dxvk_d3d9.dll), wraps every D3D9 object the game can reach,
+// forwards every call unchanged, and logs call statistics.
+//
+// Wrapping rules (step 1b):
+//   - Identity: one wrapper per real object. A map from real object to
+//     wrapper makes Get* calls (GetTexture, GetRenderTarget, ...) return the
+//     wrapper the game already holds.
+//   - Unwrapping: every wrapper has a WrapperCore right after its vtable
+//     pointer, starting with two cookies, so unwrap() is a memory read with no
+//     lookup.
+//   - Lifetime: wrappers keep no reference count of their own; AddRef/Release
+//     go to the real object, and the wrapper is freed when the real count
+//     reaches zero. Texture surfaces and volumes share their texture's count
+//     (D3D9 semantics), so they're linked to the texture's wrapper and freed
+//     with it.
+#pragma once
+
+#include <windows.h>
+#include <d3d9.h>
+
+#include <cstdint>
+#include <string>
+#include <typeinfo>
+
+#include "capture.h"
+#include "loopback.h"
+#include "shadow.h"
+
+constexpr int kProxyProcCount = 17;
+extern "C" FARPROC g_proxyProcs[kProxyProcCount];  // real DLL's exports, by index (exports.cpp)
+
+namespace proxy {
+
+void log(const char* format, ...);
+// Logs "first use: <interface>::<method>" (called once per method).
+void noteFirstUse(const char* iface, const char* method);
+// Logs a QueryInterface that went to the real object (once per interface/IID).
+void noteBypass(const char* iface, REFIID riid, HRESULT hr);
+std::string narrow(const std::wstring& w);
+std::wstring moduleDir();  // folder of this DLL, with a trailing backslash
+HMODULE self();
+
+class Direct3D9Proxy;
+class Device9Proxy;
+IDirect3D9* wrapDirect3D9(IDirect3D9* real);
+
+// ---- the shared wrapper header ------------------------------------------------
+
+enum class Kind : uint32_t {
+#define PROXY_KIND(name) name,
+#include "generated/kinds.inc"
+#undef PROXY_KIND
+};
+const char* kindName(Kind k);
+
+constexpr uint32_t kCookie1 = 0x50394433;  // "3D9P"
+constexpr uint32_t kCookie2 = 0xC0FFEE42;
+
+struct WrapperCore {
+    uint32_t cookie1 = kCookie1;  // must stay first: unwrap() checks these
+    uint32_t cookie2 = kCookie2;
+    Kind kind{};
+    void* real = nullptr;               // the real object (same address for every interface in its chain)
+    Device9Proxy* device = nullptr;     // the device wrapper that created it
+    void (*destroy)(WrapperCore*) = nullptr;
+    // Texture surfaces/volumes: the texture wrapper whose count they share.
+    WrapperCore* parent = nullptr;
+    WrapperCore* firstChild = nullptr;
+    WrapperCore* nextSibling = nullptr;
+    uint32_t handle = lb::kNoHandle;    // loopback mode: the object's handle in the command stream
+    uint32_t width = 0, height = 0;     // surfaces: their size (for the shadow's viewport reset)
+
+    // ---- loopback mode only ----
+    // The public reference count as the game sees it, counted on the game side
+    // (wrappers.cpp). Kept on the root of a shared-count family: a texture
+    // surface's AddRef/Release count on its texture.
+    LONG refs = 0;
+    // Descriptions never change for a given object: filled when the wrapper
+    // is created, then GetDesc is answered from here (cache.cpp).
+    union {
+        D3DSURFACE_DESC surface;
+        D3DVOLUME_DESC volume;
+        D3DVERTEXBUFFER_DESC vertexBuffer;
+        D3DINDEXBUFFER_DESC indexBuffer;
+    } desc{};
+    bool descKnown = false;
+    // Textures: the wrapper of each level (cube textures: face * levels +
+    // level), filled the first time GetSurfaceLevel & co. return it. The
+    // levels are children of this wrapper, so they live exactly as long.
+    uint32_t levelSlots = 0;
+    WrapperCore** levels = nullptr;
+
+    WrapperCore() = default;
+    WrapperCore(const WrapperCore&) = delete;
+    WrapperCore& operator=(const WrapperCore&) = delete;
+    ~WrapperCore() { delete[] levels; }
+};
+
+// Where the core sits inside every wrapper: right after the vtable pointer.
+constexpr size_t kCoreOffset = sizeof(void*);
+
+inline WrapperCore* coreOf(void* object)
+{
+    return reinterpret_cast<WrapperCore*>(static_cast<char*>(object) + kCoreOffset);
+}
+inline void* objectOf(WrapperCore* core) { return reinterpret_cast<char*>(core) - kCoreOffset; }
+
+void noteForeign(const char* type);  // an unwrapped object came in (logged once per type)
+
+// Returns the real object behind a wrapper. Anything without the cookies is
+// passed through unchanged (and logged once): it came from a path that
+// bypasses the proxy.
+template <class T>
+T* unwrap(T* p)
+{
+    if (!p) return nullptr;
+    WrapperCore* c = coreOf(p);
+    if (c->cookie1 == kCookie1 && c->cookie2 == kCookie2) return static_cast<T*>(c->real);
+    noteForeign(typeid(T).name());
+    return p;
+}
+
+// Base for every wrapped object. The core must be the first data member.
+template <class Derived, class Iface, Kind K>
+class Wrapper : public Iface {
+public:
+    static constexpr Kind kKind = K;
+    using Interface = Iface;
+
+    Wrapper(Iface* real, Device9Proxy* device) : real_(real)
+    {
+        core_.kind = K;
+        core_.real = real;
+        core_.device = device;
+        core_.destroy = [](WrapperCore* c) { delete static_cast<Derived*>(static_cast<Wrapper*>(objectOf(c))); };
+    }
+    WrapperCore core_;
+    Iface* realObject() const { return real_; }
+
+protected:
+    Device9Proxy* proxyDevice() const { return core_.device; }
+    uint32_t proxyHandle() const { return core_.handle; }
+    Iface* real_;
+};
+
+// Release through a wrapper: releases the real object and, if its count
+// reached zero, frees the wrapper (and, for shared-count children, the whole
+// texture's wrappers).
+ULONG releaseWrapper(WrapperCore* core, IUnknown* real);
+// AddRef through a wrapper: the real AddRef, plus the game-side count.
+ULONG addRefWrapper(WrapperCore* core, IUnknown* real);
+// One line for the periodic report: game-side reference counts against the real ones.
+std::string refcountStats();
+std::string refcountTotals();
+std::string cacheStats(double frames);  // cache.cpp
+std::string cacheTotals();
+
+// Replace a real object returned by a D3D9 call with its wrapper (existing or new).
+void wrapOut(IDirect3DSwapChain9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DBaseTexture9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DTexture9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DCubeTexture9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DVolumeTexture9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DVertexBuffer9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DIndexBuffer9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DSurface9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DVolume9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DVertexShader9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DPixelShader9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DVertexDeclaration9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DQuery9** pp, Device9Proxy* device);
+void wrapOut(IDirect3DStateBlock9** pp, Device9Proxy* device);
+// GetDevice: hand back the device wrapper instead of the real device.
+void outDevice(IDirect3DDevice9** pp, Device9Proxy* device);
+// GetContainer: the container's wrapper, for whichever interface was asked for.
+void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
+
+// Called when a device wrapper goes away: frees every wrapper it created.
+void purgeDevice(Device9Proxy* device);
+size_t liveWrappers();
+// "Texture 1234 (+56 -12), ...": live wrappers per kind, created/destroyed since the last call.
+std::string wrapperStats();
+
+// ---- the hand-written top-level wrappers ---------------------------------------
+
+class Direct3D9Proxy final : public IDirect3D9 {
+public:
+    explicit Direct3D9Proxy(IDirect3D9* real) : real_(real) {}
+
+#include "generated/IDirect3D9.inc"
+
+private:
+    IDirect3D9* real_;
+};
+
+class Device9Proxy final : public IDirect3DDevice9 {
+public:
+    Device9Proxy(IDirect3DDevice9* real, Direct3D9Proxy* parent);
+    ~Device9Proxy();
+
+    IDirect3DDevice9* realDevice() const { return real_; }
+    void onFrame();  // from device or swap-chain Present
+    Shadow& shadow() { return shadow_; }  // loopback mode only, under the loopback lock
+    uint32_t handle() const { return handle_; }
+
+#include "generated/IDirect3DDevice9.inc"
+
+private:
+    Device9Proxy* proxyDevice() { return this; }
+    uint32_t proxyHandle() const { return handle_; }
+    void report(double seconds);
+
+    IDirect3DDevice9* real_;
+    uint32_t handle_ = lb::kNoHandle;  // loopback mode
+    Shadow shadow_;
+    Direct3D9Proxy* parent_;  // holds a reference for the device's lifetime
+
+    // Per-frame statistics, touched only from Present (the render thread).
+    double reportSeconds_ = 10;  // D3D9Proxy.ini [Proxy] ReportSeconds
+    LONG64 lastReport_ = 0;
+    unsigned frames_ = 0;
+    unsigned reports_ = 0;
+};
+
+// ---- the generated object wrappers --------------------------------------------
+
+#include "generated/wrapper_classes.inc"
+
+}  // namespace proxy

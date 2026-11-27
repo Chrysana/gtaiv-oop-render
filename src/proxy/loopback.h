@@ -1,0 +1,108 @@
+// Loopback serialization (milestone 2): D3D9 calls go through a command
+// buffer and are decoded and executed in the same process. This tests the
+// protocol, meaning handles instead of pointers, copied data and
+// deferred/sync classification, before a second process is involved.
+//
+// Enabled with D3D9Proxy.ini [Proxy] Mode=loopback (or the environment
+// variable D3D9PROXY_MODE=loopback). It's decided once, before the first
+// device is created.
+//
+//   deferred  (Set*, Draw*, Clear, ...; see generated/loopback_tiers.txt)
+//             encoded into the buffer; the caller gets D3D_OK right away.
+//             A deferred call that fails when executed is logged.
+//   sync      everything else: flush the buffer, then call the real object
+//             directly. Counted per method, because in the out-of-process
+//             version every one of them is a round trip.
+//
+// The command layout and op table are in protocol.h.
+//
+// One lock (recursive) orders everything: encoding, flushing, and sync calls.
+// Lock order: this lock before the wrapper map's lock, never the reverse.
+#pragma once
+
+#include <windows.h>
+#include <d3d9.h>
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include "protocol.h"
+
+namespace proxy::lb {
+
+extern bool g_enabled;  // set once by init(), before any device exists
+// Shadow state (2b) verify mode: every Get* the shadow could answer is also
+// asked of the device and compared. D3D9Proxy.ini [Proxy] ShadowVerify=1, or
+// D3D9PROXY_VERIFY=1. The device's answer is the one returned.
+extern bool g_verifyShadow;
+void init();            // reads the mode; logs it
+
+// Handle table: handle -> real object. Handle 0 means null.
+uint32_t allocHandle(void* real);
+void freeHandle(uint32_t handle);
+
+// The handle of a wrapped object (0 for null, kNoHandle for anything else).
+uint32_t handleOfCore(const void* object);
+template <class T>
+uint32_t handleOf(T* p)
+{
+    return p ? handleOfCore(p) : 0;
+}
+
+UINT vertexCount(D3DPRIMITIVETYPE type, UINT primitives);
+
+void lock();
+void unlock();
+void flushLocked();  // execute everything queued; caller holds the lock
+
+// Encodes one deferred command. Holds the lock from construction to destruction.
+class Encoder {
+public:
+    Encoder(Op op, uint32_t handle, uint32_t argBytes);
+    ~Encoder();
+    Encoder(const Encoder&) = delete;
+    Encoder& operator=(const Encoder&) = delete;
+
+    template <class T>
+    void put(T v)
+    {
+        static_assert(sizeof(T) == 4, "loopback scalars must be 32-bit");
+        std::memcpy(p_, &v, 4);
+        p_ += 4;
+    }
+    void blob(const void* data, uint32_t n)
+    {
+        put(n);
+        if (n == kNull) return;
+        std::memcpy(p_, data, n);
+        const uint32_t padded = (n + 3) & ~3u;
+        std::memset(p_ + n, 0, padded - n);
+        p_ += padded;
+    }
+
+private:
+    uint8_t* p_;
+    uint8_t* end_;
+};
+
+// A sync call: flushes, then holds the lock for the duration of the direct
+// call so nothing else is encoded or executed in between. No-op in
+// pass-through mode.
+class SyncScope {
+public:
+    SyncScope();
+    ~SyncScope();
+    SyncScope(const SyncScope&) = delete;
+    SyncScope& operator=(const SyncScope&) = delete;
+    bool active() const { return active_; }
+
+private:
+    bool active_;
+};
+
+// One line for the periodic report (counters since the last call).
+std::string stats(double frames);
+std::string shadowStats(double frames);  // shadow.cpp
+
+}  // namespace proxy::lb

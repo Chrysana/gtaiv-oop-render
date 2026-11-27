@@ -1,0 +1,200 @@
+<#
+.SYNOPSIS
+Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
+(D3D9 proxy + AddrSpaceDiag from this repo's builds).
+
+.EXAMPLE
+.\tools\gta-mode.ps1 -Normal     # play without any of this project's files
+.\tools\gta-mode.ps1 -Dev        # put the proxy and the diagnostic back (latest builds)
+.\tools\gta-mode.ps1 -Dev -Loopback   # same, with the proxy in loopback mode (milestone 2)
+.\tools\gta-mode.ps1 -Dev -Loopback -Verify    # loopback, checking the shadow state and caches against DXVK
+.\tools\gta-mode.ps1 -Dev -Loopback -Capture   # loopback, recording a capture (see -CaptureFrames)
+.\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
+.\tools\gta-mode.ps1             # show the current state
+
+.NOTES
+Normal: vulkan.dll (proxy) is removed and dxvk_d3d9.dll (DXVK) is renamed
+back to vulkan.dll; plugins\AddrSpaceDiag.asi becomes AddrSpaceDiag.asi.off
+(the ASI loader only loads *.asi). Logs are left alone.
+Dev: the reverse, copying the latest proxy and diagnostic from build\x86, and
+setting Mode= in D3D9Proxy.ini (loopback with -Loopback, otherwise passthrough).
+-Verify sets ShadowVerify=1 and -Capture sets Capture=<CapturePath> and
+CaptureFrames=; without them those lines are removed, so every -Dev run
+states the whole setup. The capture goes to the repo's captures\ folder by
+default, not the game folder.
+-Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
+the proxy at it (Real= in D3D9Proxy.ini), leaving FusionFix's DXVK alone.
+Without -Dxvk (and with -Normal) the custom copy and the Real= line go.
+DLLs are told apart by their version info: DXVK says "DXVK", the proxy has none.
+Refuses to run while GTAIV.exe is running.
+#>
+param(
+    [switch]$Normal,
+    [switch]$Dev,
+    [switch]$Loopback,
+    [switch]$Verify,
+    [switch]$Capture,
+    [int]$CaptureFrames = 3600,
+    [string]$CapturePath = (Join-Path (Split-Path -Parent $PSScriptRoot) "captures\gtaiv.d3d9cap"),
+    [string]$Dxvk,
+    [string]$GameDir  # default: $env:GTAIV_DIR, or found through Steam
+)
+
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "gta-common.ps1")
+$GameDir = Resolve-GtaIVDir $GameDir
+$repo = Split-Path -Parent $PSScriptRoot
+$builtProxy = Join-Path $repo "build\x86\src\proxy\RelWithDebInfo\vulkan.dll"
+$builtDiag = Join-Path $repo "build\x86\src\diag\RelWithDebInfo\AddrSpaceDiag.asi"
+
+$vulkan = Join-Path $GameDir "vulkan.dll"
+$fusionDxvk = Join-Path $GameDir "dxvk_d3d9.dll"
+$diag = Join-Path $GameDir "plugins\AddrSpaceDiag.asi"
+$diagOff = "$diag.off"
+$proxyIni = Join-Path $GameDir "D3D9Proxy.ini"
+$customDxvk = Join-Path $GameDir "dxvk_custom_d3d9.dll"
+
+# "x86" or "x64": a 32-bit game can only load an x86 DLL.
+function Get-Machine([string]$path) {
+    $b = [IO.File]::ReadAllBytes($path)
+    $pe = [BitConverter]::ToInt32($b, 0x3C)
+    switch ([BitConverter]::ToUInt16($b, $pe + 4)) { 0x14c { "x86" } 0x8664 { "x64" } default { "unknown" } }
+}
+
+# DXVK's own version string ("v3.2"); its file version info is always 10.0.17763.1.
+function Get-DxvkVersion([string]$path) {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+    $m = [regex]::Match($text, "\x00(v\d+\.\d+(?:\.\d+)?)\x00")
+    if ($m.Success) { $m.Groups[1].Value } else { "version unknown" }
+}
+
+# Sets [Proxy] <key>=<value> in D3D9Proxy.ini, keeping any other settings.
+# A $null value removes the key.
+function Set-ProxySetting([string]$key, $value) {
+    $lines = if (Test-Path $proxyIni) { @(Get-Content $proxyIni) } else { @() }
+    $pattern = "^\s*$([regex]::Escape($key))\s*="
+    if ($null -eq $value) {
+        $lines = @($lines | Where-Object { $_ -notmatch $pattern })
+    } elseif ($lines -match $pattern) {
+        $lines = $lines -replace "$pattern.*$", "$key=$value"
+    } elseif ($lines -match '^\s*\[Proxy\]') {
+        $out = @()
+        foreach ($l in $lines) { $out += $l; if ($l -match '^\s*\[Proxy\]') { $out += "$key=$value" } }
+        $lines = $out
+    } else {
+        $lines += "[Proxy]", "$key=$value"
+    }
+    Set-Content -Path $proxyIni -Value $lines -Encoding ascii
+}
+
+function Get-ProxySetting([string]$key) {
+    if (-not (Test-Path $proxyIni)) { return $null }
+    $m = Get-Content $proxyIni | Select-String -Pattern "^\s*$([regex]::Escape($key))\s*=\s*(.*)$" | Select-Object -First 1
+    if ($m) { $m.Matches[0].Groups[1].Value.Trim() } else { $null }
+}
+
+function Get-ProxyMode {
+    if ((Get-ProxySetting "Mode") -eq "loopback") { "loopback" } else { "passthrough" }
+}
+
+function Test-IsDxvk([string]$path) {
+    (Test-Path $path) -and ((Get-Item $path).VersionInfo.ProductName -eq "DXVK")
+}
+
+function Show-State {
+    $renderer = if (Test-IsDxvk $vulkan) { "DXVK (normal)" }
+                elseif ((Test-Path $vulkan) -and (Test-IsDxvk $fusionDxvk)) { "D3D9 proxy (dev)" }
+                elseif (Test-Path $vulkan) { "unknown vulkan.dll (neither DXVK nor proxy+DXVK)" }
+                else { "no vulkan.dll" }
+    $diagState = if (Test-Path $diag) { "enabled" } elseif (Test-Path $diagOff) { "disabled (.asi.off)" } else { "not installed" }
+    "renderer:      $renderer"
+    if ($renderer -like "D3D9 proxy*") {
+        "proxy mode:    $(Get-ProxyMode)"
+        $v = Get-ProxySetting "ShadowVerify"
+        if ($v -and $v -ne "0") { "verify:        on (ShadowVerify=$v)" }
+        $c = Get-ProxySetting "Capture"
+        if ($c) { "capture:       $c ($(Get-ProxySetting "CaptureFrames") frames)" }
+        $real = Get-ProxySetting "Real"
+        $realPath = Join-Path $GameDir $(if ($real) { $real } else { "dxvk_d3d9.dll" })
+        if (Test-Path $realPath) { "DXVK used:     $(Split-Path -Leaf $realPath) ($(Get-DxvkVersion $realPath))" }
+    } elseif (Test-IsDxvk $vulkan) {
+        "DXVK version:  $(Get-DxvkVersion $vulkan)"
+    }
+    "AddrSpaceDiag: $diagState"
+}
+
+if (-not (Test-Path (Join-Path $GameDir "GTAIV.exe"))) { throw "GTAIV.exe not found in $GameDir" }
+if ($Normal -and $Dev) { throw "Pick one: -Normal or -Dev" }
+if ($Loopback -and -not $Dev) { throw "-Loopback goes with -Dev" }
+if (($Verify -or $Capture) -and -not $Loopback) { throw "-Verify and -Capture go with -Dev -Loopback" }
+if ($Dxvk) {
+    if (-not $Dev) { throw "-Dxvk goes with -Dev" }
+    if (-not (Test-IsDxvk $Dxvk)) { throw "$Dxvk isn't a DXVK d3d9.dll (its version info doesn't say DXVK)" }
+    if ((Get-Machine $Dxvk) -ne "x86") { throw "$Dxvk is $(Get-Machine $Dxvk); the game needs the x32 (x86) build" }
+}
+if (($Normal -or $Dev) -and (Get-Process GTAIV -ErrorAction SilentlyContinue)) {
+    throw "GTA IV is running. Close it first."
+}
+
+if ($Normal) {
+    if (Test-IsDxvk $vulkan) {
+        "renderer already normal (vulkan.dll is DXVK)"
+    } elseif (Test-IsDxvk $fusionDxvk) {
+        if (Test-Path $vulkan) { Remove-Item $vulkan }        # the proxy (rebuildable from the repo)
+        Rename-Item $fusionDxvk "vulkan.dll"
+        "renderer: proxy removed, DXVK restored as vulkan.dll"
+    } else {
+        throw "Neither vulkan.dll nor dxvk_d3d9.dll is DXVK; not touching anything. Check $GameDir by hand."
+    }
+    if (Test-Path $customDxvk) { Remove-Item $customDxvk; "custom DXVK removed" }
+    if (Test-Path $proxyIni) { Set-ProxySetting "Real" $null }
+    if (Test-Path $diag) {
+        Move-Item $diag $diagOff -Force
+        "AddrSpaceDiag: disabled (renamed to .asi.off)"
+    } else {
+        "AddrSpaceDiag: already disabled"
+    }
+}
+elseif ($Dev) {
+    if (-not (Test-Path $builtProxy)) { throw "No proxy build at $builtProxy (build the x86 preset first)" }
+    if (Test-IsDxvk $vulkan) {
+        if (Test-Path $fusionDxvk) { throw "Both vulkan.dll and dxvk_d3d9.dll exist; not touching anything." }
+        Rename-Item $vulkan "dxvk_d3d9.dll"
+    } elseif (-not (Test-IsDxvk $fusionDxvk)) {
+        throw "DXVK not found as vulkan.dll or dxvk_d3d9.dll; not touching anything."
+    }
+    Copy-Item $builtProxy $vulkan -Force
+    "renderer: latest proxy installed as vulkan.dll, DXVK as dxvk_d3d9.dll"
+    $mode = if ($Loopback) { "loopback" } else { "passthrough" }
+    Set-ProxySetting "Mode" $mode
+    "proxy mode: $mode (D3D9Proxy.ini)"
+    Set-ProxySetting "ShadowVerify" $(if ($Verify) { "1" } else { $null })
+    if ($Capture) {
+        New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null
+        Set-ProxySetting "Capture" $CapturePath
+        Set-ProxySetting "CaptureFrames" $CaptureFrames
+        "capture: $CaptureFrames frames to $CapturePath"
+    } else {
+        Set-ProxySetting "Capture" $null
+        Set-ProxySetting "CaptureFrames" $null
+    }
+    if ($Dxvk) {
+        Copy-Item $Dxvk $customDxvk -Force
+        Set-ProxySetting "Real" "dxvk_custom_d3d9.dll"
+        "DXVK: $(Get-DxvkVersion $customDxvk) from $Dxvk, as dxvk_custom_d3d9.dll (FusionFix's stays as dxvk_d3d9.dll)"
+    } else {
+        Set-ProxySetting "Real" $null
+        if (Test-Path $customDxvk) { Remove-Item $customDxvk }
+    }
+    if (Test-Path $builtDiag) {
+        Copy-Item $builtDiag $diag -Force
+        if (Test-Path $diagOff) { Remove-Item $diagOff }
+        "AddrSpaceDiag: latest build installed"
+    } elseif (Test-Path $diagOff) {
+        Move-Item $diagOff $diag -Force
+        "AddrSpaceDiag: re-enabled (no build found, used the disabled copy)"
+    }
+}
+
+""
+Show-State
