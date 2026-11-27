@@ -68,6 +68,41 @@ int wmain(int argc, wchar_t** argv)
     CHECK(d3d != nullptr, "Direct3DCreate9");
     if (!d3d) return 1;
 
+    // --- DXVK's Vulkan interop on IDirect3D9, as SISCO asks for it (1c). With
+    // the default Interop=log the proxy hands out a logging wrapper, with
+    // Interop=stub an object of its own with no Vulkan handles. Either way its
+    // other interfaces are the IDirect3D9 wrapper's, never the real object's.
+    {
+        char interopMode[16] = "";
+        GetEnvironmentVariableA("D3D9PROXY_INTEROP", interopMode, sizeof interopMode);
+        const bool stub = _stricmp(interopMode, "stub") == 0;
+        struct __declspec(novtable) IInterop : IUnknown {
+            virtual void STDMETHODCALLTYPE GetInstanceHandle(void** instance) = 0;
+            virtual void STDMETHODCALLTYPE GetPhysicalDeviceHandle(UINT adapter, void** physicalDevice) = 0;
+        };
+        const GUID iidInterop = {0x3461a81b, 0xce41, 0x485b, {0xb6, 0xb5, 0xfc, 0xf0, 0x8b, 0xa6, 0xa6, 0xbd}};
+        const ULONG refsBefore = (d3d->AddRef(), d3d->Release());
+        IInterop* interop = nullptr;
+        if (SUCCEEDED(d3d->QueryInterface(iidInterop, reinterpret_cast<void**>(&interop))) && interop) {
+            void* instance = reinterpret_cast<void*>(1);  // must be overwritten
+            void* physical = reinterpret_cast<void*>(1);
+            interop->GetInstanceHandle(&instance);
+            interop->GetPhysicalDeviceHandle(D3DADAPTER_DEFAULT, &physical);
+            if (stub)
+                CHECK(!instance && !physical, "DXVK interop (stub): no Vulkan handles");
+            else
+                CHECK(instance && physical, "DXVK interop: Vulkan instance and physical device handles");
+            IDirect3D9* back = nullptr;
+            interop->QueryInterface(IID_IDirect3D9, reinterpret_cast<void**>(&back));
+            CHECK(back == d3d, "DXVK interop: its IDirect3D9 is the wrapper");
+            release(back);
+            interop->Release();
+            CHECK((d3d->AddRef(), d3d->Release()) == refsBefore, "DXVK interop: released, IDirect3D9 count back");
+        } else {
+            std::printf("note  no DXVK interop interface (not DXVK, or Interop=refuse)\n");
+        }
+    }
+
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;

@@ -20,10 +20,12 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | State-block-aware shadow | **Tested in game** (run 4): 0 mismatches, every state-block Apply followed (0 clears) |
 | 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | **Tested in game** (run 3): a 1,300-frame game capture replays in a 64-bit process through DXVK 3.1.1 x64 with 0 errors, and its frames match the game's. Capturing dynamic buffers is now staged (it dropped the game to 2–6 fps) |
 | **Milestone 2** | **Complete** |
-| 1c, 3–6 | Not started |
+| 1c: DXVK interop (`interop.cpp`) | **Done** (runs 5 and 6): SISCO only checks that the query succeeds. With the proxy's own answer (`Interop=stub`, no Vulkan in the game), SISCO sees DXVK and behaves exactly as with the real interface |
+| **Milestone 1** | **Complete** |
+| 3–6 | Not started |
 
-**Game folder right now:** `-Dev -Loopback` (the last alt-tab run). Switch
-back with `-Normal` to play without any of this.
+**Game folder right now:** `-Dev -Interop stub` (run 6). Switch back with
+`-Normal` to play without any of this.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
@@ -104,15 +106,33 @@ Tests the deferred AddRef/Release and the state-block shadow.
   hang in 3 alt-tab Resets through loopback, and none outside it (see open
   questions).
 
+## Run 5 (DXVK interop, 1c): done, 2026-11-27
+
+Two short pass-through runs.
+- **Logged:** `SISCO.asi` asks for `ID3D9VkInteropInterface` once and
+  releases it at once, **calling no methods**. It only checks whether DXVK
+  is there.
+- **Refused:** SISCO falls back to looking for `vulkan-1.dll` in the
+  process. Its budget, card memory and settings are unchanged.
+
+Decision (ROADMAP.md, 1c): the proxy answers the query itself, with no
+Vulkan behind it (`Interop=stub`).
+
+## Run 6 (interop stub): done, 2026-11-27
+
+`-Dev -Interop stub`, about 2 minutes. SISCO's `direct3d` line says
+`DXVK (version not found)` again, with no fallback note, and the rest of
+its log (card budget 15,419 MB, `-managed`, the size line) is identical to
+the runs with the real interface. The stub was released at once, with no
+method calls. 1c is done.
+
 ## Next work (no game needed)
 
-1. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
-   should behave once DXVK lives in another process.
-2. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
+1. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
    and presents directly to the game's window. Its decoder is the
    replayer's (`decode.inc` + `replay.inc`). proxytest can drive it before
    the game does.
-3. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
+2. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
    staging ring instead of a round trip. The capture's staging of dynamic
    buffers is the first piece of it.
 

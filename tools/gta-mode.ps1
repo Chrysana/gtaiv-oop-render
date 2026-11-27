@@ -9,6 +9,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Loopback   # same, with the proxy in loopback mode (milestone 2)
 .\tools\gta-mode.ps1 -Dev -Loopback -Verify    # loopback, checking the shadow state and caches against DXVK
 .\tools\gta-mode.ps1 -Dev -Loopback -Capture   # loopback, recording a capture (see -CaptureFrames)
+.\tools\gta-mode.ps1 -Dev -Interop stub   # DXVK's interop query gets the proxy's own object, as out of process (1c)
 .\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
 .\tools\gta-mode.ps1             # show the current state
 
@@ -18,8 +19,9 @@ back to vulkan.dll; plugins\AddrSpaceDiag.asi becomes AddrSpaceDiag.asi.off
 (the ASI loader only loads *.asi). Logs are left alone.
 Dev: the reverse, copying the latest proxy and diagnostic from build\x86, and
 setting Mode= in D3D9Proxy.ini (loopback with -Loopback, otherwise passthrough).
--Verify sets ShadowVerify=1 and -Capture sets Capture=<CapturePath> and
-CaptureFrames=; without them those lines are removed, so every -Dev run
+-Verify sets ShadowVerify=1, -Interop stub|refuse|pass sets Interop=, and
+-Capture sets Capture=<CapturePath> and CaptureFrames=; without them those
+lines are removed (the proxy then logs DXVK interop calls), so every -Dev run
 states the whole setup. The capture goes to the repo's captures\ folder by
 default, not the game folder.
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
@@ -34,6 +36,8 @@ param(
     [switch]$Loopback,
     [switch]$Verify,
     [switch]$Capture,
+    [ValidateSet("log", "stub", "refuse", "pass")]
+    [string]$Interop = "log",
     [int]$CaptureFrames = 3600,
     [string]$CapturePath = (Join-Path (Split-Path -Parent $PSScriptRoot) "captures\gtaiv.d3d9cap"),
     [string]$Dxvk,
@@ -169,6 +173,8 @@ elseif ($Dev) {
     Set-ProxySetting "Mode" $mode
     "proxy mode: $mode (D3D9Proxy.ini)"
     Set-ProxySetting "ShadowVerify" $(if ($Verify) { "1" } else { $null })
+    Set-ProxySetting "Interop" $(if ($Interop -ne "log") { $Interop } else { $null })
+    "DXVK interop: $Interop (D3D9Proxy.ini)"
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null
         Set-ProxySetting "Capture" $CapturePath

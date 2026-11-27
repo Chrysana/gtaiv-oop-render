@@ -1,5 +1,6 @@
 #include "proxy.h"
 
+#include <intrin.h>
 #include <share.h>
 
 #include <algorithm>
@@ -7,6 +8,8 @@
 #include <cstdio>
 #include <set>
 #include <vector>
+
+#include "interop.h"
 
 namespace proxy {
 namespace {
@@ -163,7 +166,9 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::QueryInterface(REFIID riid, void** out
         *out = this;
         return S_OK;
     }
-    const HRESULT hr = real_->QueryInterface(riid, out);
+    HRESULT hr;
+    if (interop::query(this, real_, riid, out, _ReturnAddress(), &hr)) return hr;  // DXVK's interop (1c)
+    hr = real_->QueryInterface(riid, out);
     noteBypass("IDirect3D9", riid, hr);
     return hr;
 }

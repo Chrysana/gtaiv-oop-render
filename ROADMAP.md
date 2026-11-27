@@ -186,9 +186,39 @@ FusionFix and SISCO.
     the one using memory, the difference is more likely the scene and
     streaming than the proxy. A normal-mode run over the same route would
     confirm it.
-- [ ] **1c:** decide what to do about QueryInterface paths that reach DXVK
+- [x] **1c:** decide what to do about QueryInterface paths that reach DXVK
       directly (e.g. SISCO's DXVK interop query), since those won't work
       across processes.
+  - DXVK 3.1.1's `ID3D9VkInteropInterface` has two methods,
+    `GetInstanceHandle` and `GetPhysicalDeviceHandle(adapter)`, plus
+    `GetInstanceExtensions` in `ID3D9VkInteropInterface1`. All of them hand
+    out raw Vulkan handles, which the caller then uses with its own Vulkan
+    calls. Out of process they'd be the host's, which mean nothing in the
+    game.
+  - Measured (2026-11-27, SISCO 1.0.8). The proxy can wrap the interface
+    and log the calling module, each method and its results
+    (`Interop=log`, the default), or refuse the query (`Interop=refuse`).
+    The wrapper's other interfaces are the IDirect3D9 wrapper's, so it
+    isn't a way around the proxy.
+    - Logged: `SISCO.asi` asks for `ID3D9VkInteropInterface` once, at
+      Direct3DCreate9, and releases it straight away. **It calls no
+      methods**: the query is only a DXVK check.
+    - Refused: SISCO falls back to checking for `vulkan-1.dll` in the
+      process ("assumed: vulkan-1.dll is loaded, no interop interface").
+      Everything else in its log stays the same, including the card budget
+      (15,419 MB), which it gets elsewhere.
+    - Out of process, `vulkan-1.dll` won't be loaded in the game, so both
+      checks would fail.
+  - **Decision:** the proxy answers the query itself (`Interop=stub`). The
+    object says DXVK is there, which is true since the host runs DXVK, and
+    returns null Vulkan handles and no extensions, logging every call. No
+    Vulkan loads in the game. If a later SISCO starts calling the methods,
+    the log shows it. Then the answer is to agree on something with SISCO's
+    author (e.g. a memory budget query the host answers), not to load
+    Vulkan into the game. Stub mode is tested in proxytest and becomes the
+    default in milestone 3.
+  - Stub in the game (2026-11-27): SISCO reports DXVK with no fallback
+    note, and the rest of its log is identical to the real interface's.
 
 - Log which methods GTA IV calls and how often per frame. That defines the
   API surface that actually matters.

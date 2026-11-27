@@ -76,6 +76,7 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
     $env:D3D9PROXY_CAPTURE = if ($mode -eq "capture") { $capture } else { $null }
+    $env:D3D9PROXY_INTEROP = if ($mode -eq "verify") { "stub" } else { "log" }  # DXVK interop (1c): both kinds
     $out = & (Join-Path $Bench "proxytest.exe") (Join-Path $Bench "vulkan.dll") $Seconds 2>&1
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
@@ -104,7 +105,7 @@ foreach ($mode in $Modes) {
 } finally {
     Pop-Location
     Remove-Item Env:D3D9PROXY_MODE, Env:D3D9PROXY_VERIFY -ErrorAction SilentlyContinue
-    Remove-Item Env:D3D9PROXY_CAPTURE -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

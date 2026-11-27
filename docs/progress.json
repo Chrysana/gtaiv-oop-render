@@ -50,8 +50,8 @@
       "id": "1",
       "name": "Pass-through D3D9 proxy",
       "weight": 10,
-      "works": "The proxy sits where FusionFix loads DXVK, wraps every D3D9 object and forwards every call; the game runs normally through it.",
-      "next": "How SISCO's DXVK interop query behaves once DXVK leaves the game (1c).",
+      "works": "The proxy sits where FusionFix loads DXVK, wraps every D3D9 object and forwards every call; the game runs normally through it. It answers SISCO's DXVK check itself, with no Vulkan in the game.",
+      "next": "-",
       "steps": [
         {
           "name": "1a: load and forward",
@@ -63,7 +63,7 @@
         },
         {
           "name": "1c: SISCO's DXVK interop",
-          "state": "todo"
+          "state": "done"
         }
       ]
     },
