@@ -453,6 +453,18 @@ void execute(Op op, uint32_t handle, Reader& r)
     // Hand-written records: skip the handle field (it's passed separately).
     case Op::Cap_CreateDevice: r.get<uint32_t>(); createDevice(handle, r); return;
     case Op::Cap_Destroy: r.get<uint32_t>(); destroy(handle); return;
+    // The game's AddRef/Release: the replayer holds its own reference per
+    // handle until FreeHandle, so these only check that the handle is bound.
+    case Op::Ref_AddRef:
+    case Op::Ref_Release:
+        r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (!lookup(handle)) {
+            ++g_err.stale;
+            report("stale: %s of handle %u, which isn't bound", opName(op), handle);
+        }
+        return;
+    case Op::FreeHandle: r.get<uint32_t>(); destroy(handle); return;
     case Op::Cap_UploadBuffer: r.get<uint32_t>(); uploadBuffer(handle, r); return;
     case Op::Cap_UploadRect: r.get<uint32_t>(); uploadRect(handle, r); return;
     case Op::Cap_UploadBox: r.get<uint32_t>(); uploadBox(handle, r); return;

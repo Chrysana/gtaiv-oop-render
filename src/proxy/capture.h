@@ -16,7 +16,9 @@
 //                      locked range to the real buffer and records it from
 //                      the copy. Every write goes through a lock, so the copy
 //                      holds the buffer's contents, as NOOVERWRITE needs.
-//   wrapper destroyed  Cap_Destroy: the handle is gone (it may be reused)
+//   wrapper destroyed  a FreeHandle command, part of the deferred calls: the
+//                      handle is gone (it may be reused)
+//   device destroyed   Cap_Destroy with the device's handle
 //   CreateDevice       Cap_CreateDevice, the first record
 //   anything else      Cap_Missed with the call's name: the capture is
 //                      incomplete from there on (also logged)
@@ -52,7 +54,7 @@ void configure();  // from lb::init(): reads the settings (loopback mode only)
 // From CreateDevice: opens the file on the first device, then records the device.
 void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp);
 void appendCommands(const uint8_t* data, size_t bytes);  // a flush of the command buffer
-void onDestroy(const WrapperCore* core);                 // a wrapper (and its handle) is going away
+void onDestroy(const WrapperCore* core);                 // a wrapper is going away: drops its lock state
 void onDeviceDestroyed(uint32_t deviceHandle);  // the capture stops with the last device
 void onPresent();                                         // writes to disk; stops at the limits
 void noteMissed(const char* what);                        // a call the capture can't record

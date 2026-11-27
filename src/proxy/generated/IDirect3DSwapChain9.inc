@@ -54,7 +54,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override
     { countCall(1); return proxy::addRefWrapper(&core_, real_); }
     ULONG STDMETHODCALLTYPE Release() override
-    { countCall(2); if (proxy::lb::g_enabled) countSync(2); return proxy::releaseWrapper(&core_, real_); }
+    { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     static void capture_Present(uint32_t h_, CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion, DWORD dwFlags, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {

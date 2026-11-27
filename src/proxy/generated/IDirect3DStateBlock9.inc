@@ -46,7 +46,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override
     { countCall(1); return proxy::addRefWrapper(&core_, real_); }
     ULONG STDMETHODCALLTYPE Release() override
-    { countCall(2); if (proxy::lb::g_enabled) countSync(2); return proxy::releaseWrapper(&core_, real_); }
+    { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
     { countCall(3); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE Capture() override  // deferred in loopback mode
@@ -56,9 +56,10 @@ public:
             const uint32_t h_ = proxyHandle();
             if (h_ != proxy::lb::kNoHandle) {
                 proxy::lb::Encoder e_(proxy::lb::Op::IDirect3DStateBlock9_Capture, h_, 0);
+                proxyDevice()->shadow().captureStateBlock(&core_);
                 return D3D_OK;
             }
-            proxy::lb::SyncScope sync_; countSync(4);
+            proxy::lb::SyncScope sync_; countSync(4); proxyDevice()->shadow().captureStateBlock(&core_);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DStateBlock9::Capture with an object that has no handle");
             return real_->Capture();
         }
@@ -71,10 +72,10 @@ public:
             const uint32_t h_ = proxyHandle();
             if (h_ != proxy::lb::kNoHandle) {
                 proxy::lb::Encoder e_(proxy::lb::Op::IDirect3DStateBlock9_Apply, h_, 0);
-                proxyDevice()->shadow().applyStateBlock();
+                proxyDevice()->shadow().applyStateBlock(&core_);
                 return D3D_OK;
             }
-            proxy::lb::SyncScope sync_; countSync(5); proxyDevice()->shadow().applyStateBlock();
+            proxy::lb::SyncScope sync_; countSync(5); proxyDevice()->shadow().applyStateBlock(&core_);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DStateBlock9::Apply with an object that has no handle");
             return real_->Apply();
         }

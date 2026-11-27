@@ -15,8 +15,8 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 replayer (Windows' D3D9, and x64 DXVK if -Dxvk64 exists) and
                 the x86 one (the game's DXVK)
 
-Fails if proxytest reports a failure, the log has any "mismatch:" line, or a
-replay has errors. proxytest opens a window, so this refuses to run while
+Fails if proxytest reports a failure, the log has any "mismatch:" or
+"loopback error" line, or a replay has errors. proxytest opens a window, so this refuses to run while
 GTAIV.exe is running.
 
 .EXAMPLE
@@ -83,6 +83,7 @@ foreach ($mode in $Modes) {
     $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
+    if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
 
     if ($mode -eq "capture") {
         $replays = @(@{ Name = "x64 replay (Windows D3D9)"; Exe = "$x64\replay\RelWithDebInfo\replay.exe"; Args = @() },

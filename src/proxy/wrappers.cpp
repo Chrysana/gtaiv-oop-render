@@ -100,21 +100,35 @@ void unlinkFromParent(WrapperCore* c)
     c->nextSibling = nullptr;
 }
 
-// Frees a wrapper and its children. Caller holds g_lock exclusively.
-void destroyTreeLocked(WrapperCore* c)
+// Handles of destroyed wrappers, to be freed in the command stream (loopback mode).
+using Freed = std::vector<uint32_t>;
+
+// Frees a wrapper and its children. Caller holds g_lock exclusively (and the
+// loopback lock in loopback mode). In loopback mode the handles aren't freed
+// here: they go into `freed`, and the caller passes them to freeInStream once
+// it has let go of g_lock, so the queued commands that still use them (and the
+// deferred Release itself) run first.
+void destroyTreeLocked(WrapperCore* c, Freed& freed)
 {
     while (WrapperCore* child = c->firstChild) {
         unlinkFromParent(child);
-        destroyTreeLocked(child);
+        destroyTreeLocked(child, freed);
     }
     unlinkFromParent(c);
     auto it = g_map.find(c->real);
     if (it != g_map.end() && it->second == c) g_map.erase(it);
-    if (lb::g_enabled && c->device) c->device->shadow().forget(c);  // caller holds the loopback lock
+    if (lb::g_enabled && c->device) c->device->shadow().forget(c);
     cap::onDestroy(c);
-    lb::freeHandle(c->handle);
+    if (lb::g_enabled && c->handle != lb::kNoHandle) freed.push_back(c->handle);
     countDestroyed(c->kind);
     c->destroy(c);
+}
+
+// A FreeHandle command per handle. Caller holds the loopback lock, not g_lock
+// (an Encoder may flush).
+void freeInStream(const Freed& freed)
+{
+    for (uint32_t h : freed) lb::Encoder e(lb::Op::FreeHandle, h, 0);
 }
 
 // Texture surfaces and volumes: the real container texture, or null.
@@ -250,40 +264,79 @@ void noteForeign(const char* type)
     if (first) log("warning: an unwrapped %s was passed in and forwarded as is (it bypassed the proxy)", type);
 }
 
+// Release and AddRef. In loopback mode the game is answered from the
+// game-side count and the real call becomes a command (Ref_Release /
+// Ref_AddRef) carrying that answer, which the decoder checks against the real
+// count (checkDeferredRef). When the game-side count reaches zero the wrapper
+// is destroyed right away and its handles are freed by FreeHandle commands
+// after the Release, so commands queued before it still find the object.
+//
+// An object without a handle (the handle table filled up) can't be named in a
+// command: it takes the direct path below, as pass-through mode does.
+//
+// A texture surface's count is its texture's: zero means the texture is gone
+// too, so the wrappers are freed from the top. An implicit surface stays alive
+// in the device, and so does its wrapper.
 ULONG releaseWrapper(WrapperCore* core, IUnknown* real)
 {
-    // Loopback: queued commands may still use this object, so run them before
-    // the real count can reach zero. (The lock order is loopback, then the map.)
-    lb::SyncScope sync;
-    AcquireSRWLockExclusive(&g_lock);
-    const ULONG n = real->Release();
-    if (lb::g_enabled) {
+    Freed freed;
+    if (!lb::g_enabled || core->handle == lb::kNoHandle) {
+        lb::SyncScope sync;  // loopback: queued commands may still use the object
+        AcquireSRWLockExclusive(&g_lock);
+        const ULONG n = real->Release();
         WrapperCore* root = rootOf(core);
-        checkRefs(root, "Release", InterlockedDecrement(&root->refs), n);
+        if (lb::g_enabled) checkRefs(root, "Release", InterlockedDecrement(&root->refs), n);
+        if (n == 0 && !root->implicit) destroyTreeLocked(root, freed);
+        ReleaseSRWLockExclusive(&g_lock);
+        for (uint32_t h : freed) lb::freeHandle(h);  // everything queued has run
+        return n;
     }
-    if (n == 0) {
-        // A texture surface's count is its texture's: zero means the texture
-        // is gone too, so free from the top. An implicit surface stays alive
-        // in the device, and so does its wrapper.
-        WrapperCore* victim = core;
-        while (victim->parent) victim = victim->parent;
-        if (!victim->implicit) destroyTreeLocked(victim);
-    }
+    lb::lock();  // the lock order is loopback, then the map
+    AcquireSRWLockExclusive(&g_lock);
+    WrapperCore* root = rootOf(core);
+    const LONG n = InterlockedDecrement(&root->refs);
+    const uint32_t h = core->handle;
+    if (n == 0 && !root->implicit) destroyTreeLocked(root, freed);  // core may be gone now
     ReleaseSRWLockExclusive(&g_lock);
-    return n;
+    {
+        lb::Encoder e(lb::Op::Ref_Release, h, 4);
+        e.put(static_cast<uint32_t>(n));
+    }
+    freeInStream(freed);
+    lb::unlock();
+    return n > 0 ? static_cast<ULONG>(n) : 0;
 }
 
 ULONG addRefWrapper(WrapperCore* core, IUnknown* real)
 {
     if (!lb::g_enabled) return real->AddRef();
-    lb::lock();  // no flush: AddRef can't free anything
-    const ULONG n = real->AddRef();
+    lb::lock();
+    if (core->handle == lb::kNoHandle) {  // no flush: AddRef can't free anything
+        const ULONG n = real->AddRef();
+        AcquireSRWLockShared(&g_lock);
+        WrapperCore* root = rootOf(core);
+        checkRefs(root, "AddRef", InterlockedIncrement(&root->refs), n);
+        ReleaseSRWLockShared(&g_lock);
+        lb::unlock();
+        return n;
+    }
     AcquireSRWLockShared(&g_lock);
-    WrapperCore* root = rootOf(core);
-    checkRefs(root, "AddRef", InterlockedIncrement(&root->refs), n);
+    const LONG n = InterlockedIncrement(&rootOf(core)->refs);
     ReleaseSRWLockShared(&g_lock);
+    {
+        lb::Encoder e(lb::Op::Ref_AddRef, core->handle, 4);
+        e.put(static_cast<uint32_t>(n));
+    }
     lb::unlock();
-    return n;
+    return static_cast<ULONG>(n);
+}
+
+void checkDeferredRef(const char* op, uint32_t handle, ULONG told, ULONG real)
+{
+    ++g_refOps;
+    if (told == real) return;
+    if (g_refMismatches++ < 40)
+        log("refcount mismatch: deferred %s of handle %u: the game was told %lu, real %lu", op, handle, told, real);
 }
 
 std::string refcountTotals()
@@ -363,20 +416,27 @@ void* wrapContainer(void* real, REFIID riid, Device9Proxy* device)
 
 void purgeDevice(Device9Proxy* device)
 {
+    if (lb::g_enabled) lb::lock();
     AcquireSRWLockExclusive(&g_lock);
     std::vector<WrapperCore*> mine;
+    Freed freed;
     for (const auto& [real, core] : g_map)
         if (core->device == device) mine.push_back(core);
     for (WrapperCore* c : mine) {
         g_map.erase(c->real);
         if (lb::g_enabled) device->shadow().forget(c);
         cap::onDestroy(c);
-        lb::freeHandle(c->handle);
+        if (lb::g_enabled && c->handle != lb::kNoHandle) freed.push_back(c->handle);
         c->parent = c->firstChild = c->nextSibling = nullptr;
         countDestroyed(c->kind);
         c->destroy(c);
     }
     ReleaseSRWLockExclusive(&g_lock);
+    if (lb::g_enabled) {
+        freeInStream(freed);  // in a capture: before the device's own Destroy record
+        lb::flushLocked();
+        lb::unlock();
+    }
     if (!mine.empty()) log("device released with %zu wrappers still alive; freed them", mine.size());
 }
 
@@ -386,12 +446,23 @@ void dropImplicitWrappers(Device9Proxy* device)
     std::vector<WrapperCore*> idle;
     for (const auto& [real, core] : g_map) {
         if (core->device != device || !core->implicit) continue;
-        auto* unknown = static_cast<IUnknown*>(core->real);
-        unknown->AddRef();
-        if (unknown->Release() == 0) idle.push_back(core);  // nothing holds it: Reset replaces it
+        bool unused;  // nothing holds it: Reset replaces it
+        if (lb::g_enabled) {
+            unused = rootOf(core)->refs == 0;
+        } else {
+            auto* unknown = static_cast<IUnknown*>(core->real);
+            unknown->AddRef();
+            unused = unknown->Release() == 0;
+        }
+        if (unused) idle.push_back(core);
     }
-    for (WrapperCore* c : idle) destroyTreeLocked(c);
+    Freed freed;
+    for (WrapperCore* c : idle) destroyTreeLocked(c, freed);
     ReleaseSRWLockExclusive(&g_lock);
+    if (lb::g_enabled) {
+        freeInStream(freed);
+        lb::flushLocked();  // the handles are gone before the Reset (a replayer must drop its references)
+    }
 }
 
 size_t liveWrappers()

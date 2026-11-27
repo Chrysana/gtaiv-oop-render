@@ -269,9 +269,7 @@ void onDestroy(const WrapperCore* core)
         g_stagedBytes -= s->second.size();
         g_staged.erase(s);
     }
-    if (!g_on) return;
-    if (core->handle == 0 || core->handle == lb::kNoHandle) return;
-    Record r(lb::Op::Cap_Destroy, core->handle, 0);
+    // No record: the handle is freed by a FreeHandle command in the stream.
 }
 
 void onDeviceDestroyed(uint32_t deviceHandle)

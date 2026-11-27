@@ -149,12 +149,15 @@ protected:
     Iface* real_;
 };
 
-// Release through a wrapper: releases the real object and, if its count
-// reached zero, frees the wrapper (and, for shared-count children, the whole
-// texture's wrappers).
+// Release through a wrapper: if the count reaches zero, frees the wrapper
+// (and, for shared-count children, the whole texture's wrappers). In loopback
+// mode the count is the game-side one and the real Release is deferred.
 ULONG releaseWrapper(WrapperCore* core, IUnknown* real);
-// AddRef through a wrapper: the real AddRef, plus the game-side count.
+// AddRef through a wrapper; in loopback mode, like Release.
 ULONG addRefWrapper(WrapperCore* core, IUnknown* real);
+// The decoder ran a deferred AddRef/Release: compares the real count with the
+// one the game was told. Caller holds the loopback lock.
+void checkDeferredRef(const char* op, uint32_t handle, ULONG told, ULONG real);
 // One line for the periodic report: game-side reference counts against the real ones.
 std::string refcountStats();
 std::string refcountTotals();

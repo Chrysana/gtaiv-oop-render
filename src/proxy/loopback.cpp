@@ -118,6 +118,29 @@ void execute(Op op, Reader& r)
     HRESULT hr = D3D_OK;
     switch (op) {
 #include "generated/decode.inc"
+    // Hand-written commands (wrappers.cpp encodes them).
+    case Op::Ref_AddRef:
+    case Op::Ref_Release: {
+        const uint32_t h = r.get<uint32_t>();
+        const uint32_t told = r.get<uint32_t>();
+        auto* self = h && h < kMaxHandles ? static_cast<IUnknown*>(g_handles[h]) : nullptr;
+        if (!self || r.bad()) {
+            staleHandle(op);
+            return;
+        }
+        const bool add = op == Op::Ref_AddRef;
+        checkDeferredRef(add ? "AddRef" : "Release", h, told, add ? self->AddRef() : self->Release());
+        return;
+    }
+    case Op::FreeHandle: {
+        const uint32_t h = r.get<uint32_t>();
+        if (!h || h >= kMaxHandles || !g_handles[h] || r.bad()) {
+            staleHandle(op);
+            return;
+        }
+        freeHandle(h);
+        return;
+    }
     default:
         staleHandle(op);
         return;

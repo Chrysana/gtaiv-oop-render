@@ -15,15 +15,15 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 2a: loopback command buffer (`Mode=loopback`) | Done and **tested in game**: 9.5 min at a steady 60 fps, 0 stale handles, 1 harmless deferred failure |
 | 2b: shadow state (`shadow.*`) | **Tested in game** (verify run, 2026-11-27): 0 mismatches. ~90 lookups/frame still find the state unknown (see below) |
 | 2b+: per-object caches (`cache.cpp`: GetDesc, GetSurfaceLevel & co.) | **Tested in game**: 0 mismatches, ~88 answers/frame checked |
-| Game-side reference counts, checked against DXVK (`wrappers.cpp`) | **Tested in game**: 0 mismatches over ~9 million AddRef/Release. Nothing deferred yet |
+| Game-side reference counts, checked against DXVK (`wrappers.cpp`) | **Tested in game**: 0 mismatches over ~9 million AddRef/Release |
+| Deferred AddRef/Release (`Ref_*` and `FreeHandle` commands) | Built 2026-11-27, passes test-proxy. **Not yet tested in game** (run 4) |
+| State-block-aware shadow | Built 2026-11-27, passes test-proxy. **Not yet tested in game** (run 4) |
 | 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | **Tested in game** (run 3): a 1,300-frame game capture replays in a 64-bit process through DXVK 3.1.1 x64 with 0 errors, and its frames match the game's. Capturing dynamic buffers is now staged (it dropped the game to 2–6 fps) |
 | **Milestone 2** | **Complete** |
 | 1c, 3–6 | Not started |
 
-**Game folder right now:** dev mode, loopback with verify and capture
-(`-Dev -Loopback -Verify -Capture`), with the run-3 build (before the
-staging fix). Run `.\tools\gta-mode.ps1 -Normal` before playing for fun, or
-any `-Dev ...` to copy in the latest build.
+**Game folder right now:** normal mode (the user switched back with
+`-Normal`). Any `-Dev ...` copies in the latest build.
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
@@ -78,16 +78,27 @@ vertex buffers, whose memory reads at ~96 MB/s (writes: ~23 GB/s). Fixed by
 staging those locks in normal memory (ROADMAP.md, 2c). The frame rate came
 back to 60 the moment the capture stopped.
 
-## Optional: run 4, a short capture check
+## Next: run 4, verify the deferred Release and the state-block shadow
 
 ```powershell
-.\tools\gta-mode.ps1 -Dev -Loopback -Capture
+.\tools\gta-mode.ps1 -Dev -Loopback -Verify
 ```
 
-A minute in the apartment and outside. The frame rate should stay near 60
-while recording, and the `capture:` report line should show a growing
-`locks staged` count. Not needed for the next work, which is all outside
-the game.
+About 10 minutes: load, the apartment, driving through a few areas, one
+alt-tab. Afterwards, from the log:
+
+- `refcount mismatch: deferred ...` lines: should be none. Each deferred
+  AddRef/Release is checked against DXVK as it runs.
+- `loopback error` lines (stale handles): should be none.
+- The `shadow` line: `mismatches` should stay 0, and "state-block Applies
+  followed" against "cleared" shows which kinds of block GTA IV uses
+  (cleared was 5 a frame before).
+- The `loopback` line's sync calls per frame. Verify mode adds its own
+  device calls, so the clean number comes from a short run without
+  `-Verify` afterwards (~590–850 before; Release was ~200–280 of those).
+
+Optional, the capture check from before (the frame rate should stay near 60
+while recording): `.\tools\gta-mode.ps1 -Dev -Loopback -Capture`.
 
 Afterwards `.\tools\gta-mode.ps1 -Normal` to play without any of this.
 
@@ -96,13 +107,10 @@ so a crash leaves a dump in `crashdumps\`.
 
 ## Next work (no game needed)
 
-1. Defer Release (the refcount check passed in game). Release returns the
-   game-side count, and the real Release becomes a deferred command (the
-   handle is freed when the command runs). That removes ~200–280 sync calls
-   per frame (surface and texture `Release`).
-2. State-block-aware shadow: record what each block holds, so the 5 Applies
-   a frame don't make sampler states and textures unknown (~25 lookups a
-   frame).
+1. ~~Defer Release~~ and ~~state-block-aware shadow~~: built 2026-11-27,
+   waiting for run 4.
+2. If run 4 shows `D3DSBT_PIXELSTATE`/`VERTEXSTATE` blocks still clearing
+   the shadow, give those their state lists too.
 3. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
    should behave once DXVK lives in another process.
 4. Milestone 3: `RenderHost.exe` takes the command stream over shared memory

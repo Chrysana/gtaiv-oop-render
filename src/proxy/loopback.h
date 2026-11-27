@@ -14,6 +14,12 @@
 //             directly. Counted per method, because in the out-of-process
 //             version every one of them is a round trip.
 //
+//   AddRef/Release  answered from the game-side count; the real calls are
+//             commands too (Ref_AddRef/Ref_Release, wrappers.cpp). A wrapper
+//             is destroyed when the game-side count reaches zero, and its
+//             handle is freed by a FreeHandle command after the Release, so
+//             the commands queued before it still find the object.
+//
 // The command layout and op table are in protocol.h.
 //
 // One lock (recursive) orders everything: encoding, flushing, and sync calls.

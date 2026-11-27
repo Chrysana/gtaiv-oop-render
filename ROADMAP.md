@@ -368,6 +368,39 @@ tests the protocol before inter-process communication adds its own failures.
   - Capture size: ~3.2 MB a frame on average here (median 1.7 MB, worst
     63 MB, while streaming the apartment). The 4 GB cap holds ~20 s of
     streaming-heavy play.
+- [x] **Deferred AddRef/Release, built** (`wrappers.cpp`, 2026-11-27). After
+      three game runs with 0 refcount mismatches, the game-side count is now
+      the answer. AddRef and Release encode `Ref_AddRef`/`Ref_Release` with
+      the count the game was told, and the decoder checks it against DXVK's
+      (`refcount mismatch: deferred ...`). At zero the wrapper is destroyed
+      at once: map entry, shadow slots, lock state. Its handles (a texture's
+      levels too) go out as `FreeHandle` commands after the Release, so
+      earlier commands that use the object still find it, and a handle
+      can't be reused until the stream has freed it. The capture carries the
+      same commands, and the replayer drops its reference at `FreeHandle`.
+      `Cap_Destroy` is now only for devices, and the capture version is 2.
+      Before a Reset, idle implicit surfaces are judged by the game-side
+      count, and their `FreeHandle`s are flushed ahead of the Reset. This
+      matches the out-of-process design: the game side decides lifetimes
+      and the host follows the stream. Expected gain: the ~200–280 surface
+      and texture `Release` sync calls a frame. proxytest adds a buffer
+      released while bound, reuse of a freed handle, and a texture released
+      while bound coming back from `GetTexture`. test-proxy now fails on any
+      `loopback error` line, such as a stale handle.
+- [x] **State-block-aware shadow, built** (`shadow.*`, 2026-11-27). Set\*
+      calls made while recording go into a recording state, and EndStateBlock
+      turns that into the block's contents. `CreateStateBlock(D3DSBT_ALL)`
+      snapshots the whole shadow except targets. Apply copies the slots a
+      block covers, and Capture refreshes them from the shadow. Values that
+      were unknown stay unknown, setting FVF or declaration makes the other
+      unknown, and a destroyed wrapper is scrubbed from every block. Only
+      `D3DSBT_PIXELSTATE`/`VERTEXSTATE` blocks still clear the shadow on Apply.
+      The report shows Applies followed against clears, so a game run shows
+      which kinds GTA IV uses. A second BeginStateBlock no longer restarts
+      the recording (D3D9 rejects it and goes on recording the first block).
+      proxytest covers recorded blocks, Capture, objects and FVF in blocks,
+      an ALL block, and a texture only a block holds. Verify mode had 0
+      mismatches.
 
 ### 3. Out-of-process
 `RenderHost.exe` (x64) runs a shared-memory ring buffer with x64 DXVK. Goal:
@@ -396,6 +429,16 @@ the main menu renders.
     to detect DXVK. SISCO says it needs DXVK (its interop interface) and is
     tested on 3.x. Out of process, `vulkan-1.dll` won't be in the game
     unless the proxy loads it. See 1c.
+  - **Keeping DXVK up to date.** The host's DXVK is pinned by version and
+    SHA-256 and downloaded at build or packaging time. A new DXVK release
+    should open a PR that bumps the pin. Dependabot can't do this (a release
+    zip isn't a package ecosystem it tracks). Use either Renovate (a custom
+    regex manager on the version string, `github-releases` datasource for
+    `doitsujin/dxvk`) or a small scheduled GitHub Action that compares
+    `gh api repos/doitsujin/dxvk/releases/latest` with the pin. GitHub's
+    hosted runners have no GPU, so CI can check that the download and build
+    succeed. A local `test-proxy.ps1` run and a replay stay the gate before
+    merging, along with a check of DXVK's GTAIV.exe profile for changes.
 
 - **Biggest risk: presenting to the game's window from another process.**
   Plan A is a host-owned child window parented to the game's window (how

@@ -388,6 +388,78 @@ int wmain(int argc, wchar_t** argv)
                     "elsewhere %06lX (want 204060)\n", g, b, o);
         CHECK(locked && g == 0x00FF00 && b == 0x0000FF && o == 0x204060,
               "a dynamic vertex buffer filled with DISCARD then NOOVERWRITE draws the expected pixels");
+
+        // Releases while queued commands still use the object. In loopback
+        // mode Release is answered from the game-side count and the real one
+        // is a deferred command: it must run after the commands queued before
+        // it, and its handle must not be reused until then.
+        auto readBack = [&](int x, int y) -> DWORD {
+            IDirect3DSurface9* s = nullptr;
+            DWORD v = 0xDEADDEAD;
+            D3DLOCKED_RECT lr{};
+            dev->CreateOffscreenPlainSurface(256, 256, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &s, nullptr);
+            if (s && SUCCEEDED(dev->GetRenderTargetData(rtSurf, s)) && SUCCEEDED(s->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+                v = static_cast<const DWORD*>(lr.pBits)[y * (lr.Pitch / 4) + x] & 0xFFFFFF;
+                s->UnlockRect();
+            }
+            release(s);
+            return v;
+        };
+        auto makeVb = [&](const Vertex (&tri)[3]) -> IDirect3DVertexBuffer9* {
+            IDirect3DVertexBuffer9* v = nullptr;
+            void* p = nullptr;
+            if (SUCCEEDED(dev->CreateVertexBuffer(sizeof tri, D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &v, nullptr)) &&
+                SUCCEEDED(v->Lock(0, 0, &p, 0))) {
+                std::memcpy(p, tri, sizeof tri);
+                v->Unlock();
+            }
+            return v;
+        };
+        const Vertex yellow[3] = {{0, 0, 0.5f, 1, 0xFFFFFF00}, {200, 0, 0.5f, 1, 0xFFFFFF00}, {0, 200, 0.5f, 1, 0xFFFFFF00}};
+        const Vertex cyan[3] = {{256, 256, 0.5f, 1, 0xFF00FFFF}, {56, 256, 0.5f, 1, 0xFF00FFFF}, {256, 56, 0.5f, 1, 0xFF00FFFF}};
+        IDirect3DVertexBuffer9* once = makeVb(yellow);
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+        dev->BeginScene();
+        dev->SetStreamSource(0, once, 0, sizeof(Vertex));
+        const ULONG onceLeft = once ? once->Release() : 1;  // still bound: the device keeps it alive
+        once = nullptr;
+        dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1);
+        dev->EndScene();
+        dev->SetStreamSource(0, nullptr, 0, 0);
+        const DWORD y1 = readBack(20, 20);
+        std::printf("      pixels: vertex buffer released while bound %06lX (want FFFF00)\n", y1);
+        CHECK(onceLeft == 0 && y1 == 0xFFFF00, "a vertex buffer released while bound still draws");
+
+        // The released buffer's handle is free now: new objects may reuse it.
+        IDirect3DVertexBuffer9* next = makeVb(cyan);
+        const ULONG up = next ? next->AddRef() : 0;
+        const ULONG down = next ? next->Release() : 0;
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF204060, 1, 0);
+        dev->BeginScene();
+        dev->SetStreamSource(0, next, 0, sizeof(Vertex));
+        dev->DrawPrimitive(D3DPT_TRIANGLELIST, 0, 1);
+        dev->EndScene();
+        dev->SetStreamSource(0, nullptr, 0, 0);
+        const DWORD c1 = readBack(245, 245), c0 = readBack(20, 20);
+        std::printf("      pixels: next vertex buffer %06lX (want 00FFFF), elsewhere %06lX (want 204060)\n", c1, c0);
+        CHECK(up == 2 && down == 1, "AddRef/Release on a new object count 2, then 1");
+        CHECK(c1 == 0x00FFFF && c0 == 0x204060, "a vertex buffer made after a release draws its own data");
+        release(next);
+
+        // A texture released to zero while bound comes back from GetTexture.
+        IDirect3DTexture9* bound1 = nullptr;
+        dev->CreateTexture(8, 8, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &bound1, nullptr);
+        dev->SetTexture(1, bound1);
+        const ULONG boundLeft = bound1 ? bound1->Release() : 1;
+        bound1 = nullptr;
+        IDirect3DBaseTexture9* back = nullptr;
+        dev->GetTexture(1, &back);
+        dev->SetTexture(1, nullptr);
+        D3DRESOURCETYPE backType = back ? back->GetType() : D3DRTYPE_FORCE_DWORD;
+        const ULONG backLeft = back ? back->Release() : 1;
+        CHECK(boundLeft == 0 && back && backType == D3DRTYPE_TEXTURE && backLeft == 0,
+              "a texture released while bound comes back from GetTexture, and goes at the next Release");
+
         dev->SetRenderState(D3DRS_ZENABLE, TRUE);
         dev->SetRenderTarget(0, bb1);
     }
@@ -457,6 +529,89 @@ int wmain(int argc, wchar_t** argv)
         CHECK(afterApply == rtSurf, "StateBlock::Apply leaves the render target alone");
         release(afterApply);
         dev->SetRenderTarget(0, bb1);
+
+        // A recorded block holds only what was recorded: Apply leaves every
+        // other state alone (in loopback mode the shadow keeps answering
+        // them; verify mode checks those answers), and Capture refreshes the
+        // recorded states.
+        dev->SetSamplerState(2, D3DSAMP_MAXANISOTROPY, 3);
+        dev->SetTexture(2, tex);
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x11);
+        if (block) block->Apply();
+        DWORD aniso = 0;
+        dev->GetSamplerState(2, D3DSAMP_MAXANISOTROPY, &aniso);
+        IDirect3DBaseTexture9* t2 = nullptr;
+        dev->GetTexture(2, &t2);
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(v == 0x99 && aniso == 3 && t2 == tex, "a recorded block's Apply sets what it recorded and nothing else");
+        release(t2);
+        dev->SetTexture(2, nullptr);
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x55);
+        if (block) block->Capture();
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x66);
+        if (block) block->Apply();
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(v == 0x55, "StateBlock::Capture refreshes a recorded block");
+
+        // Objects and an FVF in a recorded block are bound again by Apply.
+        dev->BeginStateBlock();
+        dev->SetTexture(3, cube);
+        dev->SetFVF(kFvf);
+        IDirect3DStateBlock9* objBlock = nullptr;
+        dev->EndStateBlock(&objBlock);
+        dev->SetTexture(3, nullptr);
+        dev->SetVertexDeclaration(decl);
+        if (objBlock) objBlock->Apply();
+        IDirect3DBaseTexture9* t3 = nullptr;
+        dev->GetTexture(3, &t3);
+        DWORD fvfNow = 0;
+        dev->GetFVF(&fvfNow);
+        CHECK(objBlock && t3 == cube && fvfNow == kFvf, "a recorded block binds its texture and FVF again");
+        release(t3);
+        IDirect3DVertexDeclaration9* declNow = nullptr;  // the FVF replaced it (verify mode compares)
+        dev->GetVertexDeclaration(&declNow);
+        release(declNow);
+        dev->SetTexture(3, nullptr);
+        release(objBlock);
+
+        // A D3DSBT_ALL block holds the whole state as it was when created.
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x21);
+        dev->SetSamplerState(4, D3DSAMP_MAXMIPLEVEL, 2);
+        dev->SetTexture(4, tex);
+        IDirect3DStateBlock9* all = nullptr;
+        dev->CreateStateBlock(D3DSBT_ALL, &all);
+        dev->SetRenderState(D3DRS_ALPHAREF, 0x22);
+        dev->SetSamplerState(4, D3DSAMP_MAXMIPLEVEL, 0);
+        dev->SetTexture(4, nullptr);
+        if (all) all->Apply();
+        DWORD mip = 0;
+        dev->GetSamplerState(4, D3DSAMP_MAXMIPLEVEL, &mip);
+        IDirect3DBaseTexture9* t4 = nullptr;
+        dev->GetTexture(4, &t4);
+        dev->GetRenderState(D3DRS_ALPHAREF, &v);
+        CHECK(all && v == 0x21 && mip == 2 && t4 == tex, "a D3DSBT_ALL block restores the state it was created with");
+        release(t4);
+        dev->SetTexture(4, nullptr);
+        release(all);
+
+        // A texture only a state block holds: the game's last Release frees
+        // its wrapper, and Apply binds the real texture again.
+        IDirect3DTexture9* held = nullptr;
+        dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &held, nullptr);
+        dev->BeginStateBlock();
+        dev->SetTexture(5, held);
+        IDirect3DStateBlock9* holder = nullptr;
+        dev->EndStateBlock(&holder);
+        const ULONG heldLeft = held ? held->Release() : 1;
+        held = nullptr;
+        if (holder) holder->Apply();
+        IDirect3DBaseTexture9* t5 = nullptr;
+        dev->GetTexture(5, &t5);
+        CHECK(heldLeft == 0 && t5 && t5->GetType() == D3DRTYPE_TEXTURE,
+              "a texture only a state block holds comes back after Apply");
+        dev->SetTexture(5, nullptr);
+        release(t5);
+        release(holder);
         release(block);
     }
 

@@ -66,7 +66,7 @@ struct CaptureHeader {
     uint32_t opHash;       // opTableHash() of the writer
     uint32_t headerBytes;  // sizeof(CaptureHeader)
 };
-constexpr uint32_t kCaptureVersion = 1;
+constexpr uint32_t kCaptureVersion = 2;  // 2: wrapper handles are freed by FreeHandle commands
 static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
 
 // D3DPRESENT_PARAMETERS without its window handle: 14 fields of 32 bits.

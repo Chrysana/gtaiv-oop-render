@@ -3,16 +3,27 @@
 // buffer. Out of process, each of those flushes would be a round trip.
 //
 // Every slot starts out unknown. A Set* makes it known. A Get* on an unknown
-// slot asks the real device once and remembers the answer. Reset and
-// StateBlock::Apply make everything unknown again. Set* calls made while a
-// state block is being recorded don't change the device in D3D9, so they're
-// ignored (except render target and depth stencil, which aren't recorded).
-// Implicit changes: SetRenderTarget(0, ...) resets the viewport and scissor
-// rect to the full target.
+// slot asks the real device once and remembers the answer. Reset makes
+// everything unknown again. Implicit changes: SetRenderTarget(0, ...) resets
+// the viewport and scissor rect to the full target; SetFVF and
+// SetVertexDeclaration replace each other.
+//
+// State blocks. Set* calls made while a state block is being recorded don't
+// change the device: they go into a separate recording state (render target
+// and depth stencil aren't recorded and still apply). Each state block the
+// shadow knows holds the slots it covers and their values:
+//   recorded (BeginStateBlock/EndStateBlock)  the slots set while recording
+//   CreateStateBlock(D3DSBT_ALL)              every slot but the render
+//                                             targets and depth stencil
+// Apply copies the covered slots into the shadow; Capture copies the shadow's
+// slots into the block. A value unknown at capture time stays unknown when
+// applied. Any other block (D3DSBT_PIXELSTATE/VERTEXSTATE, or one created
+// before the shadow saw it) makes everything but the targets unknown on Apply.
 //
 // Objects are stored as wrapper cores. When a wrapper is destroyed while
-// still bound, forget() turns its slots back to unknown, because the real
-// device may keep the object bound through a private reference.
+// still bound (or held by a state block), forget() turns its slots back to
+// unknown, because the real device may keep the object through a private
+// reference.
 //
 // Only used in loopback mode, always under the loopback lock.
 #pragma once
@@ -21,13 +32,16 @@
 #include <d3d9.h>
 
 #include <cstdint>
+#include <memory>
+#include <unordered_map>
 
 namespace proxy {
 
 struct WrapperCore;
 
-class Shadow {
-public:
+// The slots themselves, and the plain updates. Also the type of a state
+// block's contents.
+struct ShadowState {
     static constexpr int kSamplers = 21;      // 0-15, D3DDMAPSAMPLER, 4 vertex texture samplers
     static constexpr int kSamplerTypes = 14;  // D3DSAMP_* 1..13
     static constexpr int kStages = 8;
@@ -38,29 +52,6 @@ public:
 
     static int samplerSlot(DWORD sampler);  // -1 if out of range
 
-    // ---- updates from Set* (ignored while recording, except targets) ----
-    void setRenderState(D3DRENDERSTATETYPE state, DWORD value);
-    void setSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD value);
-    void setTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value);
-    void setTexture(DWORD stage, IDirect3DBaseTexture9* texture);
-    void setRenderTarget(DWORD index, IDirect3DSurface9* surface);
-    void setDepthStencil(IDirect3DSurface9* surface);
-    void setViewport(const D3DVIEWPORT9* viewport);
-    void setScissor(const RECT* rect);
-    void setFVF(DWORD fvf);
-    void setVertexDeclaration(IDirect3DVertexDeclaration9* decl);
-    void setVertexShader(IDirect3DVertexShader9* shader);
-    void setPixelShader(IDirect3DPixelShader9* shader);
-    void setStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride);
-    void setIndices(IDirect3DIndexBuffer9* ib);
-
-    void beginRecording();  // logs a BeginStateBlock made while already recording
-    void endRecording() { recording_ = false; }
-    void invalidate();                 // Reset: everything
-    void applyStateBlock();            // StateBlock::Apply: everything a state block can hold
-    void forget(const WrapperCore* c);  // a wrapper is being destroyed
-
-    // ---- the slots, for the Get* methods (Device9Proxy, shadow.cpp) ----
     struct DwordSlot {
         DWORD value = 0;
         bool known = false;
@@ -91,8 +82,74 @@ public:
     // Stores a wrapper (or null) in a slot; anything foreign makes it unknown.
     static void put(ObjectSlot& slot, void* object);
 
+    void setRenderState(D3DRENDERSTATETYPE state, DWORD value);
+    void setSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD value);
+    void setTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD value);
+    void setTexture(DWORD stage, IDirect3DBaseTexture9* texture);
+    void setViewport(const D3DVIEWPORT9* viewport);
+    void setScissor(const RECT* rect);
+    void setFVF(DWORD fvf);
+    void setVertexDeclaration(IDirect3DVertexDeclaration9* decl);
+    void setVertexShader(IDirect3DVertexShader9* shader);
+    void setPixelShader(IDirect3DPixelShader9* shader);
+    void setStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride);
+    void setIndices(IDirect3DIndexBuffer9* ib);
+
+    bool forget(const WrapperCore* c);  // true if a slot held it
+    bool holdsObjects() const;          // any slot holds a wrapper
+};
+
+class Shadow : public ShadowState {
+public:
+    // ---- updates from Set* (into the recording state while recording) ----
+    void setRenderState(D3DRENDERSTATETYPE s, DWORD v) { target().setRenderState(s, v); }
+    void setSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD v) { target().setSamplerState(sampler, type, v); }
+    void setTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD v)
+    {
+        target().setTextureStageState(stage, type, v);
+    }
+    void setTexture(DWORD stage, IDirect3DBaseTexture9* t) { target().setTexture(stage, t); }
+    void setViewport(const D3DVIEWPORT9* v) { target().setViewport(v); }
+    void setScissor(const RECT* r) { target().setScissor(r); }
+    void setFVF(DWORD v) { target().setFVF(v); }
+    void setVertexDeclaration(IDirect3DVertexDeclaration9* d) { target().setVertexDeclaration(d); }
+    void setVertexShader(IDirect3DVertexShader9* s) { target().setVertexShader(s); }
+    void setPixelShader(IDirect3DPixelShader9* s) { target().setPixelShader(s); }
+    void setStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride)
+    {
+        target().setStreamSource(stream, vb, offset, stride);
+    }
+    void setIndices(IDirect3DIndexBuffer9* ib) { target().setIndices(ib); }
+    // Not recorded by state blocks: these apply even while recording.
+    void setRenderTarget(DWORD index, IDirect3DSurface9* surface);
+    void setDepthStencil(IDirect3DSurface9* surface);
+
+    // ---- state blocks ----
+    void beginRecording();  // logs a BeginStateBlock made while already recording
+    void endRecording() { recording_ = false; }  // the recorded state waits for recordedStateBlock
+    void recordedStateBlock(IDirect3DStateBlock9* block);                        // EndStateBlock returned it
+    void createdStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9* block);  // CreateStateBlock returned it
+    void applyStateBlock(const WrapperCore* block);
+    void captureStateBlock(const WrapperCore* block);
+
+    void invalidate();                  // Reset: every slot (the state blocks stay)
+    void forget(const WrapperCore* c);  // a wrapper is being destroyed
+
+    size_t stateBlocks() const { return blocks_.size(); }
+
 private:
+    struct Block {
+        ShadowState values;  // what Apply sets
+        ShadowState cover;   // known = the block holds this slot
+        bool holdsObjects = false;
+    };
+
+    ShadowState& target() { return recording_ ? recorded_ : *this; }
+    void clearExceptTargets();  // Apply of a block the shadow doesn't know
+
     bool recording_ = false;
+    ShadowState recorded_;  // Set* calls since BeginStateBlock
+    std::unordered_map<const WrapperCore*, std::unique_ptr<Block>> blocks_;
 };
 
 }  // namespace proxy

@@ -108,6 +108,10 @@
           "state": "done"
         },
         {
+          "name": "fewer round trips: deferred AddRef/Release, state blocks",
+          "state": "built"
+        },
+        {
           "name": "shared-memory command ring",
           "state": "todo"
         },

@@ -9,13 +9,14 @@
 namespace proxy {
 
 namespace {
-// How often the whole shadow is thrown away (Reset, StateBlock::Apply), for the report.
-unsigned long long g_clears, g_reportedClears;
+// How often the whole shadow is thrown away (Reset, Apply of a block it
+// doesn't know), and how often an Apply was followed exactly, for the report.
+unsigned long long g_clears, g_reportedClears, g_applies, g_reportedApplies;
 }  // namespace
 
-// ---- the shadow -----------------------------------------------------------------
+// ---- the slots ------------------------------------------------------------------
 
-int Shadow::samplerSlot(DWORD s)
+int ShadowState::samplerSlot(DWORD s)
 {
     if (s < 16) return static_cast<int>(s);
     if (s == D3DDMAPSAMPLER) return 16;
@@ -23,7 +24,7 @@ int Shadow::samplerSlot(DWORD s)
     return -1;
 }
 
-void Shadow::put(ObjectSlot& slot, void* object)
+void ShadowState::put(ObjectSlot& slot, void* object)
 {
     if (!object) {
         slot = {nullptr, true};
@@ -36,35 +37,172 @@ void Shadow::put(ObjectSlot& slot, void* object)
         slot = {nullptr, false};  // foreign object: let the device answer
 }
 
-void Shadow::setRenderState(D3DRENDERSTATETYPE s, DWORD v)
+void ShadowState::setRenderState(D3DRENDERSTATETYPE s, DWORD v)
 {
-    if (recording_ || static_cast<unsigned>(s) >= kRenderStates) return;
-    renderStates[s] = {v, true};
+    if (static_cast<unsigned>(s) < kRenderStates) renderStates[s] = {v, true};
 }
 
-void Shadow::setSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD v)
+void ShadowState::setSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD v)
 {
     const int i = samplerSlot(sampler);
-    if (recording_ || i < 0 || static_cast<unsigned>(type) >= kSamplerTypes) return;
-    samplerStates[i][type] = {v, true};
+    if (i >= 0 && static_cast<unsigned>(type) < kSamplerTypes) samplerStates[i][type] = {v, true};
 }
 
-void Shadow::setTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD v)
+void ShadowState::setTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD v)
 {
-    if (recording_ || stage >= kStages || static_cast<unsigned>(type) >= kStageTypes) return;
-    stageStates[stage][type] = {v, true};
+    if (stage < kStages && static_cast<unsigned>(type) < kStageTypes) stageStates[stage][type] = {v, true};
 }
 
-void Shadow::setTexture(DWORD stage, IDirect3DBaseTexture9* t)
+void ShadowState::setTexture(DWORD stage, IDirect3DBaseTexture9* t)
 {
     const int i = samplerSlot(stage);
-    if (recording_ || i < 0) return;
-    put(textures[i], t);
+    if (i >= 0) put(textures[i], t);
 }
+
+void ShadowState::setViewport(const D3DVIEWPORT9* v)
+{
+    if (!v) {
+        viewportKnown = false;
+        return;
+    }
+    viewport = *v;
+    viewportKnown = true;
+}
+
+void ShadowState::setScissor(const RECT* r)
+{
+    if (!r) {
+        scissorKnown = false;
+        return;
+    }
+    scissor = *r;
+    scissorKnown = true;
+}
+
+// SetFVF and SetVertexDeclaration replace each other (an FVF gets an internal declaration).
+void ShadowState::setFVF(DWORD v)
+{
+    fvf = {v, true};
+    decl.known = false;
+}
+
+void ShadowState::setVertexDeclaration(IDirect3DVertexDeclaration9* d)
+{
+    put(decl, d);
+    fvf.known = false;
+}
+
+void ShadowState::setVertexShader(IDirect3DVertexShader9* s) { put(vertexShader, s); }
+void ShadowState::setPixelShader(IDirect3DPixelShader9* s) { put(pixelShader, s); }
+void ShadowState::setIndices(IDirect3DIndexBuffer9* ib) { put(indices, ib); }
+
+void ShadowState::setStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride)
+{
+    if (stream >= kStreams) return;
+    put(streams[stream].vb, vb);
+    streams[stream].offset = offset;
+    streams[stream].stride = stride;
+}
+
+// Calls f on every object slot (render targets and the depth stencil included).
+template <class S, class F>
+void forEachObjectSlot(S& s, F f)
+{
+    for (auto& o : s.textures) f(o);
+    for (auto& o : s.targets) f(o);
+    for (auto& o : s.streams) f(o.vb);
+    f(s.depthStencil);
+    f(s.decl);
+    f(s.vertexShader);
+    f(s.pixelShader);
+    f(s.indices);
+}
+
+bool ShadowState::forget(const WrapperCore* c)
+{
+    bool held = false;
+    forEachObjectSlot(*this, [&](ObjectSlot& s) {
+        if (s.known && s.core == c) {
+            s = {};
+            held = true;
+        }
+    });
+    return held;
+}
+
+bool ShadowState::holdsObjects() const
+{
+    bool any = false;
+    forEachObjectSlot(*this, [&](const ObjectSlot& s) { any = any || (s.known && s.core); });
+    return any;
+}
+
+namespace {
+
+// dst's slots that mask covers (mask's known flags) become src's. Render
+// targets and the depth stencil are never covered.
+void overlay(ShadowState& dst, const ShadowState& src, const ShadowState& mask)
+{
+    for (int i = 0; i < ShadowState::kRenderStates; ++i)
+        if (mask.renderStates[i].known) dst.renderStates[i] = src.renderStates[i];
+    for (int i = 0; i < ShadowState::kSamplers; ++i)
+        for (int t = 0; t < ShadowState::kSamplerTypes; ++t)
+            if (mask.samplerStates[i][t].known) dst.samplerStates[i][t] = src.samplerStates[i][t];
+    for (int i = 0; i < ShadowState::kStages; ++i)
+        for (int t = 0; t < ShadowState::kStageTypes; ++t)
+            if (mask.stageStates[i][t].known) dst.stageStates[i][t] = src.stageStates[i][t];
+    for (int i = 0; i < ShadowState::kSamplers; ++i)
+        if (mask.textures[i].known) dst.textures[i] = src.textures[i];
+    for (int i = 0; i < ShadowState::kStreams; ++i)
+        if (mask.streams[i].vb.known) dst.streams[i] = src.streams[i];
+    if (mask.viewportKnown) {
+        dst.viewport = src.viewport;
+        dst.viewportKnown = src.viewportKnown;
+    }
+    if (mask.scissorKnown) {
+        dst.scissor = src.scissor;
+        dst.scissorKnown = src.scissorKnown;
+    }
+    if (mask.fvf.known) dst.fvf = src.fvf;
+    if (mask.decl.known) dst.decl = src.decl;
+    if (mask.vertexShader.known) dst.vertexShader = src.vertexShader;
+    if (mask.pixelShader.known) dst.pixelShader = src.pixelShader;
+    if (mask.indices.known) dst.indices = src.indices;
+    // Setting one of FVF and declaration changes the other.
+    if (mask.fvf.known && !mask.decl.known) dst.decl.known = false;
+    if (mask.decl.known && !mask.fvf.known) dst.fvf.known = false;
+}
+
+// A cover with every slot a D3DSBT_ALL block holds: all but the targets.
+ShadowState coverAll()
+{
+    ShadowState all;
+    for (auto& s : all.renderStates) s.known = true;
+    for (auto& row : all.samplerStates)
+        for (auto& s : row) s.known = true;
+    for (auto& row : all.stageStates)
+        for (auto& s : row) s.known = true;
+    forEachObjectSlot(all, [](ShadowState::ObjectSlot& s) { s.known = true; });
+    for (auto& s : all.targets) s.known = false;
+    all.depthStencil.known = false;
+    all.viewportKnown = all.scissorKnown = true;
+    all.fvf.known = true;
+    return all;
+}
+
+WrapperCore* blockCore(IDirect3DStateBlock9* block)
+{
+    if (!block) return nullptr;
+    WrapperCore* c = coreOf(block);
+    return c->cookie1 == kCookie1 && c->cookie2 == kCookie2 ? c : nullptr;
+}
+
+}  // namespace
+
+// ---- the shadow -----------------------------------------------------------------
 
 void Shadow::setRenderTarget(DWORD index, IDirect3DSurface9* s)
 {
-    // Not recorded by state blocks: applies even while recording.
     if (index >= kTargets) return;
     put(targets[index], s);
     if (index == 0) {
@@ -83,89 +221,78 @@ void Shadow::setRenderTarget(DWORD index, IDirect3DSurface9* s)
 
 void Shadow::setDepthStencil(IDirect3DSurface9* s) { put(depthStencil, s); }
 
-void Shadow::setViewport(const D3DVIEWPORT9* v)
-{
-    if (recording_) return;
-    if (!v) {
-        viewportKnown = false;
-        return;
-    }
-    viewport = *v;
-    viewportKnown = true;
-}
-
-void Shadow::setScissor(const RECT* r)
-{
-    if (recording_) return;
-    if (!r) {
-        scissorKnown = false;
-        return;
-    }
-    scissor = *r;
-    scissorKnown = true;
-}
-
-// SetFVF and SetVertexDeclaration replace each other (an FVF gets an internal declaration).
-void Shadow::setFVF(DWORD v)
-{
-    if (recording_) return;
-    fvf = {v, true};
-    decl.known = false;
-}
-
-void Shadow::setVertexDeclaration(IDirect3DVertexDeclaration9* d)
-{
-    if (recording_) return;
-    put(decl, d);
-    fvf.known = false;
-}
-
-void Shadow::setVertexShader(IDirect3DVertexShader9* s)
-{
-    if (!recording_) put(vertexShader, s);
-}
-
-void Shadow::setPixelShader(IDirect3DPixelShader9* s)
-{
-    if (!recording_) put(pixelShader, s);
-}
-
-void Shadow::setStreamSource(UINT stream, IDirect3DVertexBuffer9* vb, UINT offset, UINT stride)
-{
-    if (recording_ || stream >= kStreams) return;
-    put(streams[stream].vb, vb);
-    streams[stream].offset = offset;
-    streams[stream].stride = stride;
-}
-
-void Shadow::setIndices(IDirect3DIndexBuffer9* ib)
-{
-    if (!recording_) put(indices, ib);
-}
-
 void Shadow::beginRecording()
 {
-    // D3D9 fails a second BeginStateBlock with INVALIDCALL. If this is logged
-    // right before a deferred BeginStateBlock failure, the game made the
-    // double call (pass-through mode never checks the result).
+    // D3D9 fails a second BeginStateBlock with INVALIDCALL and goes on
+    // recording into the first block. If this is logged right before a
+    // deferred BeginStateBlock failure, the game made the double call
+    // (pass-through mode never checks the result).
     static unsigned doubles = 0;
-    if (recording_ && doubles++ < 5)
-        log("note: BeginStateBlock called while a state block is already being recorded (%u so far)", doubles);
+    if (recording_) {
+        if (doubles++ < 5)
+            log("note: BeginStateBlock called while a state block is already being recorded (%u so far)", doubles);
+        return;
+    }
+    recorded_ = ShadowState{};
     recording_ = true;
+}
+
+void Shadow::recordedStateBlock(IDirect3DStateBlock9* block)
+{
+    WrapperCore* c = blockCore(block);
+    if (!c) return;
+    auto b = std::make_unique<Block>();
+    b->values = recorded_;
+    b->cover = recorded_;
+    b->holdsObjects = b->values.holdsObjects();
+    blocks_[c] = std::move(b);
+}
+
+void Shadow::createdStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9* block)
+{
+    WrapperCore* c = blockCore(block);
+    if (!c) return;
+    if (type != D3DSBT_ALL) {
+        blocks_.erase(c);  // not followed: Apply clears
+        return;
+    }
+    static const ShadowState all = coverAll();
+    auto b = std::make_unique<Block>();
+    b->cover = all;
+    overlay(b->values, *this, all);  // it holds the device's state right now
+    b->holdsObjects = b->values.holdsObjects();
+    blocks_[c] = std::move(b);
+}
+
+void Shadow::applyStateBlock(const WrapperCore* block)
+{
+    auto it = blocks_.find(block);
+    if (it == blocks_.end()) {
+        clearExceptTargets();
+        return;
+    }
+    ++g_applies;
+    overlay(*this, it->second->values, it->second->cover);
+}
+
+void Shadow::captureStateBlock(const WrapperCore* block)
+{
+    auto it = blocks_.find(block);
+    if (it == blocks_.end()) return;
+    Block& b = *it->second;
+    overlay(b.values, *this, b.cover);
+    b.holdsObjects = b.values.holdsObjects();
 }
 
 void Shadow::invalidate()
 {
     ++g_clears;
-    const bool recording = recording_;
-    *this = Shadow{};
-    recording_ = recording;
+    static_cast<ShadowState&>(*this) = ShadowState{};
 }
 
-void Shadow::applyStateBlock()
+void Shadow::clearExceptTargets()
 {
-    // State blocks don't record render targets or the depth stencil, so an
-    // Apply leaves those alone.
+    // State blocks don't hold render targets or the depth stencil.
     ObjectSlot keptTargets[kTargets];
     std::copy(std::begin(targets), std::end(targets), keptTargets);
     const ObjectSlot keptDepth = depthStencil;
@@ -176,17 +303,11 @@ void Shadow::applyStateBlock()
 
 void Shadow::forget(const WrapperCore* c)
 {
-    auto drop = [c](ObjectSlot& s) {
-        if (s.known && s.core == c) s = {};
-    };
-    for (auto& s : textures) drop(s);
-    for (auto& s : targets) drop(s);
-    for (auto& s : streams) drop(s.vb);
-    drop(depthStencil);
-    drop(decl);
-    drop(vertexShader);
-    drop(pixelShader);
-    drop(indices);
+    ShadowState::forget(c);
+    recorded_.forget(c);
+    blocks_.erase(c);  // c may be a state block
+    for (auto& [core, b] : blocks_)
+        if (b->holdsObjects && b->values.forget(c)) b->holdsObjects = b->values.holdsObjects();
 }
 
 // ---- statistics (under the loopback lock) ------------------------------------------
@@ -301,8 +422,9 @@ std::string lb::shadowStats(double frames)
         if (const unsigned long long n = g_learnedBy[i] - g_reportedLearnedBy[i]) unknown.push_back({n, i});
         g_reportedLearnedBy[i] = g_learnedBy[i];
     }
-    const unsigned long long clears = g_clears - g_reportedClears;
+    const unsigned long long clears = g_clears - g_reportedClears, applies = g_applies - g_reportedApplies;
     g_reportedClears = g_clears;
+    g_reportedApplies = g_applies;
     unlock();
     if (frames <= 0) frames = 1;
     std::sort(unknown.rbegin(), unknown.rend());
@@ -316,10 +438,10 @@ std::string lb::shadowStats(double frames)
     char line[768];
     snprintf(line, sizeof line,
              "shadow%s: %.1f Get calls/frame answered from the shadow, %.1f asked the device (state unknown%s%s); "
-             "cleared %.1f times/frame (Reset, StateBlock::Apply); verified %.1f/frame, mismatches %llu this "
-             "interval, %llu in total",
+             "%.1f state-block Applies/frame followed, cleared %.1f times/frame (Reset, Apply of an untracked block); "
+             "verified %.1f/frame, mismatches %llu this interval, %llu in total",
              g_verifyShadow ? " (verify mode: every known answer is checked against the device)" : "",
-             d.hits / frames, d.learned / frames, most.empty() ? "" : ": ", most.c_str(), clears / frames,
+             d.hits / frames, d.learned / frames, most.empty() ? "" : ": ", most.c_str(), applies / frames, clears / frames,
              d.verified / frames, d.mismatches, now.mismatches);
     return line;
 }
