@@ -16,8 +16,8 @@
       "label": "used by the renderer, to move out"
     },
     {
-      "value": "1,300",
-      "label": "game frames replayed in a 64-bit process"
+      "value": "31,832",
+      "label": "game frames mirrored live in a 64-bit process"
     },
     {
       "value": "{milestones_done}",
@@ -100,8 +100,8 @@
       "id": "3",
       "name": "Out-of-process render host",
       "weight": 25,
-      "works": "A 64-bit process can render into a 32-bit process's window (prototype).",
-      "next": "RenderHost.exe takes the stream over shared memory; goal: the main menu renders.",
+      "works": "A 64-bit process can render into a 32-bit process's window (prototype). RenderHost.exe mirrors the game live from a shared-memory ring: 9 minutes, 0 errors, 60 fps.",
+      "next": "The host answers sync calls, then presents into the game's window.",
       "steps": [
         {
           "name": "cross-process window prototype",
@@ -112,8 +112,8 @@
           "state": "done"
         },
         {
-          "name": "shared-memory command ring",
-          "state": "todo"
+          "name": "shared-memory command ring (the live mirror)",
+          "state": "done"
         },
         {
           "name": "round trips for sync calls",

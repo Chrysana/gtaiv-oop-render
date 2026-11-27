@@ -10,6 +10,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Loopback -Verify    # loopback, checking the shadow state and caches against DXVK
 .\tools\gta-mode.ps1 -Dev -Loopback -Capture   # loopback, recording a capture (see -CaptureFrames)
 .\tools\gta-mode.ps1 -Dev -Interop stub   # DXVK's interop query gets the proxy's own object, as out of process (1c)
+.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost   # milestone 3: RenderHost.exe mirrors the game live (-HostArgs "--show")
 .\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
 .\tools\gta-mode.ps1             # show the current state
 
@@ -24,6 +25,9 @@ setting Mode= in D3D9Proxy.ini (loopback with -Loopback, otherwise passthrough).
 lines are removed (the proxy then logs DXVK interop calls), so every -Dev run
 states the whole setup. The capture goes to the repo's captures\ folder by
 default, not the game folder.
+-RenderHost copies RenderHost.exe and an x64 DXVK (-HostDxvk, default
+dxvk-3.1.1\x64\d3d9.dll) into renderhost\ and sets Host=mirror (and
+HostArgs=). The folder stays after -Normal, where nothing loads it.
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
 the proxy at it (Real= in D3D9Proxy.ini), leaving FusionFix's DXVK alone.
 Without -Dxvk (and with -Normal) the custom copy and the Real= line go.
@@ -41,6 +45,9 @@ param(
     [int]$CaptureFrames = 3600,
     [string]$CapturePath = (Join-Path (Split-Path -Parent $PSScriptRoot) "captures\gtaiv.d3d9cap"),
     [string]$Dxvk,
+    [switch]$RenderHost,  # milestone 3: the live mirror through RenderHost.exe (needs -Loopback)
+    [string]$HostArgs,    # extra RenderHost.exe options, e.g. "--show" or "--dump 600 menu.bmp"
+    [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
     [string]$GameDir  # default: $env:GTAIV_DIR, or found through Steam
 )
 
@@ -50,6 +57,8 @@ $GameDir = Resolve-GtaIVDir $GameDir
 $repo = Split-Path -Parent $PSScriptRoot
 $builtProxy = Join-Path $repo "build\x86\src\proxy\RelWithDebInfo\vulkan.dll"
 $builtDiag = Join-Path $repo "build\x86\src\diag\RelWithDebInfo\AddrSpaceDiag.asi"
+$builtHost = Join-Path $repo "build\x64\src\host\RelWithDebInfo\RenderHost.exe"
+$hostDir = Join-Path $GameDir "renderhost"
 
 $vulkan = Join-Path $GameDir "vulkan.dll"
 $fusionDxvk = Join-Path $GameDir "dxvk_d3d9.dll"
@@ -118,6 +127,10 @@ function Show-State {
         if ($v -and $v -ne "0") { "verify:        on (ShadowVerify=$v)" }
         $c = Get-ProxySetting "Capture"
         if ($c) { "capture:       $c ($(Get-ProxySetting "CaptureFrames") frames)" }
+        $h = Get-ProxySetting "Host"
+        if ($h) { "render host:   $h $(Get-ProxySetting "HostArgs")" }
+        $i = Get-ProxySetting "Interop"
+        if ($i) { "DXVK interop:  $i" }
         $real = Get-ProxySetting "Real"
         $realPath = Join-Path $GameDir $(if ($real) { $real } else { "dxvk_d3d9.dll" })
         if (Test-Path $realPath) { "DXVK used:     $(Split-Path -Leaf $realPath) ($(Get-DxvkVersion $realPath))" }
@@ -130,7 +143,14 @@ function Show-State {
 if (-not (Test-Path (Join-Path $GameDir "GTAIV.exe"))) { throw "GTAIV.exe not found in $GameDir" }
 if ($Normal -and $Dev) { throw "Pick one: -Normal or -Dev" }
 if ($Loopback -and -not $Dev) { throw "-Loopback goes with -Dev" }
-if (($Verify -or $Capture) -and -not $Loopback) { throw "-Verify and -Capture go with -Dev -Loopback" }
+if (($Verify -or $Capture -or $RenderHost) -and -not $Loopback) { throw "-Verify, -Capture and -RenderHost go with -Dev -Loopback" }
+if ($RenderHost -and $Capture) { throw "Pick one: -RenderHost or -Capture (both use the stream)" }
+if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
+if ($RenderHost) {
+    if (-not (Test-Path $builtHost)) { throw "No RenderHost.exe at $builtHost; build the x64 preset first." }
+    if (-not (Test-IsDxvk $HostDxvk)) { throw "$HostDxvk isn't a DXVK d3d9.dll" }
+    if ((Get-Machine $HostDxvk) -ne "x64") { throw "$HostDxvk is $(Get-Machine $HostDxvk); the render host needs the x64 build" }
+}
 if ($Dxvk) {
     if (-not $Dev) { throw "-Dxvk goes with -Dev" }
     if (-not (Test-IsDxvk $Dxvk)) { throw "$Dxvk isn't a DXVK d3d9.dll (its version info doesn't say DXVK)" }
@@ -175,6 +195,17 @@ elseif ($Dev) {
     Set-ProxySetting "ShadowVerify" $(if ($Verify) { "1" } else { $null })
     Set-ProxySetting "Interop" $(if ($Interop -ne "log") { $Interop } else { $null })
     "DXVK interop: $Interop (D3D9Proxy.ini)"
+    if ($RenderHost) {
+        New-Item -ItemType Directory -Force $hostDir | Out-Null
+        Copy-Item $builtHost (Join-Path $hostDir "RenderHost.exe") -Force
+        Copy-Item $HostDxvk (Join-Path $hostDir "d3d9.dll") -Force
+        Set-ProxySetting "Host" "mirror"
+        Set-ProxySetting "HostArgs" $(if ($HostArgs) { $HostArgs } else { $null })
+        "render host: mirror, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" })"
+    } else {
+        Set-ProxySetting "Host" $null
+        Set-ProxySetting "HostArgs" $null
+    }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null
         Set-ProxySetting "Capture" $CapturePath

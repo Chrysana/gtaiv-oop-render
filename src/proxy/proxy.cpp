@@ -9,6 +9,7 @@
 #include <set>
 #include <vector>
 
+#include "host.h"
 #include "interop.h"
 
 namespace proxy {
@@ -419,6 +420,7 @@ void Device9Proxy::report(double seconds)
         log("  %s", cacheStats(frames).c_str());
         log("  %s", refcountStats().c_str());
         if (const std::string c = cap::stats(); !c.empty()) log("  %s", c.c_str());
+        if (const std::string h = host::stats(); !h.empty()) log("  %s", h.c_str());
         std::string top;
         for (size_t i = 0; i < syncRows.size() && i < 15; ++i) {
             char item[160];

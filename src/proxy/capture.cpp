@@ -3,12 +3,15 @@
 #include "proxy.h"
 
 #include <algorithm>
+#include <climits>
 #include <map>
 #include <set>
 #include <tuple>
 #include <unordered_map>
 #include <type_traits>
 #include <vector>
+
+#include "host.h"
 
 namespace proxy::cap {
 
@@ -18,6 +21,7 @@ bool g_hooks = false;
 namespace {
 
 std::wstring g_path;              // empty: capture not configured
+bool g_toHost = false;            // Host=mirror: the stream goes to the render host, not a file
 unsigned g_maxFrames = 0;         // 0: no limit
 unsigned long long g_maxBytes = 0;
 bool g_finished = false;          // one capture per process
@@ -34,6 +38,8 @@ struct Totals {
 Totals g_total;
 std::set<std::string> g_missedNames;
 
+void stop(const char* why);
+
 void writeOut()
 {
     if (g_used && g_file != INVALID_HANDLE_VALUE) {
@@ -41,6 +47,12 @@ void writeOut()
         if (!WriteFile(g_file, g_out.data(), static_cast<DWORD>(g_used), &done, nullptr) || done != g_used)
             log("capture: write failed (error %lu); the file is incomplete", GetLastError());
         g_total.written += done;
+    } else if (g_used && g_toHost) {
+        const size_t n = g_used;
+        g_used = 0;
+        if (host::write(g_out.data(), n)) g_total.written += n;
+        else stop("the render host is gone");
+        return;
     }
     g_used = 0;
 }
@@ -59,13 +71,19 @@ uint8_t* grow(size_t n)
 void stop(const char* why)
 {
     if (!g_on) return;
-    writeOut();
-    CloseHandle(g_file);
-    g_file = INVALID_HANDLE_VALUE;
-    g_on = false;
+    g_on = false;  // first: writeOut may come back here if the host is gone
     g_finished = true;
-    log("capture: stopped (%s) after %llu frames, %.1f MB, %llu records, %llu missed calls", why, g_total.frames,
-        g_total.written / 1048576.0, g_total.records, g_total.missed);
+    if (g_file != INVALID_HANDLE_VALUE) {
+        writeOut();
+        CloseHandle(g_file);
+        g_file = INVALID_HANDLE_VALUE;
+    } else if (g_toHost) {
+        writeOut();
+        host::close();
+    }
+    log("%s: stopped (%s) after %llu frames, %.1f MB, %llu records, %llu missed calls",
+        g_toHost ? "stream to the render host" : "capture", why, g_total.frames, g_total.written / 1048576.0,
+        g_total.records, g_total.missed);
 }
 
 // ---- locks ----------------------------------------------------------------------------
@@ -213,6 +231,13 @@ void configure()
     wchar_t path[MAX_PATH] = L"";
     if (!GetEnvironmentVariableW(L"D3D9PROXY_CAPTURE", path, MAX_PATH))
         GetPrivateProfileStringW(L"Proxy", L"Capture", L"", path, MAX_PATH, ini.c_str());
+    if (host::configure()) {  // the render host takes the stream instead of a file, with no limits
+        g_toHost = true;
+        g_maxFrames = 0;
+        g_maxBytes = ULLONG_MAX;
+        if (*path) log("capture: Capture= ignored: Host=mirror sends the stream to the render host instead");
+        return;
+    }
     if (!*path) return;
     g_path = path;
     if (g_path.size() < 2 || (g_path[1] != L':' && g_path[0] != L'\\')) g_path = moduleDir() + g_path;
@@ -224,14 +249,21 @@ void configure()
 
 void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp)
 {
-    if (g_path.empty() || g_finished) return;
+    if ((g_path.empty() && !g_toHost) || g_finished) return;
     if (!g_on) {
-        g_file = CreateFileW(g_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                             FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (g_file == INVALID_HANDLE_VALUE) {
-            log("capture: can't create %s (error %lu); not capturing", narrow(g_path).c_str(), GetLastError());
-            g_finished = true;
-            return;
+        if (g_toHost) {
+            if (!host::start()) {
+                g_finished = true;
+                return;
+            }
+        } else {
+            g_file = CreateFileW(g_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (g_file == INVALID_HANDLE_VALUE) {
+                log("capture: can't create %s (error %lu); not capturing", narrow(g_path).c_str(), GetLastError());
+                g_finished = true;
+                return;
+            }
         }
         g_out.resize(kBufferBytes);
         lb::CaptureHeader h{};
@@ -243,7 +275,7 @@ void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD fla
         std::memcpy(grow(sizeof h), &h, sizeof h);
         g_on = true;
         g_hooks = true;
-        log("capture: recording to %s", narrow(g_path).c_str());
+        if (!g_toHost) log("capture: recording to %s", narrow(g_path).c_str());
     }
     ++g_liveDevices;
     uint32_t words[lb::kPresentParamsWords] = {};
@@ -313,9 +345,9 @@ std::string stats()
     if (!g_on && !g_finished) return {};
     char line[256];
     snprintf(line, sizeof line,
-             "capture%s: %llu frames, %.1f MB written, %llu records, %llu uploads (%.1f MB), %llu missed calls; "
+             "%s%s: %llu frames, %.1f MB written, %llu records, %llu uploads (%.1f MB), %llu missed calls; "
              "%llu locks staged (%zu dynamic buffers, %.1f MB)",
-             g_on ? "" : " (stopped)", g_total.frames, g_total.written / 1048576.0, g_total.records,
+             g_toHost ? "stream" : "capture", g_on ? "" : " (stopped)", g_total.frames, g_total.written / 1048576.0, g_total.records,
              g_total.uploads, g_total.uploadBytes / 1048576.0, g_total.missed, g_total.staged, g_staged.size(),
              g_stagedBytes / 1048576.0);
     return line;

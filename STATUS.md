@@ -22,10 +22,11 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | **Milestone 2** | **Complete** |
 | 1c: DXVK interop (`interop.cpp`) | **Done** (runs 5 and 6): SISCO only checks that the query succeeds. With the proxy's own answer (`Interop=stub`, no Vulkan in the game), SISCO sees DXVK and behaves exactly as with the real interface |
 | **Milestone 1** | **Complete** |
-| 3–6 | Not started |
+| 3, step 1: the live mirror (`host.cpp`, `ring.h`, `src/host`) | **Tested in game** (run 7): `RenderHost.exe` mirrored 9 minutes of play live through x64 DXVK, 31,832 frames, **0 errors**, at 60 fps and 15–45% busy. Its dumped frames are the game's |
+| 4–6 | Not started |
 
-**Game folder right now:** `-Dev -Interop stub` (run 6). Switch back with
-`-Normal` to play without any of this.
+**Game folder right now:** `-Dev -Loopback -RenderHost` (run 7). Switch
+back with `-Normal` to play without any of this.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
@@ -126,12 +127,32 @@ its log (card budget 15,419 MB, `-managed`, the size line) is identical to
 the runs with the real interface. The stub was released at once, with no
 method calls. 1c is done.
 
+## Run 7 (the live mirror): done, 2026-11-27
+
+`-Dev -Loopback -RenderHost`, 9 minutes: the apartment, streets, driving.
+- **Host:** replayed 31,832 frames (1.35 billion records, 121 GB of
+  stream at ~150–380 MB/s) with **0 errors**, at 60 frames/s and 15–45%
+  busy in steady play. It stopped when the game exited, as expected (GTA
+  IV never releases its device). Frames 600, 1,800 and 3,600 are the
+  game's: the apartment, a street, a drive through a park, HUD included.
+- **Game:** 60 fps in 31 of 41 intervals and 58–60 in most of the rest.
+  It waited for ring space for ~11 s in all, all of it in the first
+  minute, while the host built its pipelines and took ~4 GB of uploads
+  (29.9 and 43.6 fps there). After that it waited once in 8 minutes, for
+  40 ms. The capture path, with dynamic buffers staged, keeps the game at
+  60 fps. The user noticed the waits as several pauses in the first minute
+  of play: the longest were 5.0, 2.7 and 1.4 s. In mirror mode they only
+  cost play time, since the game waits for the host. Fixes for later: a
+  bigger ring, the host warming DXVK's pipeline cache, or (mirror only)
+  dropping frames instead of waiting. Once the host renders for real,
+  this time moves to its own loading.
+- Before it, the DRM startup crash (open questions) hit 3 more times in a
+  row. The 4th launch worked.
+
 ## Next work (no game needed)
 
-1. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
-   and presents directly to the game's window. Its decoder is the
-   replayer's (`decode.inc` + `replay.inc`). proxytest can drive it before
-   the game does.
+1. Milestone 3, step 2: the host answers sync calls (ROADMAP.md, order of
+   work). Then step 3, presenting into the game's window.
 2. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
    staging ring instead of a round trip. The capture's staging of dynamic
    buffers is the first piece of it.
@@ -144,6 +165,16 @@ method calls. 1c is done.
   proxy, FusionFix's SISCO.log nor AddrSpaceDiag wrote anything, so it
   happens before any ASI loads. It crashed again on the retry. Windows
   kept no dump, so crash dumps are now on to catch the next one.
+  - Caught on 2026-11-27 (before run 7): `crashdumps\GTAIV.exe.37812.dmp`.
+    3 s after launch, a background thread jumped to 0x63b116ad, outside
+    any module. The main thread was sleeping in **`MTLX.dll`, Rockstar's
+    DRM wrapper** (signed by Rockstar; its PDB path is
+    `...\RockstarWrapper\...\MTLX.pdb`), and the crashing thread's
+    registers pointed into MTLX. So it's most likely the DRM's own startup
+    unpacking. FusionFix had loaded the proxy, but no D3D9 object existed
+    yet, and no ASI had loaded. Every crash so far was in dev mode,
+    though nothing of ours had run. If it keeps happening, a few `-Normal`
+    launches will show whether it happens without our files.
 - One GPU hang after an alt-tab Reset in true fullscreen, through loopback
   (run 4). Two more loopback alt-tabs, pass-through and normal mode were
   fine, so it may be GTA IV or the driver being flaky. If it comes back,

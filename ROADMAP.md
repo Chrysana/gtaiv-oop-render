@@ -508,6 +508,42 @@ the main menu renders.
         game's own fullscreen/alt-tab behaviour, and real input by hand
         (`--interactive`).
 
+- **Order of work.** Each step keeps the game playable:
+  1. **The live mirror** (`Host=mirror`). The capture's stream goes into a
+     shared-memory ring instead of a file, and `RenderHost.exe` replays it
+     live through x64 DXVK while the game still renders itself. This tests
+     the ring, the host process and live decoding at game speed, with
+     nothing at stake in game.
+  2. **The host answers.** Sync calls become round trips: the host runs the
+     call and sends the result back on a second ring. Lock data already
+     travels as upload records. Until then, the game's own DXVK answers.
+  3. **The host presents** into the game's window (direct mode, from the
+     prototype), and the game's DXVK stops rendering.
+  4. **No DXVK in the game.** The IDirect3D9 queries (adapters, caps,
+     formats) are answered by the host or from a table it sends at startup,
+     and the interop stub (1c) answers SISCO. Only then does the address
+     space come back. That's when DXVK's GTAIV.exe profile has to come
+     along as the host's `dxvk.conf`.
+- [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
+      `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
+      writer and one reader, an event each way, the same layout on x86 and
+      x64. Records may span writes and the ring's end, and the host parses
+      them from its own copy. The host is `src/host/main.cpp`, and the
+      replayer's core moved to `replayer.cpp` so both use it. If the host
+      exits, or reads nothing for 10 s while the ring is full, the proxy
+      stops streaming and the game carries on.
+  - Outside the game (test-proxy's `host` mode): the host replayed all
+    5,514 frames proxytest rendered, through x64 DXVK, with 0 errors and no
+    waits for ring space.
+  - [x] In the game (run 7, 9 minutes): the host replayed 31,832 frames
+        (121 GB of stream) with 0 errors, at 60 frames/s and 15–45% busy,
+        and its dumped frames are the game's. The game stayed at 60 fps. It
+        waited for ring space only in the first minute (~11 s in all),
+        while the host built its pipelines on a cold cache and took ~4 GB
+        of uploads. A warm pipeline cache and a bigger ring at startup
+        would hide that. Once the host renders for real, it's loading time
+        anyway.
+
 ### 4. Resources
 Texture and buffer `Lock`/`Unlock` go through a staging ring in shared memory.
 The game never holds the real resource data. This is the milestone that
