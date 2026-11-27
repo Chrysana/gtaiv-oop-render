@@ -56,7 +56,8 @@ public:
 
     void beginRecording();  // logs a BeginStateBlock made while already recording
     void endRecording() { recording_ = false; }
-    void invalidate();                 // Reset, StateBlock::Apply
+    void invalidate();                 // Reset: everything
+    void applyStateBlock();            // StateBlock::Apply: everything a state block can hold
     void forget(const WrapperCore* c);  // a wrapper is being destroyed
 
     // ---- the slots, for the Get* methods (Device9Proxy, shadow.cpp) ----

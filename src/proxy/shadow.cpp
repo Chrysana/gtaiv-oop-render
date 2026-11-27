@@ -162,6 +162,18 @@ void Shadow::invalidate()
     recording_ = recording;
 }
 
+void Shadow::applyStateBlock()
+{
+    // State blocks don't record render targets or the depth stencil, so an
+    // Apply leaves those alone.
+    ObjectSlot keptTargets[kTargets];
+    std::copy(std::begin(targets), std::end(targets), keptTargets);
+    const ObjectSlot keptDepth = depthStencil;
+    invalidate();
+    std::copy(std::begin(keptTargets), std::end(keptTargets), targets);
+    depthStencil = keptDepth;
+}
+
 void Shadow::forget(const WrapperCore* c)
 {
     auto drop = [c](ObjectSlot& s) {

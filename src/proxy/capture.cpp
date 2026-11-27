@@ -19,6 +19,7 @@ std::wstring g_path;              // empty: capture not configured
 unsigned g_maxFrames = 0;         // 0: no limit
 unsigned long long g_maxBytes = 0;
 bool g_finished = false;          // one capture per process
+unsigned g_liveDevices = 0;       // devices recorded and not yet released
 
 HANDLE g_file = INVALID_HANDLE_VALUE;
 constexpr size_t kBufferBytes = 8 << 20;
@@ -222,6 +223,7 @@ void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD fla
         g_on = true;
         log("capture: recording to %s", narrow(g_path).c_str());
     }
+    ++g_liveDevices;
     uint32_t words[lb::kPresentParamsWords] = {};
     if (pp) lb::packPresentParams(*pp, words);
     Record r(lb::Op::Cap_CreateDevice, deviceHandle, 12 + lb::blobBytes(sizeof words));
@@ -249,7 +251,8 @@ void onDeviceDestroyed(uint32_t deviceHandle)
 {
     if (!g_on) return;
     if (deviceHandle != lb::kNoHandle) Record r(lb::Op::Cap_Destroy, deviceHandle, 0);
-    stop("device released");
+    // GTA IV makes a short-lived second device at startup: only the last one ends the capture.
+    if (g_liveDevices && --g_liveDevices == 0) stop("the last device was released");
 }
 
 void onPresent()

@@ -14,7 +14,10 @@
 //     go to the real object, and the wrapper is freed when the real count
 //     reaches zero. Texture surfaces and volumes share their texture's count
 //     (D3D9 semantics), so they're linked to the texture's wrapper and freed
-//     with it.
+//     with it. Implicit surfaces (swap-chain back buffers, the automatic
+//     depth stencil) are owned by the device and outlive a count of zero, so
+//     their wrappers are kept until the device recreates them (Reset) or
+//     goes away. GTA IV gets and releases its back buffer ~70 times a frame.
 #pragma once
 
 #include <windows.h>
@@ -71,6 +74,7 @@ struct WrapperCore {
     WrapperCore* nextSibling = nullptr;
     uint32_t handle = lb::kNoHandle;    // loopback mode: the object's handle in the command stream
     uint32_t width = 0, height = 0;     // surfaces: their size (for the shadow's viewport reset)
+    bool implicit = false;              // a back buffer or the automatic depth stencil: kept at count 0
 
     // ---- loopback mode only ----
     // The public reference count as the game sees it, counted on the game side
@@ -179,6 +183,10 @@ void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
 
 // Called when a device wrapper goes away: frees every wrapper it created.
 void purgeDevice(Device9Proxy* device);
+// Before a Reset: frees the device's implicit-surface wrappers that nothing
+// holds (count 0), since Reset replaces those objects. Caller holds the
+// loopback lock in loopback mode.
+void dropImplicitWrappers(Device9Proxy* device);
 size_t liveWrappers();
 // "Texture 1234 (+56 -12), ...": live wrappers per kind, created/destroyed since the last call.
 std::string wrapperStats();
@@ -204,6 +212,9 @@ public:
     void onFrame();  // from device or swap-chain Present
     Shadow& shadow() { return shadow_; }  // loopback mode only, under the loopback lock
     uint32_t handle() const { return handle_; }
+    // The automatic depth stencil (a real pointer, for telling it apart): set at
+    // creation and after every Reset.
+    const void* autoDepthStencil() const { return autoDepth_; }
 
 #include "generated/IDirect3DDevice9.inc"
 
@@ -212,7 +223,10 @@ private:
     uint32_t proxyHandle() const { return handle_; }
     void report(double seconds);
 
+    void findAutoDepthStencil();
+
     IDirect3DDevice9* real_;
+    const void* autoDepth_ = nullptr;
     uint32_t handle_ = lb::kNoHandle;  // loopback mode
     Shadow shadow_;
     Direct3D9Proxy* parent_;  // holds a reference for the device's lifetime

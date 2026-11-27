@@ -19,9 +19,9 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | Built 2026-11-27. proxytest's capture replays with 0 errors in a 64-bit process through DXVK 3.1.1 x64 (the render host's setup) and Windows' D3D9, and in a 32-bit one through the game's DXVK. **Not yet tested in game** |
 | 1c, 3–6 | Not started |
 
-**Game folder right now:** dev mode, loopback with verify
-(`-Dev -Loopback -Verify`), with the proxy build used for run 1. Run 2's
-`-Dev ...` copies in the newer build (with the shadow breakdown).
+**Game folder right now:** dev mode, loopback with capture
+(`-Dev -Loopback -Capture`), with the run-2 proxy build. Run 3's `-Dev ...`
+copies in the build with today's fixes.
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
@@ -45,26 +45,41 @@ double call. Two findings, both in ROADMAP.md under 2b:
 - The game never releases its device at exit, only its IDirect3D9. The
   totals line is now also logged then.
 
-## Next: run 2 (the game must be closed to switch)
+## Run 2 (capture, no verify): done, 2026-11-27
 
-**Run 2: capture, then keep playing (a few minutes)**
+~6 minutes at a steady 60 fps. **Sync calls per frame: ~590–850** (2a:
+~900–2,100). 7.7 million more AddRef/Release matched DXVK. Findings, in
+ROADMAP.md under 2b:
+- The unknown shadow state came from the back buffer: the game gets and
+  releases it ~70 times a frame, and the proxy freed its wrapper at each
+  count of 0 (~40k surface wrappers made and destroyed every 10 s). Fixed:
+  back buffers and the automatic depth stencil keep their wrappers.
+- `StateBlock::Apply` runs 5 times a frame. It no longer clears render
+  targets and the depth stencil; sampler states and textures still get
+  relearned (~25 lookups a frame).
+- The capture stopped after 1.3 s, when the game's short-lived second
+  device was released. Fixed: it stops with the last device. The 1.3 s it
+  did record replays through DXVK x64 with 0 errors (1,800 shaders, both
+  devices).
+
+## Next: run 3, verify + capture (the game must be closed to switch)
 
 ```powershell
-.\tools\gta-mode.ps1 -Dev -Loopback -Capture
+.\tools\gta-mode.ps1 -Dev -Loopback -Verify -Capture
 ```
 
-- The capture records the first 3600 frames (about a minute: startup,
-  menus, the first load) to `captures\gtaiv.d3d9cap` in this repo, then
-  stops by itself (`capture: stopped` in the log). Expect it to be large
-  (up to the 4 GB cap) and the game to stutter while it's recording.
-- Keep playing a few minutes after it stops, for the sync-call numbers and
-  the new shadow breakdown (`state unknown: ...`, `cleared ... times/frame`):
-  compare `sync calls/frame` with 2a's ~900–2,100. GetSamplerState,
-  GetRenderTarget, GetViewport, GetTexture, GetDepthStencilSurface,
-  GetSurfaceLevel and GetDesc should all be gone from the "sync calls per
-  frame" list. What's left should be vertex-buffer Lock/Unlock and Release.
-- Any `capture: can't record ...` line names a call the capture missed.
-- Then, with the game closed, replay it:
+Load in, drive a few minutes, alt-tab once, quit from the menu. This checks
+today's fixes and records the capture in one go:
+- `mismatch:` lines: there should be none. The fixes change what the
+  shadow knows, so verify mode is the check that matters.
+- The `wrappers by kind` lines: `Surface (+N -N)` should drop from ~40,000
+  per 10 s to almost nothing, and `GetRenderTarget` should leave the
+  `state unknown:` list.
+- The capture records the first 3600 frames (about a minute) to
+  `captures\gtaiv.d3d9cap`, then stops by itself (`capture: stopped (frame
+  limit reached)`). Expect up to the 4 GB cap and some stutter while it
+  records. Any `capture: can't record ...` line names a missed call.
+- Then, with the game closed, Claude replays it:
   ```powershell
   build\x64\src\replay\RelWithDebInfo\replay.exe captures\gtaiv.d3d9cap --d3d9 dxvk-3.1.1\x64\d3d9.dll --dump 600 f600.bmp --dump 3000 f3000.bmp
   ```
@@ -80,8 +95,9 @@ so a crash leaves a dump in `crashdumps\`.
    game-side count, and the real Release becomes a deferred command (the
    handle is freed when the command runs). That removes ~150–200 sync calls
    per frame.
-2. If run 2 shows `StateBlock::Apply` behind the unknown shadow state: make
-   the shadow state-block-aware (ROADMAP.md, 2b findings).
+2. State-block-aware shadow: record what each block holds, so the 5 Applies
+   a frame don't make sampler states and textures unknown (~25 lookups a
+   frame).
 3. Fix whatever the capture replay finds (formats, lock patterns, missing
    records). The capture format is the protocol milestone 3 will send live.
 4. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)

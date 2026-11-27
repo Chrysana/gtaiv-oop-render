@@ -288,8 +288,37 @@ tests the protocol before inter-process communication adds its own failures.
     happened in the 2a run too and is harmless at process exit, but the
     device wrapper then holds a dangling parent pointer. Totals are now
     also logged at IDirect3D9 release.
-- [ ] 2b without verify: how far does the sync-call count drop? (Measured
-      in the capture run.)
+- [x] **2b without verify** (2026-11-27, ~6 min). Sync calls per frame are
+      down to **~590–850** (2a: ~900–2,100). The cache answered ~2 million
+      calls in total, and 7.7 million more AddRef/Release matched DXVK. What's
+      left per frame: surface `Release` 175–254, vertex-buffer `Lock` and
+      `Unlock` 125–250 each, `GetRenderTarget` 62–91, texture `Release` 24,
+      `GetSamplerState` 16–18, texture `LockRect`/`UnlockRect` up to 17,
+      `GetTexture` 8.
+  - **The cause of the unknown shadow state wasn't StateBlock::Apply.**
+    The breakdown showed `GetRenderTarget` behind 62–91 of the ~90–118
+    misses a frame, and the wrapper stats showed **~37–44k surface wrappers
+    created and destroyed every 10 s**. The game gets its back buffer and
+    releases it ~70 times a frame. Each time the public count reached 0,
+    the proxy freed the wrapper (and its handle, and the shadow's link to
+    it), although the back buffer lives on in the device. Fixed: implicit
+    surfaces (swap-chain back buffers, the automatic depth stencil) keep
+    their wrappers at count 0. Those wrappers are dropped only before a
+    Reset (when nothing holds them, so a capture destroys their handles
+    before the Reset record) or with the device. proxytest checks the
+    identity across count 0.
+  - The shadow is also cleared 5 times a frame by `StateBlock::Apply`
+    (`GetSamplerState` 16–18 and `GetTexture` 8 misses a frame). Apply no
+    longer clears render targets or the depth stencil, which state blocks
+    don't hold. A state-block-aware shadow would remove the rest.
+  - **Capture bug, fixed:** GTA IV creates a short-lived second device (its
+    own IDirect3D9, software vertex processing) right after the real one.
+    Releasing it stopped the capture after 1.3 s. The capture now stops
+    with the last device, the replayer handles several, and proxytest makes
+    such a device too. The 1.3 s of startup that was captured replays
+    through DXVK 3.1.1 x64 with 0 errors: both devices, 920 pixel and 876
+    vertex shaders from the captured bytecode, 1,024 queries, the first
+    texture uploads.
 - [x] **2c: capture to file and an x64 offline replayer, built**
       (`src/proxy/capture.*`, `src/proxy/protocol.h`, `src/replay/`,
       2026-11-27). The protocol header is shared by both architectures (all

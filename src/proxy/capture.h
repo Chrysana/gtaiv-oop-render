@@ -44,7 +44,7 @@ void configure();  // from lb::init(): reads the settings (loopback mode only)
 void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp);
 void appendCommands(const uint8_t* data, size_t bytes);  // a flush of the command buffer
 void onDestroy(const WrapperCore* core);                 // a wrapper (and its handle) is going away
-void onDeviceDestroyed(uint32_t deviceHandle);
+void onDeviceDestroyed(uint32_t deviceHandle);  // the capture stops with the last device
 void onPresent();                                         // writes to disk; stops at the limits
 void noteMissed(const char* what);                        // a call the capture can't record
 // A deferred call failed when the loopback decoder ran it (in the batch just

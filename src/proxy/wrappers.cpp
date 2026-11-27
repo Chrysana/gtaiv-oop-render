@@ -160,6 +160,17 @@ I* getOrWrap(I* real, Device9Proxy* device)
             w->core_.height = desc.Height;
         }
     }
+    if constexpr (std::is_same_v<W, SurfaceProxy>) {
+        // Back buffers (their container is a swap chain) and the automatic
+        // depth stencil belong to the device: their wrappers survive a count of 0.
+        IDirect3DSwapChain9* chain = nullptr;
+        if (SUCCEEDED(real->GetContainer(IID_IDirect3DSwapChain9, reinterpret_cast<void**>(&chain))) && chain) {
+            chain->Release();
+            w->core_.implicit = true;
+        } else if (device && real == device->autoDepthStencil()) {
+            w->core_.implicit = true;
+        }
+    }
     if (lb::g_enabled) {
         fillCaches(w->core_, real);
         w->core_.refs = static_cast<LONG>(probeRefs(real));  // a texture level uses its texture's count instead
@@ -252,10 +263,11 @@ ULONG releaseWrapper(WrapperCore* core, IUnknown* real)
     }
     if (n == 0) {
         // A texture surface's count is its texture's: zero means the texture
-        // is gone too, so free from the top.
+        // is gone too, so free from the top. An implicit surface stays alive
+        // in the device, and so does its wrapper.
         WrapperCore* victim = core;
         while (victim->parent) victim = victim->parent;
-        destroyTreeLocked(victim);
+        if (!victim->implicit) destroyTreeLocked(victim);
     }
     ReleaseSRWLockExclusive(&g_lock);
     return n;
@@ -366,6 +378,20 @@ void purgeDevice(Device9Proxy* device)
     }
     ReleaseSRWLockExclusive(&g_lock);
     if (!mine.empty()) log("device released with %zu wrappers still alive; freed them", mine.size());
+}
+
+void dropImplicitWrappers(Device9Proxy* device)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    std::vector<WrapperCore*> idle;
+    for (const auto& [real, core] : g_map) {
+        if (core->device != device || !core->implicit) continue;
+        auto* unknown = static_cast<IUnknown*>(core->real);
+        unknown->AddRef();
+        if (unknown->Release() == 0) idle.push_back(core);  // nothing holds it: Reset replaces it
+    }
+    for (WrapperCore* c : idle) destroyTreeLocked(c);
+    ReleaseSRWLockExclusive(&g_lock);
 }
 
 size_t liveWrappers()

@@ -82,6 +82,23 @@ int wmain(int argc, wchar_t** argv)
     CHECK(SUCCEEDED(hr), "CreateDevice");
     if (FAILED(hr)) return 1;
 
+    // --- a short-lived second device, as GTA IV makes at startup (its own
+    // IDirect3D9, software vertex processing), released right away. A capture
+    // must keep recording the first device.
+    {
+        IDirect3D9* d3d2 = create(D3D_SDK_VERSION);
+        D3DPRESENT_PARAMETERS pp2 = pp;
+        pp2.EnableAutoDepthStencil = FALSE;
+        IDirect3DDevice9* probe = nullptr;
+        const HRESULT hr2 = d3d2 ? d3d2->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                                      D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp2, &probe)
+                                 : E_FAIL;
+        const ULONG probeLeft = probe ? probe->Release() : 1;
+        const ULONG d3d2Left = d3d2 ? d3d2->Release() : 1;
+        CHECK(SUCCEEDED(hr2) && probeLeft == 0 && d3d2Left == 0,
+              "a second device on its own IDirect3D9, created and released");
+    }
+
     // --- top-level identity
     IDirect3D9* parent = nullptr;
     dev->GetDirect3D(&parent);
@@ -389,6 +406,14 @@ int wmain(int argc, wchar_t** argv)
         if (block) block->Apply();
         dev->GetRenderState(D3DRS_ALPHAREF, &v);
         CHECK(v == 0x99, "StateBlock::Apply changes the state");
+        // State blocks don't hold render targets: Apply leaves them alone.
+        dev->SetRenderTarget(0, rtSurf);
+        if (block) block->Apply();
+        IDirect3DSurface9* afterApply = nullptr;
+        dev->GetRenderTarget(0, &afterApply);
+        CHECK(afterApply == rtSurf, "StateBlock::Apply leaves the render target alone");
+        release(afterApply);
+        dev->SetRenderTarget(0, bb1);
         release(block);
     }
 
@@ -458,6 +483,19 @@ int wmain(int argc, wchar_t** argv)
             CHECK(newBb && newBb == newRt, "after Reset: back buffer and render target agree");
             release(newRt);
             release(newBb);
+            // Nothing holds the back buffer or the depth stencil now (count 0),
+            // but the device does: getting them again gives the same wrappers.
+            IDirect3DSurface9 *rtA = nullptr, *rtB = nullptr, *dsA = nullptr, *dsB = nullptr;
+            dev->GetRenderTarget(0, &rtA);
+            const ULONG rtLeft = rtA ? rtA->Release() : 1;
+            dev->GetRenderTarget(0, &rtB);
+            dev->GetDepthStencilSurface(&dsA);
+            const ULONG dsLeft = dsA ? dsA->Release() : 1;
+            dev->GetDepthStencilSurface(&dsB);
+            CHECK(rtA && rtA == rtB && rtLeft == 0, "the back buffer keeps its wrapper at count 0");
+            CHECK(dsA && dsA == dsB && dsLeft == 0, "the automatic depth stencil keeps its wrapper at count 0");
+            release(rtB);
+            release(dsB);
             didReset = true;
         }
     }

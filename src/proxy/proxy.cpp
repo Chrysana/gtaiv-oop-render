@@ -220,8 +220,19 @@ Device9Proxy::Device9Proxy(IDirect3DDevice9* real, Direct3D9Proxy* parent) : rea
 {
     parent_->AddRef();
     if (lb::g_enabled) handle_ = lb::allocHandle(real);
+    findAutoDepthStencil();
     const std::wstring ini = moduleDir() + L"D3D9Proxy.ini";
     reportSeconds_ = std::max(1u, GetPrivateProfileIntW(L"Proxy", L"ReportSeconds", 10, ini.c_str()));
+}
+
+void Device9Proxy::findAutoDepthStencil()
+{
+    autoDepth_ = nullptr;
+    IDirect3DSurface9* ds = nullptr;
+    if (SUCCEEDED(real_->GetDepthStencilSurface(&ds)) && ds) {
+        autoDepth_ = ds;
+        ds->Release();
+    }
 }
 
 Device9Proxy::~Device9Proxy()
@@ -286,8 +297,13 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
     if (sync.active()) countSync(kIdx_Reset);
     log("Reset");
     logPresentParams("requested", pp);
+    // Reset replaces the back buffers and the automatic depth stencil: drop
+    // their idle wrappers first (in a capture, their handles are destroyed
+    // before the Reset record, as a replayer needs).
+    dropImplicitWrappers(this);
     const HRESULT hr = real_->Reset(pp);
     log("  -> 0x%08lX", hr);
+    if (SUCCEEDED(hr)) findAutoDepthStencil();
     if (cap::g_on && sync.active()) capture_Reset(handle_, pp, static_cast<uint32_t>(hr));
     if (lb::g_enabled) {
         shadow_.invalidate();  // Reset puts every state back to its default

@@ -71,10 +71,10 @@ public:
             const uint32_t h_ = proxyHandle();
             if (h_ != proxy::lb::kNoHandle) {
                 proxy::lb::Encoder e_(proxy::lb::Op::IDirect3DStateBlock9_Apply, h_, 0);
-                proxyDevice()->shadow().invalidate();
+                proxyDevice()->shadow().applyStateBlock();
                 return D3D_OK;
             }
-            proxy::lb::SyncScope sync_; countSync(5); proxyDevice()->shadow().invalidate();
+            proxy::lb::SyncScope sync_; countSync(5); proxyDevice()->shadow().applyStateBlock();
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DStateBlock9::Apply with an object that has no handle");
             return real_->Apply();
         }

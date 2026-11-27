@@ -62,7 +62,7 @@ SHADOW_HOOKS = {
     ("IDirect3DDevice9", "SetIndices"): _SH + "setIndices(pIndexData);",
     ("IDirect3DDevice9", "BeginStateBlock"): _SH + "beginRecording();",
     ("IDirect3DDevice9", "EndStateBlock"): _SH + "endRecording();",
-    ("IDirect3DStateBlock9", "Apply"): _SH + "invalidate();",
+    ("IDirect3DStateBlock9", "Apply"): _SH + "applyStateBlock();",
 }
 
 # Wrapped objects handed out by the device: interface -> (class, manual methods).

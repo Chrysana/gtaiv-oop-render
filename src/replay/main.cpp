@@ -41,7 +41,8 @@ using proxy::lb::opName;
 HWND g_window;
 bool g_hidden = false;
 IDirect3D9* g_d3d;
-IDirect3DDevice9* g_device;  // the last device created (not an extra reference)
+std::vector<IDirect3DDevice9*> g_devices;  // live devices, oldest first (no extra references)
+IDirect3DDevice9* currentDevice() { return g_devices.empty() ? nullptr : g_devices.back(); }
 std::vector<IUnknown*> g_objects;  // handle -> object; one reference held per handle
 
 struct Errors {
@@ -223,7 +224,7 @@ void createDevice(uint32_t handle, Reader& r)
     }
     if (IUnknown* old = lookup(handle)) old->Release();
     setObject(handle, dev);
-    g_device = dev;
+    g_devices.push_back(dev);
 }
 
 void destroy(uint32_t handle)
@@ -234,7 +235,8 @@ void destroy(uint32_t handle)
         report("stale: Destroy of handle %u, which isn't bound", handle);
         return;
     }
-    if (o == g_device) g_device = nullptr;
+    g_devices.erase(std::remove(g_devices.begin(), g_devices.end(), reinterpret_cast<IDirect3DDevice9*>(o)),
+                    g_devices.end());
     o->Release();
     setObject(handle, nullptr);
 }
@@ -593,7 +595,8 @@ int wmain(int argc, wchar_t** argv)
         if (isPresent(op)) {
             auto dump = dumps.find(frames + 1);
             if (dump != dumps.end()) {
-                const bool ok = g_device && dumpBackBuffer(g_device, dump->second);
+                IDirect3DDevice9* dev = currentDevice();
+                const bool ok = dev && dumpBackBuffer(dev, dump->second);
                 std::wprintf(L"frame %llu: %ls %ls\n", frames + 1, ok ? L"saved" : L"couldn't save",
                              dump->second.c_str());
             }
