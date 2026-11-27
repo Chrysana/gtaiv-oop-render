@@ -71,8 +71,8 @@
       "id": "2",
       "name": "Command stream, in one process",
       "weight": 15,
-      "works": "Calls go through a command buffer at a steady 60 fps in game. Game-side answers for state queries, a capture-to-file and a 64-bit replayer.",
-      "next": "In-game test of the shadow state, caches, refcount checks and capture.",
+      "works": "Calls go through a command buffer at a steady 60 fps in game. The shadow state, caches and game-side reference counts matched DXVK on every check in a 12-minute game run. Capture-to-file and a 64-bit replayer.",
+      "next": "In-game capture and replay; sync calls per frame without verify mode.",
       "steps": [
         {
           "name": "2a: command buffer (loopback)",
@@ -80,15 +80,15 @@
         },
         {
           "name": "2b: shadow state",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "2b: per-object caches",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "2b: game-side reference counts",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "2c: capture and 64-bit replay",

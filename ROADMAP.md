@@ -269,9 +269,27 @@ tests the protocol before inter-process communication adds its own failures.
 - [x] A double `BeginStateBlock` is now logged as a `note:` line, so the
       next loopback run shows whether the startup INVALIDCALL is the game's
       own double call. proxytest confirms DXVK answers INVALIDCALL to it.
-- [ ] 2b in the game. First with `ShadowVerify=1`: are the shadow, cache and
-      refcount mismatch counts 0? Then without it: how far does the
-      sync-call count drop?
+- [x] **2b in the game, verify mode** (2026-11-27, 12.5 min: load, driving
+      through several areas, one alt-tab Reset, quit from the menu). **0
+      mismatches** on every check: ~210 shadow answers, ~88 cache answers
+      and ~12,500 AddRef/Release per second. 0 stale handles, a steady 60 fps.
+      The startup `BeginStateBlock` INVALIDCALL is the game's own double
+      call: the `note:` line came right before it.
+  - Finding: even in steady gameplay ~90 shadow lookups per frame find the
+    state unknown and still ask the device. Something wipes the shadow every
+    frame, most likely `StateBlock::Apply`, which clears everything. The
+    report now names the Get\* methods that hit unknown state and counts the
+    clears per frame. If Apply is the cause, the fix is a state-block-aware
+    shadow: record what each block holds (recorded blocks: the Set\* calls
+    between Begin and End; `CreateStateBlock`: its type's state set;
+    `Capture`: a snapshot of the shadow), and apply exactly that.
+  - Finding: the game never releases its device at exit, only its
+    IDirect3D9 (the real count reaches 0 while the device is alive). It
+    happened in the 2a run too and is harmless at process exit, but the
+    device wrapper then holds a dangling parent pointer. Totals are now
+    also logged at IDirect3D9 release.
+- [ ] 2b without verify: how far does the sync-call count drop? (Measured
+      in the capture run.)
 - [x] **2c: capture to file and an x64 offline replayer, built**
       (`src/proxy/capture.*`, `src/proxy/protocol.h`, `src/replay/`,
       2026-11-27). The protocol header is shared by both architectures (all

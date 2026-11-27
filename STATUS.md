@@ -13,15 +13,15 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 1a / 1b: D3D9 pass-through proxy (`vulkan.dll`), every object wrapped | Done. No wrapper leaks; the proxy itself uses under 2.3 MB |
 | Cross-process window prototype (`src/proto/window`) | Done. x64 DXVK renders into a 32-bit process's window, in both child and direct mode. **Direct mode is plan A** |
 | 2a: loopback command buffer (`Mode=loopback`) | Done and **tested in game**: 9.5 min at a steady 60 fps, 0 stale handles, 1 harmless deferred failure |
-| 2b: shadow state (`shadow.*`) | Built, passes proxytest. **Not yet tested in game** |
-| 2b+: per-object caches (`cache.cpp`: GetDesc, GetSurfaceLevel & co.) | Built 2026-11-27, passes proxytest. **Not yet tested in game** |
-| Game-side reference counts, checked against DXVK (`wrappers.cpp`) | Built 2026-11-27, verify only (nothing deferred yet). 0 mismatches in proxytest. **Not yet tested in game** |
+| 2b: shadow state (`shadow.*`) | **Tested in game** (verify run, 2026-11-27): 0 mismatches. ~90 lookups/frame still find the state unknown (see below) |
+| 2b+: per-object caches (`cache.cpp`: GetDesc, GetSurfaceLevel & co.) | **Tested in game**: 0 mismatches, ~88 answers/frame checked |
+| Game-side reference counts, checked against DXVK (`wrappers.cpp`) | **Tested in game**: 0 mismatches over ~9 million AddRef/Release. Nothing deferred yet |
 | 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | Built 2026-11-27. proxytest's capture replays with 0 errors in a 64-bit process through DXVK 3.1.1 x64 (the render host's setup) and Windows' D3D9, and in a 32-bit one through the game's DXVK. **Not yet tested in game** |
 | 1c, 3–6 | Not started |
 
 **Game folder right now:** dev mode, loopback with verify
-(`-Dev -Loopback -Verify`, set by the user at 09:22 on 2026-11-27, with
-today's proxy build), ready for run 1 below.
+(`-Dev -Loopback -Verify`), with the proxy build used for run 1. Run 2's
+`-Dev ...` copies in the newer build (with the shadow breakdown).
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
@@ -32,22 +32,20 @@ today's proxy build), ready for run 1 below.
 update `docs/progress.json` and run `python -I tools\gen_progress.py`, so
 the README's progress card stays current.
 
-## Next: two game runs (the game must be closed to switch)
+## Run 1 (verify): done, 2026-11-27
 
-**Run 1: verify (5–10 minutes, drive around)**
+12.5 minutes: load, driving through several areas, one alt-tab (Reset), quit
+from the menu. **0 shadow, cache or refcount mismatches**, 0 stale handles, a
+steady 60 fps. The startup `BeginStateBlock` failure is the game's own
+double call. Two findings, both in ROADMAP.md under 2b:
+- ~90 shadow lookups per frame still find the state unknown, even in steady
+  gameplay: something clears the shadow every frame (likely
+  `StateBlock::Apply`). The proxy now reports which Get\* methods hit
+  unknown state and how often the shadow is cleared; run 2 will show it.
+- The game never releases its device at exit, only its IDirect3D9. The
+  totals line is now also logged then.
 
-```powershell
-cd "D:\Coding Projects\gtaiv_64bit"
-.\tools\gta-mode.ps1 -Dev -Loopback -Verify
-```
-
-What to look for in `GTAIV\D3D9Proxy.log` (or hand it to Claude):
-- `shadow mismatch:`, `cache mismatch:` and `refcount mismatch:` lines. There
-  should be none. The `shadow:`, `cache:` and `refcounts:` lines in each
-  report count them.
-- A `note: BeginStateBlock called while a state block is already being
-  recorded` line right before the startup `BeginStateBlock` failure. If it's
-  there, the game makes the double call itself, which closes that loose end.
+## Next: run 2 (the game must be closed to switch)
 
 **Run 2: capture, then keep playing (a few minutes)**
 
@@ -59,7 +57,8 @@ What to look for in `GTAIV\D3D9Proxy.log` (or hand it to Claude):
   menus, the first load) to `captures\gtaiv.d3d9cap` in this repo, then
   stops by itself (`capture: stopped` in the log). Expect it to be large
   (up to the 4 GB cap) and the game to stutter while it's recording.
-- Keep playing a few minutes after it stops, for the sync-call numbers:
+- Keep playing a few minutes after it stops, for the sync-call numbers and
+  the new shadow breakdown (`state unknown: ...`, `cleared ... times/frame`):
   compare `sync calls/frame` with 2a's ~900–2,100. GetSamplerState,
   GetRenderTarget, GetViewport, GetTexture, GetDepthStencilSurface,
   GetSurfaceLevel and GetDesc should all be gone from the "sync calls per
@@ -77,26 +76,25 @@ so a crash leaves a dump in `crashdumps\`.
 
 ## After the game runs
 
-1. If the refcount mismatch count is 0: defer Release. Release returns the
+1. Defer Release (the refcount check passed in game). Release returns the
    game-side count, and the real Release becomes a deferred command (the
    handle is freed when the command runs). That removes ~150–200 sync calls
    per frame.
-2. Fix whatever the capture replay finds (formats, lock patterns, missing
+2. If run 2 shows `StateBlock::Apply` behind the unknown shadow state: make
+   the shadow state-block-aware (ROADMAP.md, 2b findings).
+3. Fix whatever the capture replay finds (formats, lock patterns, missing
    records). The capture format is the protocol milestone 3 will send live.
-3. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
+4. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
    should behave once DXVK lives in another process.
-4. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
+5. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
    and presents directly to the game's window. Its decoder is the
    replayer's (`decode.inc` + `replay.inc`). proxytest can drive it before
    the game does.
-5. Milestone 4: vertex-buffer Lock/Unlock (215–711 each per frame) through a
+6. Milestone 4: vertex-buffer Lock/Unlock (215–711 each per frame) through a
    staging ring instead of a round trip.
 
 ## Open questions and loose ends
 
-- The startup `BeginStateBlock` INVALIDCALL in loopback mode: run 1 should
-  settle it (see above). proxytest confirms DXVK answers INVALIDCALL to a
-  second BeginStateBlock.
 - The very first proxy launch crashed once (0xC0000005, before the proxy
   logged anything), and a retry worked. It hasn't happened since.
   `tools\crash-dumps.ps1` is ready if it comes back.

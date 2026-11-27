@@ -2,9 +2,16 @@
 
 #include "proxy.h"
 
+#include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace proxy {
+
+namespace {
+// How often the whole shadow is thrown away (Reset, StateBlock::Apply), for the report.
+unsigned long long g_clears, g_reportedClears;
+}  // namespace
 
 // ---- the shadow -----------------------------------------------------------------
 
@@ -149,6 +156,7 @@ void Shadow::beginRecording()
 
 void Shadow::invalidate()
 {
+    ++g_clears;
     const bool recording = recording_;
     *this = Shadow{};
     recording_ = recording;
@@ -178,6 +186,14 @@ struct Counters {
 };
 Counters g_total, g_reported;
 unsigned g_mismatchesLogged = 0;
+// Which Get* had to ask the device because the state was unknown.
+unsigned long long g_learnedBy[Device9Proxy::kMethodCount], g_reportedLearnedBy[Device9Proxy::kMethodCount];
+
+void learned(int idx)
+{
+    ++g_total.learned;
+    ++g_learnedBy[idx];
+}
 
 void mismatch(int idx, const char* detail)
 {
@@ -211,7 +227,7 @@ HRESULT answerDword(int idx, Shadow::DwordSlot* slot, DWORD* out, const char* wh
                 }
             } else {
                 *slot = {*out, true};
-                ++g_total.learned;
+                learned(idx);
             }
         }
     }
@@ -250,7 +266,7 @@ HRESULT answerObject(int idx, Shadow::ObjectSlot* slot, I** out, HRESULT emptyRe
                 }
             } else {
                 Shadow::put(*slot, got);
-                ++g_total.learned;
+                learned(idx);
             }
         }
     }
@@ -268,14 +284,31 @@ std::string lb::shadowStats(double frames)
     const Counters d{now.hits - g_reported.hits, now.learned - g_reported.learned,
                      now.verified - g_reported.verified, now.mismatches - g_reported.mismatches};
     g_reported = now;
+    std::vector<std::pair<unsigned long long, int>> unknown;  // (count, method) for this interval
+    for (int i = 0; i < Device9Proxy::kMethodCount; ++i) {
+        if (const unsigned long long n = g_learnedBy[i] - g_reportedLearnedBy[i]) unknown.push_back({n, i});
+        g_reportedLearnedBy[i] = g_learnedBy[i];
+    }
+    const unsigned long long clears = g_clears - g_reportedClears;
+    g_reportedClears = g_clears;
     unlock();
     if (frames <= 0) frames = 1;
-    char line[320];
+    std::sort(unknown.rbegin(), unknown.rend());
+    std::string most;
+    for (size_t i = 0; i < unknown.size() && i < 6; ++i) {
+        char item[80];
+        snprintf(item, sizeof item, "%s%s %.1f", most.empty() ? "" : ", ", Device9Proxy::kMethodNames[unknown[i].second],
+                 unknown[i].first / frames);
+        most += item;
+    }
+    char line[768];
     snprintf(line, sizeof line,
-             "shadow%s: %.1f Get calls/frame answered from the shadow, %.1f asked the device (state unknown); "
-             "verified %.1f/frame, mismatches %llu this interval, %llu in total",
+             "shadow%s: %.1f Get calls/frame answered from the shadow, %.1f asked the device (state unknown%s%s); "
+             "cleared %.1f times/frame (Reset, StateBlock::Apply); verified %.1f/frame, mismatches %llu this "
+             "interval, %llu in total",
              g_verifyShadow ? " (verify mode: every known answer is checked against the device)" : "",
-             d.hits / frames, d.learned / frames, d.verified / frames, d.mismatches, now.mismatches);
+             d.hits / frames, d.learned / frames, most.empty() ? "" : ": ", most.c_str(), clears / frames,
+             d.verified / frames, d.mismatches, now.mismatches);
     return line;
 }
 
@@ -470,7 +503,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetStreamSource(UINT stream, IDirect3DVe
                 Shadow::put(s.vb, *out);
                 s.offset = *offset;
                 s.stride = *stride;
-                ++g_total.learned;
+                learned(kIdx_GetStreamSource);
             }
         }
     }
@@ -507,7 +540,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetViewport(D3DVIEWPORT9* out)
             } else {
                 shadow_.viewport = *out;
                 shadow_.viewportKnown = true;
-                ++g_total.learned;
+                learned(kIdx_GetViewport);
             }
         }
     }
@@ -543,7 +576,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetScissorRect(RECT* out)
             } else {
                 shadow_.scissor = *out;
                 shadow_.scissorKnown = true;
-                ++g_total.learned;
+                learned(kIdx_GetScissorRect);
             }
         }
     }

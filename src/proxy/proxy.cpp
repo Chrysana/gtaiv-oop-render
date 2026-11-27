@@ -182,6 +182,8 @@ ULONG STDMETHODCALLTYPE Direct3D9Proxy::Release()
     const ULONG n = real_->Release();
     if (n == 0) {
         log("IDirect3D9 released");
+        // The game never releases its device at exit, only this: the totals go here too.
+        if (lb::g_enabled) log("  %s; %s", cacheTotals().c_str(), refcountTotals().c_str());
         delete this;
     }
     return n;
