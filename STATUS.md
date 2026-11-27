@@ -16,14 +16,17 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 2b: shadow state (`shadow.*`) | **Tested in game** (verify run, 2026-11-27): 0 mismatches. ~90 lookups/frame still find the state unknown (see below) |
 | 2b+: per-object caches (`cache.cpp`: GetDesc, GetSurfaceLevel & co.) | **Tested in game**: 0 mismatches, ~88 answers/frame checked |
 | Game-side reference counts, checked against DXVK (`wrappers.cpp`) | **Tested in game**: 0 mismatches over ~9 million AddRef/Release |
-| Deferred AddRef/Release (`Ref_*` and `FreeHandle` commands) | Built 2026-11-27, passes test-proxy. **Not yet tested in game** (run 4) |
-| State-block-aware shadow | Built 2026-11-27, passes test-proxy. **Not yet tested in game** (run 4) |
+| Deferred AddRef/Release (`Ref_*` and `FreeHandle` commands) | **Tested in game** (run 4): 0 mismatches over ~7.7 million deferred AddRef/Release, alt-tab Resets survive |
+| State-block-aware shadow | **Tested in game** (run 4): 0 mismatches, every state-block Apply followed (0 clears) |
 | 2c: capture to file + replayer (`capture.*`, `protocol.h`, `src/replay`) | **Tested in game** (run 3): a 1,300-frame game capture replays in a 64-bit process through DXVK 3.1.1 x64 with 0 errors, and its frames match the game's. Capturing dynamic buffers is now staged (it dropped the game to 2–6 fps) |
 | **Milestone 2** | **Complete** |
 | 1c, 3–6 | Not started |
 
-**Game folder right now:** normal mode (the user switched back with
-`-Normal`). Any `-Dev ...` copies in the latest build.
+**Game folder right now:** `-Dev -Loopback` (the last alt-tab run). Switch
+back with `-Normal` to play without any of this.
+
+**Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
+in `crashdumps\`).
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
@@ -78,54 +81,56 @@ vertex buffers, whose memory reads at ~96 MB/s (writes: ~23 GB/s). Fixed by
 staging those locks in normal memory (ROADMAP.md, 2c). The frame rate came
 back to 60 the moment the capture stopped.
 
-## Next: run 4, verify the deferred Release and the state-block shadow
+## Run 4 (verify, then alt-tab runs): done, 2026-11-27
 
-```powershell
-.\tools\gta-mode.ps1 -Dev -Loopback -Verify
-```
+Tests the deferred AddRef/Release and the state-block shadow.
 
-About 10 minutes: load, the apartment, driving through a few areas, one
-alt-tab. Afterwards, from the log:
-
-- `refcount mismatch: deferred ...` lines: should be none. Each deferred
-  AddRef/Release is checked against DXVK as it runs.
-- `loopback error` lines (stale handles): should be none.
-- The `shadow` line: `mismatches` should stay 0, and "state-block Applies
-  followed" against "cleared" shows which kinds of block GTA IV uses
-  (cleared was 5 a frame before).
-- The `loopback` line's sync calls per frame. Verify mode adds its own
-  device calls, so the clean number comes from a short run without
-  `-Verify` afterwards (~590–850 before; Release was ~200–280 of those).
-
-Optional, the capture check from before (the frame rate should stay near 60
-while recording): `.\tools\gta-mode.ps1 -Dev -Loopback -Capture`.
-
-Afterwards `.\tools\gta-mode.ps1 -Normal` to play without any of this.
-
-Optional, any time (elevated PowerShell): `.\tools\crash-dumps.ps1 -Enable`,
-so a crash leaves a dump in `crashdumps\`.
+- **Verify run** (10 min, `-Dev -Loopback -Verify`): **0 refcount
+  mismatches** over 7,658,499 deferred AddRef/Release checked against DXVK,
+  0 shadow and cache mismatches, 0 loopback errors, 0 stale handles. 2.7–10
+  state-block Applies a frame were followed and the shadow was **cleared 0
+  times** (5 a frame before), so GTA IV only uses the block kinds already
+  handled. This run had no alt-tab Reset.
+- **Without verify** (`-Dev -Loopback`): **sync calls per frame, median
+  ~480–535** (run 2: ~590–850), with ~300 Get calls a frame answered from
+  the shadow.
+- **Alt-tab in true fullscreen** (2560x1440, 360 Hz: alt-tab loses the
+  device, then TestCooperativeLevel and Reset). The first loopback run hung
+  the GPU about 3 s after tabbing back: an AMD driver timeout
+  (LiveKernelEvent 141, `amdkmdag.sys`, GPU page fault), then DXVK's
+  `VK_ERROR_DEVICE_LOST` on every submission. The Reset itself had returned
+  OK and the proxy logged no errors. Reruns: normal mode survived alt-tabs,
+  pass-through survived 2 Resets, and loopback survived 2 Resets. So it's 1
+  hang in 3 alt-tab Resets through loopback, and none outside it (see open
+  questions).
 
 ## Next work (no game needed)
 
-1. ~~Defer Release~~ and ~~state-block-aware shadow~~: built 2026-11-27,
-   waiting for run 4.
-2. If run 4 shows `D3DSBT_PIXELSTATE`/`VERTEXSTATE` blocks still clearing
-   the shadow, give those their state lists too.
-3. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
+1. 1c: decide how SISCO's DXVK interop query (`{3461A81B-…}` on IDirect3D9)
    should behave once DXVK lives in another process.
-4. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
+2. Milestone 3: `RenderHost.exe` takes the command stream over shared memory
    and presents directly to the game's window. Its decoder is the
    replayer's (`decode.inc` + `replay.inc`). proxytest can drive it before
    the game does.
-5. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
+3. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
    staging ring instead of a round trip. The capture's staging of dynamic
    buffers is the first piece of it.
 
 ## Open questions and loose ends
 
 - The very first proxy launch crashed once (0xC0000005, before the proxy
-  logged anything), and a retry worked. It hasn't happened since.
-  `tools\crash-dumps.ps1` is ready if it comes back.
+  logged anything), and a retry worked. It came back on 2026-11-27 before
+  run 4: a DEP fault (BEX, execute at 0x887d1a46, no module). Neither the
+  proxy, FusionFix's SISCO.log nor AddrSpaceDiag wrote anything, so it
+  happens before any ASI loads. It crashed again on the retry. Windows
+  kept no dump, so crash dumps are now on to catch the next one.
+- One GPU hang after an alt-tab Reset in true fullscreen, through loopback
+  (run 4). Two more loopback alt-tabs, pass-through and normal mode were
+  fine, so it may be GTA IV or the driver being flaky. If it comes back,
+  take a capture (`-Dev -Loopback -Capture`, alt-tab once) and replay it:
+  if the replay hangs too, it can be narrowed down without the game. Our
+  test program only does a windowed Reset, never the device-lost path
+  (Present failing, then TestCooperativeLevel, then Reset).
 - SISCO's brake kicks in at around 500 MB largest free block. Sessions reach
   about 300 MB at worst. The out-of-process host should move ~1.2 GB (plus
   up to ~1 GB of "unrecorded" memory, likely the driver's).
