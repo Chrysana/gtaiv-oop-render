@@ -5,10 +5,17 @@
 // ring and any number of writes: the reader collects bytes and parses
 // records from its own copy.
 //
-// Named objects (Local\ namespace, <id> = the game's process id):
-//   gtaiv-oopr-<id>-ring    the mapping: a Header, then `capacity` data bytes
-//   gtaiv-oopr-<id>-data    auto-reset event: the writer wrote something
-//   gtaiv-oopr-<id>-space   auto-reset event: the reader freed some space
+// The replies (protocol.h, Reply) come back the same way on a second, smaller
+// ring, with the host as the writer and the proxy as the reader.
+//
+// Named objects (Local\ namespace, <id> = the game's process id), all made by
+// the proxy:
+//   gtaiv-oopr-<id>-ring           the stream's mapping: a Header, then `capacity` data bytes
+//   gtaiv-oopr-<id>-data           auto-reset event: the writer wrote something
+//   gtaiv-oopr-<id>-space          auto-reset event: the reader freed some space
+//   gtaiv-oopr-<id>-reply          the replies' mapping
+//   gtaiv-oopr-<id>-reply-data     the same two events for the replies
+//   gtaiv-oopr-<id>-reply-space
 //
 // The layout is the same on x86 and x64 (fixed-width fields, 64-bit atomics
 // that are lock-free on both).
@@ -16,14 +23,18 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <new>
 #include <string>
 
 namespace proxy::ring {
 
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;  // 2: the reply ring
+constexpr uint64_t kReplyCapacity = 1 << 20;
 
 enum class Reader : uint32_t {
     Starting = 0,  // the host hasn't opened the ring yet
@@ -48,6 +59,46 @@ static_assert(std::atomic<uint64_t>::is_always_lock_free, "the ring needs lock-f
 static_assert(sizeof(Header) == 256, "the ring header must have the same layout on x86 and x64");
 
 inline uint8_t* data(Header* h) { return reinterpret_cast<uint8_t*>(h) + h->headerBytes; }
+
+// A new ring's header, in a fresh mapping of sizeof(Header) + capacity bytes.
+inline Header* init(void* view, uint64_t capacity)
+{
+    auto* h = new (view) Header{};
+    std::memcpy(h->magic, "D3D9RNG", 8);
+    h->version = kVersion;
+    h->headerBytes = sizeof(Header);
+    h->capacity = capacity;
+    return h;
+}
+inline bool valid(const Header* h) { return std::memcmp(h->magic, "D3D9RNG", 8) == 0 && h->version == kVersion; }
+
+// The writer's side: how much fits now, and appending up to that much.
+inline uint64_t room(const Header* h)
+{
+    return h->capacity - (h->written.load(std::memory_order_relaxed) - h->read.load(std::memory_order_acquire));
+}
+inline void put(Header* h, const uint8_t* p, size_t n)  // n <= room(h)
+{
+    const uint64_t cap = h->capacity, w = h->written.load(std::memory_order_relaxed);
+    const size_t at = static_cast<size_t>(w % cap), first = std::min<size_t>(n, static_cast<size_t>(cap) - at);
+    std::memcpy(data(h) + at, p, first);
+    if (n > first) std::memcpy(data(h), p + first, n - first);
+    h->written.store(w + n, std::memory_order_release);
+}
+
+// The reader's side: how much is waiting, and taking n bytes of it.
+inline uint64_t available(const Header* h)
+{
+    return h->written.load(std::memory_order_acquire) - h->read.load(std::memory_order_relaxed);
+}
+inline void take(Header* h, uint8_t* out, size_t n)  // n <= available(h)
+{
+    const uint64_t cap = h->capacity, r = h->read.load(std::memory_order_relaxed);
+    const size_t at = static_cast<size_t>(r % cap), first = std::min<size_t>(n, static_cast<size_t>(cap) - at);
+    std::memcpy(out, data(h) + at, first);
+    if (n > first) std::memcpy(out + first, data(h), n - first);
+    h->read.store(r + n, std::memory_order_release);
+}
 
 inline std::wstring name(uint32_t id, const wchar_t* what)
 {

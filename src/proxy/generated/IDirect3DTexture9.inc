@@ -178,6 +178,7 @@ public:
         e_.put(Level);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSurfaceLevel));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetSurfaceLevel(UINT Level, IDirect3DSurface9** ppSurfaceLevel) override;  // manual
     HRESULT STDMETHODCALLTYPE LockRect(UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override

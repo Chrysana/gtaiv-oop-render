@@ -25,17 +25,19 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 1: the live mirror (`host.cpp`, `ring.h`, `src/host`) | **Tested in game** (run 7): `RenderHost.exe` mirrored 9 minutes of play live through x64 DXVK, 31,832 frames, **0 errors**, at 60 fps and 15–45% busy. Its dumped frames are the game's |
 | 3, step 2a: buffer locks without round trips (`staging.cpp`) | **Tested in game** (runs 8, 8b): sync calls per frame ~890 → median 8, a steady 60 fps, no ring waits, host 0 errors. The copies are write-watched, so only written pages travel. Run 8's heavy scene (whole-buffer locks, ~100 MB a frame before the fix) hasn't been replayed since the fix |
 | 3, step 2b (first part): `GetLevelDesc` and `GetFVF` on the game side | **Tested in game** (run 9, verify): 0 mismatches over 1.35 million cached answers checked against DXVK. The shadow no longer has to ask for `GetFVF` |
+| 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Built** (2026-11-27), not yet tested in game. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Outside the game (test-proxy `host`, `host-wait`): every reply back, 0 mismatches. When each call waits, the host answers `Present` in a median 0.15 ms (95%: 0.5 ms) |
 | 4–6 | Not started |
 
-**Game folder right now:** `-Dev -Loopback -RenderHost` (run 7). Switch
-back with `-Normal` to play without any of this.
+**Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
+project's files load).
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
-`.\tools\test-proxy.ps1` passes.
+`.\tools\test-proxy.ps1` passes in every mode, including `host` and
+`host-wait` (the render host's replies, 0 mismatches).
 
 **Repository:** public at https://github.com/Chrysana/gtaiv-oop-render
 (branch `main`, MIT with the Commons Clause). When a step's state changes,
@@ -194,14 +196,38 @@ DXVK. The shadow found no state unknown. In run 8b it asked DXVK for
 `GetFVF` once a frame, and now it's learned per declaration. The host had
 0 errors over 15,811 frames. No `GetLevelDesc` spike like run 8's came up.
 
+## Next: run 10 (the host's replies)
+
+`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost`, then play 5+ minutes
+(loading, driving, ideally one alt-tab). Play in FusionFix's borderless
+windowed mode: exclusive fullscreen hangs on alt-tab even without our files
+(open questions). Replies are checked as they come in; the game doesn't
+wait for them. What to look for in `D3D9Proxy.log`:
+- the `replies:` lines: 0 mismatches, 0 data mismatches, 0 not run. "Other
+  success codes" (a query done on one side only) and "device lost (game
+  only)" are expected.
+- the round trip: the median and 95th percentile, overall and for
+  `Present`, `GetData`, `GetBackBuffer` and the creates. That's what each
+  call would cost once the host answers for real (step 3).
+- that fps and ring waits stay as in runs 8b/9, now that the stream goes
+  out in 256 KB pieces.
+- the `host replies:` summary when the game quits.
+
+Then, optionally, run 10b with `-HostReplies wait`: every call waits for
+its reply. Expect lower fps, since the game also waits for its own
+`Present` first. It shows what the round trips cost in a frame.
+
 ## Next work (no game needed)
 
-1. Milestone 3, step 2b: the reply channel for the sync calls that remain,
-   and making the creates optimistic (ROADMAP.md, order of work). Then
-   step 3, presenting into the game's window.
-2. Milestone 4: vertex-buffer Lock/Unlock (125–711 each per frame) through a
-   staging ring instead of a round trip. The capture's staging of dynamic
-   buffers is the first piece of it.
+1. Milestone 3, step 2b's rest: making the creates optimistic (ROADMAP.md,
+   order of work). Whether that's worth it depends on run 10's round
+   trips for the creates.
+2. Step 3: the host presents into the game's window, borderless by default
+   (ROADMAP.md, step 3), and the game's DXVK stops rendering. By then the
+   game uses the host's replies instead of its own DXVK's answers.
+3. Milestone 4: resources out of the game. Dynamic buffer locks are
+   already staged on the game side (2a). Next would be texture locks and
+   the other buffers, so the game never holds the real resource data.
 
 ## Open questions and loose ends
 
@@ -221,6 +247,28 @@ DXVK. The shadow found no state unknown. In run 8b it asked DXVK for
     yet, and no ASI had loaded. Every crash so far was in dev mode,
     though nothing of ours had run. If it keeps happening, a few `-Normal`
     launches will show whether it happens without our files.
+- **Not ours (2026-11-27):** the same hang came back twice in normal play,
+  with none of this project's files loaded (`-Normal`, DXVK 3.1.1 alone).
+  Windows logged both as "Application Hang" (19:49 and 20:11), so there's
+  no crash dump. Both came on the way into exclusive fullscreen on the
+  2560x1440@360 OLED. That's the monitor's own desktop mode, so no
+  resolution or refresh change was involved. (The `3440x1440@144` and
+  `2560x1440@144` lines in DXVK's log are the other two monitors: leaving
+  fullscreen, DXVK restores every monitor's saved mode.) **Borderless
+  windowed: over a dozen alt-tabs, no hang**, so it's exclusive fullscreen
+  itself.
+  - After an alt-tab: a device lost and reset back into fullscreen, then
+    `Presenter: Got VK_ERROR_DEVICE_LOST, recreating swapchain` and ~1,100
+    failed submissions.
+  - Toggling windowed and fullscreen: several lost/reset cycles were fine,
+    then DXVK built the fullscreen swapchain (FIFO, 3 images) and logged
+    nothing more.
+
+  So run 4's hang below is GTA IV, DXVK or the driver around exclusive
+  fullscreen, not the proxy. It matters for step 3, since the host will own
+  that swapchain (ROADMAP: present borderless). Next time it hangs: Task
+  Manager, Details, right-click GTAIV.exe, "Create memory dump file" before
+  closing it.
 - One GPU hang after an alt-tab Reset in true fullscreen, through loopback
   (run 4). Two more loopback alt-tabs, pass-through and normal mode were
   fine, so it may be GTA IV or the driver being flaky. If it comes back,

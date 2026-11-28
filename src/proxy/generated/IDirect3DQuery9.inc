@@ -74,4 +74,4 @@ public:
         return real_->Issue(dwIssueFlags);
     }
     HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD dwSize, DWORD dwGetDataFlags) override
-    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); return real_->GetData(pData, dwSize, dwGetDataFlags); }
+    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); const HRESULT r_ = real_->GetData(pData, dwSize, dwGetDataFlags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onGetData(core_, pData, dwSize, dwGetDataFlags, r_); } return r_; }

@@ -28,6 +28,8 @@ IDirect3D9* g_d3d;
 std::vector<IDirect3DDevice9*> g_devices;  // live devices, oldest first (no extra references)
 std::vector<IUnknown*> g_objects;          // handle -> object; one reference held per handle
 
+Outcome g_last;  // the last record's
+
 std::map<std::string, unsigned> g_failedByOp;
 std::map<std::string, unsigned> g_deferredExpected, g_deferredActual;  // per op name
 std::map<std::string, unsigned long long> g_opCounts;
@@ -204,6 +206,7 @@ void createDevice(uint32_t handle, Reader& r)
     std::printf("CreateDevice: %ux%u format %d, flags 0x%lX -> 0x%08lX\n", w, h, pp.BackBufferFormat, flags,
                 static_cast<unsigned long>(hr));
     std::fflush(stdout);
+    g_last.hr = hr;
     if (FAILED(hr)) {
         ++g_err.resultMismatch;
         return;
@@ -408,11 +411,32 @@ void executeOp(Op op, uint32_t handle, Reader& r)
         ++g_deferredExpected[opName(failedOp)];  // it failed in the game too
         return;
     }
+    // Recorded for the render host's reply. The game's result isn't compared
+    // here: whether a query is done yet depends on timing.
+    case Op::Cap_IDirect3DQuery9_GetData: {
+        auto* self_ = r.object<IDirect3DQuery9>();
+        const auto size = r.get<DWORD>();
+        const auto flags = r.get<DWORD>();
+        r.get<uint32_t>();
+        if (!self_ || r.bad()) {
+            staleHandle(op);
+            break;
+        }
+        static std::vector<uint8_t> data;
+        data.assign(size, 0);
+        hr = self_->GetData(size ? data.data() : nullptr, size, flags);
+        if (hr == S_OK && size) {
+            g_last.dataBytes = std::min<uint32_t>(size, proxy::lb::kMaxReplyData);
+            std::memcpy(g_last.data, data.data(), g_last.dataBytes);
+        }
+        break;
+    }
     default:
         ++g_err.malformed;
         report("unknown op %u", static_cast<unsigned>(op));
         return;
     }
+    g_last.hr = hr;
     // Deferred calls: the game was told D3D_OK. A failure is compared at the
     // end with the failures the capture recorded.
     if (FAILED(hr) && static_cast<size_t>(op) < g_firstCaptureOp) {
@@ -486,8 +510,15 @@ void execute(const uint8_t* p, uint32_t total)
     peek(p, &op, &n);
     std::memcpy(&handle, p + 8, 4);
     Reader r(p + 8, p + total);  // starts at the handle field: the generated cases read their object from it
+    g_last.ran = true;
+    g_last.hr = D3D_OK;
+    g_last.dataBytes = 0;
+    const unsigned long long notRun = g_err.stale + g_err.malformed;
     executeOp(op, handle, r);
+    if (g_err.stale + g_err.malformed != notRun) g_last.ran = false;
 }
+
+const Outcome& lastOutcome() { return g_last; }
 
 bool isPresent(Op op) { return op == Op::Cap_IDirect3DDevice9_Present || op == Op::Cap_IDirect3DSwapChain9_Present; }
 

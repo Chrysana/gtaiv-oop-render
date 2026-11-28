@@ -68,8 +68,33 @@ struct CaptureHeader {
 };
 // 2: wrapper handles are freed by FreeHandle commands
 // 3: dynamic buffer locks are UploadBuffer commands in the stream (staging.h)
-constexpr uint32_t kCaptureVersion = 3;
+// 4: records may ask for a reply (kFlagReply); query GetData is recorded
+constexpr uint32_t kCaptureVersion = 4;
 static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
+
+// ---- replies (the render host's answers, host.h) -------------------------------------
+//
+// A record whose reserved field has kFlagReply set asks the render host for
+// a reply once it has run the call. Replies come back in the order the
+// records were sent, on a second ring (ring.h), as a Reply and then
+// `dataBytes` bytes of output (padded to 4). The file replayer ignores the flag.
+constexpr uint16_t kFlagReply = 1;
+constexpr uint32_t kMaxReplyData = 256;  // outputs larger than this aren't sent (none are, so far)
+
+enum class ReplyStatus : uint16_t {
+    Ran = 0,     // the call ran; hr is its result
+    NotRun = 1,  // the host couldn't run it (a stale handle or a malformed record)
+};
+
+struct Reply {
+    uint32_t seq;        // 1 for the first record that asked, then counting up
+    uint16_t op;         // the record's op
+    uint16_t status;     // a ReplyStatus
+    uint32_t hr;         // the host's result
+    uint32_t dataBytes;  // output bytes after this (GetData's data); at most kMaxReplyData
+    uint64_t doneTime;   // the host's QueryPerformanceCounter when it finished (the same clock in every process)
+};
+static_assert(sizeof(Reply) == 24, "the reply layout must be the same on x86 and x64");
 
 // D3DPRESENT_PARAMETERS without its window handle: 14 fields of 32 bits.
 constexpr uint32_t kPresentParamsWords = 14;

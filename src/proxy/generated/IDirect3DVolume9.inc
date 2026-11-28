@@ -75,6 +75,7 @@ public:
         e_.blob(&riid, 16);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppContainer));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetDesc(D3DVOLUME_DESC * pDesc) override;  // manual

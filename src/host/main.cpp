@@ -4,7 +4,9 @@
 // with the replayer's core (replayer.cpp) through x64 DXVK.
 //
 // First step, the live mirror: the game still renders itself; the host
-// renders the same frames in its own window (hidden unless --show).
+// renders the same frames in its own window (hidden unless --show). Records
+// that ask for a reply (protocol.h, kFlagReply) get one on the reply ring:
+// the host's result, its output and when it finished.
 //
 //   RenderHost.exe --game <pid> [options]
 //     --d3d9 <dll>          the D3D9 to use (default: d3d9.dll next to this exe)
@@ -116,22 +118,64 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     log("RenderHost (x64): game process %lu", game);
     if (!bad.empty()) log("unknown option %ls (ignored)", bad.c_str());
 
-    // The game and its ring.
+    // The game and its rings: the stream in, the replies out.
+    auto openRing = [game](const wchar_t* what, HANDLE* mapping) -> ring::Header* {
+        *mapping = game ? OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, ring::name(game, what).c_str()) : nullptr;
+        return *mapping ? static_cast<ring::Header*>(MapViewOfFile(*mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)) : nullptr;
+    };
     HANDLE gameProcess = game ? OpenProcess(SYNCHRONIZE, FALSE, game) : nullptr;
-    HANDLE mapping = game ? OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, ring::name(game, L"ring").c_str()) : nullptr;
-    auto* rh = mapping ? static_cast<ring::Header*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)) : nullptr;
+    HANDLE mapping = nullptr, replyMapping = nullptr;
+    ring::Header* rh = openRing(L"ring", &mapping);
+    ring::Header* replies = openRing(L"reply", &replyMapping);
     HANDLE dataEvent = OpenEventW(SYNCHRONIZE, FALSE, ring::name(game, L"data").c_str());
     HANDLE spaceEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, ring::name(game, L"space").c_str());
-    if (!gameProcess || !rh || !dataEvent || !spaceEvent) {
-        log("can't open the game's ring (error %lu); exiting", GetLastError());
+    HANDLE replyDataEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, ring::name(game, L"reply-data").c_str());
+    HANDLE replySpaceEvent = OpenEventW(SYNCHRONIZE, FALSE, ring::name(game, L"reply-space").c_str());
+    if (!gameProcess || !rh || !dataEvent || !spaceEvent || !replies || !replyDataEvent || !replySpaceEvent) {
+        log("can't open the game's rings (error %lu); exiting", GetLastError());
         if (rh) rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone));
         return 255;
     }
-    if (std::memcmp(rh->magic, "D3D9RNG", 8) != 0 || rh->version != ring::kVersion) {
-        log("the ring is from another version of the proxy; exiting");
+    if (!ring::valid(rh) || !ring::valid(replies)) {
+        log("the rings are from another version of the proxy; exiting");
         rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone));
         return 255;
     }
+
+    // A reply for the record just executed (protocol.h). If the game stops
+    // taking them in for 10 s, the host stops replying (the game notices the gap).
+    uint32_t replySeq = 0;
+    unsigned long long repliesSent = 0, reportReplies = 0;
+    bool replying = true;
+    auto reply = [&](Op op) {
+        ++replySeq;
+        if (!replying) return;
+        const replay::Outcome& o = replay::lastOutcome();
+        uint8_t msg[sizeof(proxy::lb::Reply) + proxy::lb::kMaxReplyData] = {};
+        const proxy::lb::Reply head{replySeq,
+                                    static_cast<uint16_t>(op),
+                                    static_cast<uint16_t>(o.ran ? proxy::lb::ReplyStatus::Ran
+                                                                : proxy::lb::ReplyStatus::NotRun),
+                                    static_cast<uint32_t>(o.hr),
+                                    o.dataBytes,
+                                    static_cast<uint64_t>(now())};
+        std::memcpy(msg, &head, sizeof head);
+        std::memcpy(msg + sizeof head, o.data, o.dataBytes);
+        const size_t n = sizeof head + ((o.dataBytes + 3) & ~3u);
+        const ULONGLONG limit = GetTickCount64() + 10000;
+        while (ring::room(replies) < n) {
+            if (GetTickCount64() > limit || WaitForSingleObject(gameProcess, 0) == WAIT_OBJECT_0) {
+                log("the game took in no replies for 10 s; not replying any more");
+                replying = false;
+                return;
+            }
+            WaitForSingleObject(replySpaceEvent, 50);
+        }
+        ring::put(replies, msg, n);
+        SetEvent(replyDataEvent);
+        ++repliesSent;
+        ++reportReplies;
+    };
 
     // D3D9 (x64 DXVK) and a window.
     d3d9Path = besideExe(d3d9Path);
@@ -157,8 +201,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     rh->reader.store(static_cast<uint32_t>(ring::Reader::Ready), std::memory_order_release);
 
     // Read and replay.
-    const uint64_t cap = rh->capacity;
-    const uint8_t* data = ring::data(rh);
     std::vector<uint8_t> buf;  // bytes read and not yet replayed: [start, buf.size())
     size_t start = 0;
     bool headerSeen = false, ok = true;
@@ -170,20 +212,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     const char* why = "the game closed the stream";
     for (;;) {
         // Everything the game has written so far.
-        const uint64_t r = rh->read.load(std::memory_order_relaxed);
-        const uint64_t w = rh->written.load(std::memory_order_acquire);
-        if (w != r) {
+        if (const size_t n = static_cast<size_t>(ring::available(rh))) {
             if (start) {
                 buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(start));
                 start = 0;
             }
-            const size_t n = static_cast<size_t>(w - r), at = static_cast<size_t>(r % cap);
-            const size_t first = std::min<size_t>(n, static_cast<size_t>(cap) - at);
             const size_t old = buf.size();
             buf.resize(old + n);
-            std::memcpy(buf.data() + old, data + at, first);
-            if (n > first) std::memcpy(buf.data() + old + first, data, n - first);
-            rh->read.store(w, std::memory_order_release);
+            ring::take(rh, buf.data() + old, n);
             SetEvent(spaceEvent);
             bytesIn += n;
             reportBytes += n;
@@ -221,6 +257,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
                 }
             }
             replay::execute(p, total);
+            if (replay::wantsReply(p)) reply(op);
             replay::countRecord(op);
             ++records;
             start += total;
@@ -239,9 +276,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         const LONG64 t = now();
         if (seconds(t - lastReport) >= 10.0) {
             const double s = seconds(t - lastReport);
-            log("%.1f frames/s, %.1f MB/s in, busy %.0f%% (replaying), %llu errors so far", reportFrames / s,
-                reportBytes / 1048576.0 / s, 100.0 * reportBusy / s, replay::g_err.total());
-            reportFrames = reportBytes = 0;
+            log("%.1f frames/s, %.1f MB/s in, %.1f replies/s, busy %.0f%% (replaying), %llu errors so far",
+                reportFrames / s, reportBytes / 1048576.0 / s, reportReplies / s, 100.0 * reportBusy / s,
+                replay::g_err.total());
+            reportFrames = reportBytes = reportReplies = 0;
             reportBusy = 0;
             lastReport = t;
         }
@@ -260,13 +298,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone), std::memory_order_release);
     SetEvent(spaceEvent);
     const double total = seconds(now() - t0);
-    log("stopped: %s; %.1f s, busy %.1f s replaying", why, total, busy);
+    log("stopped: %s; %.1f s, busy %.1f s replaying, %llu replies sent", why, total, busy, repliesSent);
 
     const unsigned long long errors = replay::finish(records, frames, total, bytesIn / 1048576.0);
     d3d->Release();
     DestroyWindow(window);
     UnmapViewOfFile(rh);
+    UnmapViewOfFile(replies);
     CloseHandle(mapping);
+    CloseHandle(replyMapping);
     LocalFree(argv);
     return errors > 255 ? 255 : static_cast<int>(errors);
 }

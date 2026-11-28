@@ -145,7 +145,8 @@ SYNC_ALWAYS = {"QueryInterface", "AddRef", "Release", "TestCooperativeLevel", "P
 # objects, or is in CAPTURE_SIDE_EFFECTS: its inputs, its result, and the
 # handles of the objects it returned. Pure queries (Get*, ...) aren't needed
 # to replay. Lock/Unlock are recorded by the hooks below. Any other sync call
-# made while capturing is noted as missed.
+# made while capturing is noted as missed. Records of HRESULT methods ask the
+# render host for a reply (e_.reply, host.h), which the game checks.
 CAPTURE_SIDE_EFFECTS = {"Present", "Reset", "GetRenderTargetData", "GetFrontBufferData", "ShowCursor",
                         "SetPriority", "SetLOD"}
 NOT_NEEDED_FOR_REPLAY = {"QueryInterface", "AddRef", "Release", "TestCooperativeLevel", "ValidateDevice",
@@ -164,6 +165,8 @@ CAPTURE_POST_HOOKS = {  # after the real call (r_ is its result)
     ("IDirect3DSurface9", "LockRect"): _LOCK_RECT + "pLockedRect, pRect, Flags, r_);",
     ("IDirect3DVolumeTexture9", "LockBox"): "proxy::cap::onLockBox(core_, real_, Level, pLockedVolume, pBox, Flags, r_);",
     ("IDirect3DVolume9", "LockBox"): "proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_);",
+    # a pure query, but the render host has to answer it from step 3 on: recorded for its reply
+    ("IDirect3DQuery9", "GetData"): "proxy::cap::onGetData(core_, pData, dwSize, dwGetDataFlags, r_);",
 }
 CAPTURE_PRE_HOOKS = {  # before the real call
     ("IDirect3DVertexBuffer9", "Unlock"): "proxy::cap::onUnlock(core_, 0, 0);",
@@ -192,7 +195,7 @@ FAST_PATHS = {
 }
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",
-               "Cap_Missed", "Cap_DeferredFailed"]
+               "Cap_Missed", "Cap_DeferredFailed", "Cap_IDirect3DQuery9_GetData"]
 
 used_hooks = set()  # filled by generate(); every SHADOW_HOOKS entry must be used
 used_capture_hooks = set()
@@ -372,6 +375,8 @@ def capture_function(iface, ret, name, args, kinds):
     lines.append("        e_.put(r_);")
     for k, t, a, sz in outs:
         lines.append(f"        e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), {a}));")
+    if ret == "HRESULT":  # the render host's answer is checked against this one (host.h)
+        lines.append("        e_.reply(static_cast<HRESULT>(r_));")
     lines.append("    }")
     return lines
 

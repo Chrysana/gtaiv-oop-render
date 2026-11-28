@@ -178,6 +178,7 @@ public:
         e_.put(Level);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppVolumeLevel));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetVolumeLevel(UINT Level, IDirect3DVolume9** ppVolumeLevel) override;  // manual
     HRESULT STDMETHODCALLTYPE LockBox(UINT Level, D3DLOCKED_BOX* pLockedVolume, CONST D3DBOX* pBox, DWORD Flags) override

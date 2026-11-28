@@ -101,7 +101,7 @@
       "name": "Out-of-process render host",
       "weight": 25,
       "works": "A 64-bit process can render into a 32-bit process's window (prototype). RenderHost.exe mirrors the game live from a shared-memory ring: 9 minutes, 0 errors, 60 fps.",
-      "next": "The host answers sync calls, then presents into the game's window.",
+      "next": "Test the host's replies in the game, then present into the game's window.",
       "steps": [
         {
           "name": "cross-process window prototype",
@@ -121,7 +121,7 @@
         },
         {
           "name": "round trips for the remaining sync calls",
-          "state": "todo"
+          "state": "built"
         },
         {
           "name": "present to the game's window",

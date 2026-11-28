@@ -70,6 +70,7 @@ public:
         e_.put(static_cast<uint32_t>(pDirtyRegion != nullptr));
         e_.put(dwFlags);
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion, DWORD dwFlags) override;  // manual
     static void capture_GetFrontBufferData(uint32_t h_, IDirect3DSurface9* pDestSurface, uint32_t r_)
@@ -82,6 +83,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DSwapChain9_GetFrontBufferData, h_, 8);
         e_.put(h_pDestSurface);
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* pDestSurface) override
     { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); const HRESULT r_ = real_->GetFrontBufferData(proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), pDestSurface, static_cast<uint32_t>(r_)); return r_; }
@@ -96,6 +98,7 @@ public:
         e_.put(Type);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppBackBuffer));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override
     { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); const HRESULT r_ = real_->GetBackBuffer(iBackBuffer, Type, ppBackBuffer); if (SUCCEEDED(r_)) { proxy::wrapOut(ppBackBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetBackBuffer(proxyHandle(), iBackBuffer, Type, ppBackBuffer, static_cast<uint32_t>(r_)); return r_; }

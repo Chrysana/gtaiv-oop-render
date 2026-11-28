@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cstring>
-#include <new>
+#include <deque>
+#include <map>
+#include <vector>
 
 #include "proxy.h"
 #include "ring.h"
@@ -12,16 +14,24 @@
 namespace proxy::host {
 namespace {
 
+enum class Replies { Off, Check, Wait };
+
 bool g_configured = false;
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
+Replies g_replies = Replies::Check;
 
 HANDLE g_mapping, g_dataEvent, g_spaceEvent, g_process;
 ring::Header* g_ring;
+HANDLE g_replyMapping, g_replyDataEvent, g_replySpaceEvent;
+ring::Header* g_replyRing;
 bool g_streaming = false;
 bool g_started = false;  // one host per game process
 
 constexpr ULONGLONG kStallLimitMs = 10000;
+constexpr ULONGLONG kReplyWaitLimitMs = 5000;
+constexpr ULONGLONG kFirstReplyWaitLimitMs = 30000;  // CreateDevice: the host is still starting (DXVK, the device)
+constexpr size_t kMaxPending = 100000;  // check mode: more than this outstanding means the replies stopped
 
 struct Stats {
     unsigned long long bytes = 0, waits = 0;
@@ -54,6 +64,129 @@ std::wstring setting(const wchar_t* env, const wchar_t* key, const wchar_t* def)
     return v;
 }
 
+// ---- replies --------------------------------------------------------------------------
+
+struct Pending {
+    uint32_t seq;
+    lb::Op op;
+    HRESULT game;
+    std::vector<uint8_t> data;  // the game's output, if any
+    LONG64 sent;
+};
+std::deque<Pending> g_pending;
+uint32_t g_nextSeq = 1;
+bool g_checking = false;  // replies are being taken in (off after a protocol error or once streaming stops)
+
+struct ReplyStats {
+    unsigned long long asked = 0, received = 0, mismatches = 0, dataMismatches = 0, otherSuccess = 0,
+                       deviceLost = 0, notRun = 0, waits = 0;
+    double waitSeconds = 0;
+    std::vector<float> ms;                    // round trips
+    std::map<lb::Op, std::vector<float>> byOp;  // the same, per op (interval only)
+};
+ReplyStats g_rInterval, g_rTotal;
+constexpr size_t kMaxTotalSamples = 4u << 20;
+unsigned g_logged = 0;  // mismatch lines logged so far
+
+const char* shortName(lb::Op op)
+{
+    const char* n = lb::opName(op);
+    return std::strncmp(n, "Cap_", 4) == 0 ? n + 4 : n;
+}
+
+float percentile(std::vector<float> v, double p)  // a copy: nth_element reorders it
+{
+    if (v.empty()) return 0;
+    const size_t i = std::min(v.size() - 1, static_cast<size_t>(p * static_cast<double>(v.size())));
+    std::nth_element(v.begin(), v.begin() + static_cast<ptrdiff_t>(i), v.end());
+    return v[i];
+}
+
+void stopChecking(const char* why)
+{
+    if (!g_checking) return;
+    g_checking = false;
+    log("host replies: stopped checking: %s (%zu replies outstanding)", why, g_pending.size());
+    g_pending.clear();
+}
+
+template <class F>
+void bothStats(F f)
+{
+    f(g_rInterval);
+    f(g_rTotal);
+}
+
+// One reply against the call it answers.
+void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
+{
+    if (g_pending.empty() || g_pending.front().seq != r.seq) {
+        char why[128];
+        if (g_pending.empty()) snprintf(why, sizeof why, "reply %u came back, but none was outstanding", r.seq);
+        else snprintf(why, sizeof why, "reply %u came back, but %u was next", r.seq, g_pending.front().seq);
+        stopChecking(why);
+        return;
+    }
+    const Pending p = std::move(g_pending.front());
+    g_pending.pop_front();
+    const float ms = static_cast<float>(std::max(0.0, seconds(static_cast<LONG64>(r.doneTime) - p.sent)) * 1000.0);
+    bothStats([&](ReplyStats& s) { ++s.received; });
+    g_rInterval.ms.push_back(ms);
+    g_rInterval.byOp[p.op].push_back(ms);
+    if (g_rTotal.ms.size() < kMaxTotalSamples) g_rTotal.ms.push_back(ms);
+
+    const HRESULT host = static_cast<HRESULT>(r.hr), game = p.game;
+    const char* what = nullptr;  // set: a mismatch to log
+    if (r.status != static_cast<uint16_t>(lb::ReplyStatus::Ran)) {
+        bothStats([](ReplyStats& s) { ++s.notRun; });
+        what = "the host couldn't run it";
+    } else if (host == game) {
+        if (host == S_OK && n && !p.data.empty() &&
+            std::memcmp(data, p.data.data(), std::min<size_t>(n, p.data.size())) != 0) {
+            bothStats([](ReplyStats& s) { ++s.dataMismatches; });
+            what = "the output differs";
+        }
+    } else if (SUCCEEDED(host) && SUCCEEDED(game)) {
+        bothStats([](ReplyStats& s) { ++s.otherSuccess; });  // e.g. a query done on one side only: timing
+    } else if (SUCCEEDED(host) && (game == D3DERR_DEVICELOST || game == D3DERR_DEVICENOTRESET)) {
+        bothStats([](ReplyStats& s) { ++s.deviceLost; });  // the host is windowed: it doesn't lose its device
+    } else {
+        bothStats([](ReplyStats& s) { ++s.mismatches; });
+        what = "the result differs";
+    }
+    if (what && g_logged < 20) {
+        ++g_logged;
+        uint32_t g0 = 0, h0 = 0;
+        if (!p.data.empty()) std::memcpy(&g0, p.data.data(), std::min<size_t>(4, p.data.size()));
+        if (n) std::memcpy(&h0, data, std::min<size_t>(4, n));
+        log("host reply %u: %s: %s (game 0x%08lX, host 0x%08lX; output %08X vs %08X)%s", r.seq, shortName(p.op), what,
+            static_cast<unsigned long>(game), static_cast<unsigned long>(host), g0, h0,
+            g_logged == 20 ? " (no more of these are logged)" : "");
+    }
+}
+
+// Takes in every reply that has arrived.
+void poll()
+{
+    if (!g_checking) return;
+    bool took = false;
+    while (g_checking && ring::available(g_replyRing) >= sizeof(lb::Reply)) {
+        lb::Reply r;
+        ring::take(g_replyRing, reinterpret_cast<uint8_t*>(&r), sizeof r);  // the host puts a whole reply at once
+        took = true;
+        if (r.dataBytes > lb::kMaxReplyData || ring::available(g_replyRing) < ((r.dataBytes + 3) & ~3u)) {
+            stopChecking("a malformed reply");
+            break;
+        }
+        uint8_t data[lb::kMaxReplyData];
+        ring::take(g_replyRing, data, (r.dataBytes + 3) & ~3u);
+        check(r, data, r.dataBytes);
+    }
+    if (took) SetEvent(g_replySpaceEvent);
+}
+
+// ---- the stream -----------------------------------------------------------------------
+
 bool hostExited(DWORD* code)
 {
     if (!g_process || WaitForSingleObject(g_process, 0) != WAIT_OBJECT_0) return false;
@@ -69,6 +202,7 @@ void disconnect(const char* why)
     SetEvent(g_dataEvent);
     log("host: stopped streaming after %.1f MB: %s. The game carries on; see RenderHost.log",
         g_total.bytes / 1048576.0, why);
+    stopChecking("the stream stopped");
 }
 
 // The host is gone, or reports it stopped reading.
@@ -88,6 +222,20 @@ bool hostGone()
     return false;
 }
 
+// A mapping of sizeof(ring::Header) + capacity bytes with this name, new.
+ring::Header* makeRing(const wchar_t* what, uint64_t capacity, HANDLE* mapping)
+{
+    const uint64_t bytes = sizeof(ring::Header) + capacity;
+    *mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, static_cast<DWORD>(bytes >> 32),
+                                  static_cast<DWORD>(bytes), ring::name(GetCurrentProcessId(), what).c_str());
+    if (*mapping && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(*mapping);
+        *mapping = nullptr;
+    }
+    void* view = *mapping ? MapViewOfFile(*mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
+    return view ? ring::init(view, capacity) : nullptr;
+}
+
 }  // namespace
 
 bool configure()
@@ -100,8 +248,13 @@ bool configure()
     const UINT mb = std::clamp<UINT>(
         GetPrivateProfileIntW(L"Proxy", L"HostRingMB", 64, (moduleDir() + L"D3D9Proxy.ini").c_str()), 4, 512);
     g_capacity = static_cast<uint64_t>(mb) << 20;
-    log("host: mirror configured: %s%s%s, %u MB ring", narrow(g_path).c_str(), g_args.empty() ? "" : " ",
-        narrow(g_args).c_str(), mb);
+    const std::wstring replies = setting(L"D3D9PROXY_HOST_REPLIES", L"HostReplies", L"check");
+    g_replies = _wcsicmp(replies.c_str(), L"off") == 0    ? Replies::Off
+                : _wcsicmp(replies.c_str(), L"wait") == 0 ? Replies::Wait
+                                                           : Replies::Check;
+    log("host: mirror configured: %s%s%s, %u MB ring, replies %s", narrow(g_path).c_str(), g_args.empty() ? "" : " ",
+        narrow(g_args).c_str(), mb,
+        g_replies == Replies::Off ? "off" : g_replies == Replies::Wait ? "waited for" : "checked");
     return true;
 }
 
@@ -110,25 +263,16 @@ bool start()
     if (!g_configured || g_started) return g_streaming;
     g_started = true;
     const DWORD id = GetCurrentProcessId();
-    const uint64_t bytes = sizeof(ring::Header) + g_capacity;
-    g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, static_cast<DWORD>(bytes >> 32),
-                                   static_cast<DWORD>(bytes), ring::name(id, L"ring").c_str());
-    if (g_mapping && GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(g_mapping);
-        g_mapping = nullptr;
-    }
-    void* view = g_mapping ? MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
+    g_ring = makeRing(L"ring", g_capacity, &g_mapping);
+    g_replyRing = makeRing(L"reply", ring::kReplyCapacity, &g_replyMapping);
     g_dataEvent = CreateEventW(nullptr, FALSE, FALSE, ring::name(id, L"data").c_str());
     g_spaceEvent = CreateEventW(nullptr, FALSE, FALSE, ring::name(id, L"space").c_str());
-    if (!view || !g_dataEvent || !g_spaceEvent) {
-        log("host: can't make the ring (%llu MB, error %lu); not streaming", g_capacity >> 20, GetLastError());
+    g_replyDataEvent = CreateEventW(nullptr, FALSE, FALSE, ring::name(id, L"reply-data").c_str());
+    g_replySpaceEvent = CreateEventW(nullptr, FALSE, FALSE, ring::name(id, L"reply-space").c_str());
+    if (!g_ring || !g_replyRing || !g_dataEvent || !g_spaceEvent || !g_replyDataEvent || !g_replySpaceEvent) {
+        log("host: can't make the rings (%llu MB, error %lu); not streaming", g_capacity >> 20, GetLastError());
         return false;
     }
-    g_ring = new (view) ring::Header{};
-    std::memcpy(g_ring->magic, "D3D9RNG", 8);
-    g_ring->version = ring::kVersion;
-    g_ring->headerBytes = sizeof(ring::Header);
-    g_ring->capacity = g_capacity;
 
     std::wstring cmd = L"\"" + g_path + L"\" --game " + std::to_wstring(id);
     if (!g_args.empty()) cmd += L" " + g_args;
@@ -144,6 +288,7 @@ bool start()
     CloseHandle(pi.hThread);
     g_process = pi.hProcess;
     g_streaming = true;
+    g_checking = g_replies != Replies::Off;
     log("host: started RenderHost.exe (pid %lu), streaming through a %llu MB ring", pi.dwProcessId, g_capacity >> 20);
     return true;
 }
@@ -152,14 +297,10 @@ bool write(const uint8_t* p, size_t n)
 {
     if (!g_streaming) return false;
     if (hostGone()) return false;
-    const uint64_t cap = g_ring->capacity;
-    uint8_t* base = ring::data(g_ring);
-    uint64_t w = g_ring->written.load(std::memory_order_relaxed);
     LONG64 waitStart = 0;
     ULONGLONG stalledSince = 0;
     while (n) {
-        const uint64_t r = g_ring->read.load(std::memory_order_acquire);
-        const uint64_t room = cap - (w - r);
+        const uint64_t room = ring::room(g_ring);
         if (room == 0) {
             if (!waitStart) {
                 waitStart = now();
@@ -172,20 +313,16 @@ bool write(const uint8_t* p, size_t n)
                 return false;
             }
             if (hostGone()) return false;
+            poll();  // the host may be waiting for room for its replies
             WaitForSingleObject(g_spaceEvent, 50);
             continue;
         }
         stalledSince = 0;
-        const uint64_t chunk = std::min<uint64_t>(n, room);
-        const uint64_t at = w % cap;
-        const uint64_t first = std::min(chunk, cap - at);
-        std::memcpy(base + at, p, static_cast<size_t>(first));
-        if (chunk > first) std::memcpy(base, p + first, static_cast<size_t>(chunk - first));
-        w += chunk;
-        p += chunk;
-        n -= static_cast<size_t>(chunk);
-        g_ring->written.store(w, std::memory_order_release);
+        const size_t chunk = static_cast<size_t>(std::min<uint64_t>(n, room));
+        ring::put(g_ring, p, chunk);
         SetEvent(g_dataEvent);
+        p += chunk;
+        n -= chunk;
         g_interval.bytes += chunk;
         g_total.bytes += chunk;
     }
@@ -197,9 +334,67 @@ bool write(const uint8_t* p, size_t n)
     return true;
 }
 
+bool replies() { return g_streaming && g_checking; }
+
+long long sendTime() { return now(); }
+
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt)
+{
+    if (!replies()) return;
+    if (g_pending.size() >= kMaxPending) {
+        stopChecking("too many replies outstanding");
+        return;
+    }
+    // First this call, then the replies: the host may have answered it already.
+    const uint32_t seq = g_nextSeq++;
+    Pending p{seq, op, game, {}, sentAt};
+    if (data && n) p.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
+    g_pending.push_back(std::move(p));
+    bothStats([](ReplyStats& s) { ++s.asked; });
+    poll();
+    if (g_replies != Replies::Wait) return;
+
+    // Wait mode: until this one's back.
+    const LONG64 t0 = now();
+    const ULONGLONG wait = seq == 1 ? kFirstReplyWaitLimitMs : kReplyWaitLimitMs;
+    const ULONGLONG limit = GetTickCount64() + wait;
+    while (g_checking && !g_pending.empty() && g_pending.front().seq <= seq) {
+        if (hostGone()) break;
+        if (GetTickCount64() > limit) {
+            log("host replies: no reply to %s in %llu s; not waiting for replies any more (still checking them)",
+                shortName(op), wait / 1000);
+            g_replies = Replies::Check;
+            break;
+        }
+        WaitForSingleObject(g_replyDataEvent, 50);
+        poll();
+    }
+    const double s = seconds(now() - t0);
+    bothStats([&](ReplyStats& st) {
+        ++st.waits;
+        st.waitSeconds += s;
+    });
+}
+
 void close()
 {
     if (!g_streaming) return;
+    // The last replies: the host still has to run what's in the ring.
+    const ULONGLONG limit = GetTickCount64() + 2000;
+    while (g_checking && !g_pending.empty() && GetTickCount64() < limit && !hostGone()) {
+        WaitForSingleObject(g_replyDataEvent, 50);
+        poll();
+    }
+    if (g_rTotal.asked) {
+        log("host replies: %llu of %llu received; round trip median %.2f ms, 95%% %.2f ms, max %.1f ms; %llu "
+            "mismatches, %llu data mismatches, %llu the host couldn't run, %llu other success codes (timing), %llu "
+            "device lost in the game only; waited %.2f s for them in all",
+            g_rTotal.received, g_rTotal.asked, percentile(g_rTotal.ms, 0.5), percentile(g_rTotal.ms, 0.95),
+            g_rTotal.ms.empty() ? 0.0f : *std::max_element(g_rTotal.ms.begin(), g_rTotal.ms.end()),
+            g_rTotal.mismatches, g_rTotal.dataMismatches, g_rTotal.notRun, g_rTotal.otherSuccess,
+            g_rTotal.deviceLost, g_rTotal.waitSeconds);
+    }
+    g_checking = false;
     g_streaming = false;
     g_ring->writerClosed.store(1, std::memory_order_release);
     SetEvent(g_dataEvent);
@@ -216,6 +411,34 @@ std::string stats()
              g_streaming ? "" : " (stopped)", g_interval.bytes / 1048576.0, g_total.bytes / 1048576.0, g_interval.waits,
              g_interval.waitSeconds * 1000.0);
     g_interval = {};
+    return line;
+}
+
+std::string replyStats(double frames)
+{
+    if (!g_rTotal.asked) return {};
+    ReplyStats& s = g_rInterval;
+    char line[1024];
+    int n = snprintf(line, sizeof line,
+                     "replies%s: %llu this interval (%.1f/frame), round trip median %.2f ms, 95%% %.2f ms, max %.1f ms",
+                     g_checking ? "" : " (stopped)", s.received, s.received / frames, percentile(s.ms, 0.5),
+                     percentile(s.ms, 0.95), s.ms.empty() ? 0.0f : *std::max_element(s.ms.begin(), s.ms.end()));
+    // The busiest ops' medians.
+    std::vector<std::pair<size_t, lb::Op>> ops;
+    for (const auto& [op, v] : s.byOp) ops.push_back({v.size(), op});
+    std::sort(ops.rbegin(), ops.rend());
+    for (size_t i = 0; i < ops.size() && i < 4 && n > 0 && n < static_cast<int>(sizeof line); ++i)
+        n += snprintf(line + n, sizeof line - n, "%s%s %.2f ms", i ? ", " : " (median: ", shortName(ops[i].second),
+                      percentile(s.byOp[ops[i].second], 0.5));
+    if (!ops.empty() && n > 0 && n < static_cast<int>(sizeof line)) n += snprintf(line + n, sizeof line - n, ")");
+    if (n > 0 && n < static_cast<int>(sizeof line))
+        n += snprintf(line + n, sizeof line - n,
+                      "; %llu mismatches, %llu data mismatches, %llu not run, %llu other success codes, %llu device "
+                      "lost (game only); %zu outstanding",
+                      s.mismatches, s.dataMismatches, s.notRun, s.otherSuccess, s.deviceLost, g_pending.size());
+    if (s.waits && n > 0 && n < static_cast<int>(sizeof line))
+        snprintf(line + n, sizeof line - n, "; waited %.2f ms/frame", s.waitSeconds * 1000.0 / frames);
+    g_rInterval = {};
     return line;
 }
 

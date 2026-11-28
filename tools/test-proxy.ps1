@@ -16,11 +16,14 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 the x86 one (the game's DXVK)
   host          loopback with Host=mirror: the stream goes through the
                 shared-memory ring to RenderHost.exe, which replays it live
-                through x64 DXVK (skipped without -Dxvk64)
+                through x64 DXVK and replies to the sync calls; the proxy
+                checks the replies as they come in (skipped without -Dxvk64)
+  host-wait     the same, with every sync call waiting for its reply
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
-"loopback error" line, a replay has errors, or the render host has errors
-or replayed fewer frames than proxytest rendered. proxytest opens a window, so this refuses to run while
+"loopback error" line, a replay has errors, the render host has errors or
+replayed fewer frames than proxytest rendered, or a reply didn't come back
+or didn't match. proxytest opens a window, so this refuses to run while
 GTAIV.exe is running.
 
 .EXAMPLE
@@ -28,7 +31,7 @@ GTAIV.exe is running.
 .\tools\test-proxy.ps1 -Modes loopback,capture -Seconds 5
 #>
 param(
-    [string[]]$Modes = @("passthrough", "loopback", "verify", "capture", "host"),
+    [string[]]$Modes = @("passthrough", "loopback", "verify", "capture", "host", "host-wait"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -79,28 +82,50 @@ $hostExe = Join-Path $x64 "host\RelWithDebInfo\RenderHost.exe"
 $hostLog = Join-Path $Bench "RenderHost.log"
 foreach ($mode in $Modes) {
     "=== $mode"
-    if ($mode -eq "host" -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
+    $isHost = $mode -like "host*"
+    if ($isHost -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
     $env:D3D9PROXY_CAPTURE = if ($mode -eq "capture") { $capture } else { $null }
     $env:D3D9PROXY_INTEROP = if ($mode -eq "verify") { "stub" } else { "log" }  # DXVK interop (1c): both kinds
-    $env:D3D9PROXY_HOST = if ($mode -eq "host") { "mirror" } else { $null }
-    $env:D3D9PROXY_HOST_PATH = if ($mode -eq "host") { $hostExe } else { $null }
-    $env:D3D9PROXY_HOST_ARGS = if ($mode -eq "host") { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"" } else { $null }
-    if ($mode -eq "host") { Remove-Item $hostLog -ErrorAction SilentlyContinue }
+    $env:D3D9PROXY_HOST = if ($isHost) { "mirror" } else { $null }
+    $env:D3D9PROXY_HOST_PATH = if ($isHost) { $hostExe } else { $null }
+    $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"" } else { $null }
+    $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
+    if ($isHost) { Remove-Item $hostLog -ErrorAction SilentlyContinue }
     $out = & (Join-Path $Bench "proxytest.exe") (Join-Path $Bench "vulkan.dll") $Seconds 2>&1
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |stream to" |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|stream to" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
 
-    if ($mode -eq "host") {
-        # The host finishes the stream after proxytest exits.
-        Get-Process RenderHost -ErrorAction SilentlyContinue | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue
-        $hl = if (Test-Path $hostLog) { Get-Content $hostLog } else { @() }
+    if ($isHost) {
+        # The replies: every one back, none different (timing and device-lost differences are fine).
+        $sum = ($log | Select-String "host replies: (\d+) of (\d+) received.*?; (\d+) mismatches, (\d+) data mismatches, (\d+) the host couldn't run").Matches
+        if (-not $sum) { "FAIL  no reply summary in the log"; $failures++ }
+        else {
+            $g = $sum[0].Groups
+            if ($g[1].Value -ne $g[2].Value) { "FAIL  $($g[1].Value) of $($g[2].Value) replies came back"; $failures++ }
+            if ([int]$g[3].Value + [int]$g[4].Value + [int]$g[5].Value -gt 0) { "FAIL  replies differ from the game's answers"; $failures++ }
+            if ([int]$g[2].Value -eq 0) { "FAIL  no replies were asked for"; $failures++ }
+        }
+        if ($log | Select-String "host replies: stopped checking") { "FAIL  the proxy stopped checking replies"; $failures++ }
+        # The host finishes the stream after proxytest exits: wait for that process, then read its log
+        # (shared, retrying: something may still hold it for a moment after the host exits).
+        $hostPid = ($log | Select-String "started RenderHost\.exe \(pid (\d+)\)").Matches | Select-Object -First 1
+        if ($hostPid) { Wait-Process -Id ([int]$hostPid.Groups[1].Value) -Timeout 60 -ErrorAction SilentlyContinue }
+        $hl = @()
+        for ($try = 0; $try -lt 20 -and (Test-Path $hostLog); $try++) {
+            try {
+                $fs = [IO.File]::Open($hostLog, 'Open', 'Read', 'ReadWrite')
+                try { $hl = (New-Object IO.StreamReader($fs)).ReadToEnd() -split "`r?`n" } finally { $fs.Close() }
+                if ($hl | Select-String "^errors: ") { break }
+            } catch { }
+            Start-Sleep -Milliseconds 250
+        }
         $hl | Select-String "stopped:|^replayed|^errors|frames/s" | ForEach-Object { "  host: " + ($_.Line -replace '^[\d:.]+\s+', '') }
         $rendered = [int](($out | Select-String "rendered (\d+) frames").Matches.Groups[1].Value)
         $replayed = ($hl | Select-String "^replayed \d+ records, (\d+) frames").Matches
@@ -134,7 +159,7 @@ foreach ($mode in $Modes) {
     Pop-Location
     Remove-Item Env:D3D9PROXY_MODE, Env:D3D9PROXY_VERIFY -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
-    Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

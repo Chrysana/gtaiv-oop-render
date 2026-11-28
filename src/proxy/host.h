@@ -7,30 +7,58 @@
 // game plays. The game still renders through its own DXVK, so nothing the
 // game sees changes: this tests the ring, the host and live decoding.
 //
+// Step 2b, the replies: records of sync calls ask the host for its answer
+// (protocol.h, kFlagReply), and the host sends its result and outputs back
+// on a second ring. The game still uses its own DXVK's answer, and checks the
+// host's against it. The periodic report shows how long the round trips take
+// (from the record going into the ring to the host finishing the call).
+//
 //   Host=mirror            on (environment: D3D9PROXY_HOST)
 //   HostPath=<exe>         default renderhost\RenderHost.exe next to the proxy
 //                          (D3D9PROXY_HOST_PATH)
 //   HostArgs=<args>        added to the host's command line, e.g. --show or
 //                          --dump 600 menu.bmp (D3D9PROXY_HOST_ARGS)
 //   HostRingMB=<n>         the ring's size, default 64
+//   HostReplies=<mode>     check (default): replies are checked as they come in;
+//                          the game never waits for them.
+//                          wait: every call that asked waits for its reply, as
+//                          it will once the host answers for real (step 3). The
+//                          game's own DXVK has already presented, so this costs
+//                          more than step 3 will: it's for measuring.
+//                          off: no replies (D3D9PROXY_HOST_REPLIES)
 //
 // If the host exits, or reads nothing for 10 s while the ring is full, the
-// proxy stops streaming (logged) and the game carries on.
+// proxy stops streaming (logged) and the game carries on. In wait mode, a
+// reply that takes over 5 s ends the waiting (checking carries on).
 #pragma once
+
+#include <windows.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
+#include "protocol.h"
+
 namespace proxy::host {
 
 bool configure();  // from cap::configure(): true if Host=mirror
-// At the first device: makes the ring and starts the host. False on failure (logged).
+// At the first device: makes the rings and starts the host. False on failure (logged).
 bool start();
 // Appends bytes to the ring, waiting for space if it's full. False once the
 // host is gone (then the stream has stopped).
 bool write(const uint8_t* data, size_t bytes);
-void close();  // no more data: the host finishes and exits
-std::string stats();  // one line for the periodic report, empty if not streaming
+void close();  // no more data: waits briefly for the last replies, then the host finishes and exits
+
+bool replies();  // records should ask for replies (streaming, and HostReplies isn't off)
+// A record that asked for a reply has gone into the ring: `game` is the
+// game's own result, with `n` bytes of output at `data` to compare, and
+// `sentAt` is sendTime() from just before it went in (the round trip starts
+// there). Takes in the replies that have arrived; in wait mode, waits for this one.
+long long sendTime();
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt);
+
+std::string stats();                    // one line for the periodic report, empty if not streaming
+std::string replyStats(double frames);  // the replies' line, empty if there are none
 
 }  // namespace proxy::host

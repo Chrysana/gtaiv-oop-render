@@ -179,6 +179,7 @@ public:
         e_.put(Level);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppCubeMapSurface));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetCubeMapSurface(D3DCUBEMAP_FACES FaceType, UINT Level, IDirect3DSurface9** ppCubeMapSurface) override;  // manual
     HRESULT STDMETHODCALLTYPE LockRect(D3DCUBEMAP_FACES FaceType, UINT Level, D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override

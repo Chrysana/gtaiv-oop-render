@@ -544,12 +544,46 @@ the main menu renders.
          DXVK fixes it when the declaration is created. `GetBackBuffer`
          stays sync for now (once a frame): back buffers are replaced on
          `Reset`, so a cache needs care for little gain.
-       - Next: the reply channel itself. The host runs the request and
-         replies (result and outputs) on a second ring. While the game's
-         DXVK still renders, the game checks each reply against its own
-         answer, and the log shows round-trip times.
+       - The reply channel itself (built 2026-11-27). Records of sync calls
+         that return an HRESULT, and query `GetData` (now recorded for
+         this), set a flag in the record header. The host replies on a
+         second ring (1 MB) with its result, any output and its
+         QueryPerformanceCounter time when it finished, which is the same
+         clock in both processes. While the game's DXVK still renders, the
+         game checks each reply against its own answer. Expected
+         differences are counted but aren't errors: a query done on one
+         side only, or a device lost in the game but not in the windowed
+         host. The report gives the round trip (median, 95th percentile,
+         max, per op). The stream now goes out in 256 KB pieces as the
+         frame is built, so the host works alongside the game instead of
+         getting the whole frame at `Present`. `HostReplies=wait` makes
+         each call wait for its reply, for measuring. It costs more than
+         step 3 will, since the game has presented by then.
+       - Not covered yet: read-back locks (`LockRect` with
+         `D3DLOCK_READONLY` after `GetRenderTargetData`) and
+         `TestCooperativeLevel`. The game side answers them until step 3
+         needs them.
   3. **The host presents** into the game's window (direct mode, from the
      prototype), and the game's DXVK stops rendering.
+     - **Present borderless, whatever the game asks for.** The host owns
+       the swapchain, so it can show the game's "fullscreen" as a
+       borderless window at the desktop's mode (the replay already forces
+       windowed). The game still gets the device-lost/Reset cycle it
+       expects on alt-tab, since the proxy answers those calls, but
+       there's no exclusive mode switch and no swapchain rebuild back into
+       exclusive mode. Why: on 2026-11-27 the game hung twice in normal
+       play (DXVK 3.1.1 alone, none of our files), both times entering
+       exclusive fullscreen on a 2560x1440@360 monitor, at its own
+       desktop mode (so no mode change). Once after an alt-tab
+       (`VK_ERROR_DEVICE_LOST` while rebuilding the swapchain), once
+       toggling windowed and fullscreen (silent after the swapchain was
+       built). Run 4's loopback hang looks like the same thing. In
+       FusionFix's borderless windowed mode, over a dozen alt-tabs didn't
+       hang once. So exclusive fullscreen is the trigger: **borderless is
+       the host's default**. Exclusive fullscreen can stay an option for
+       anyone who wants it. (Also seen: leaving exclusive fullscreen,
+       DXVK restores the saved mode of every monitor, not just the game's.
+       Borderless avoids that too.)
   4. **No DXVK in the game.** The IDirect3D9 queries (adapters, caps,
      formats) are answered by the host or from a table it sends at startup,
      and the interop stub (1c) answers SISCO. Only then does the address
@@ -584,6 +618,17 @@ actually frees address space.
 Queries, `GetRenderTargetData`, `Reset`, device loss, alt-tab, resolution
 changes. Every call that has to wait for the host stalls the pipeline, so keep
 them few and make them asynchronous where possible.
+
+- **Surviving a GPU crash (late goal).** Out of process, a lost Vulkan
+  device (`VK_ERROR_DEVICE_LOST`, which DXVK can't recover from) kills only
+  RenderHost, not GTA IV. The proxy already notices the host exiting and
+  lets the game carry on, but the screen goes dead. A real recovery means
+  starting a new host and rebuilding every texture, buffer, shader and piece
+  of state. The game won't send those again, so the proxy or host would
+  have to keep copies of them (milestone 4 moves resource data out of the
+  game, which shapes where they'd live). Big, so not planned yet. A first
+  step that's cheap: when the host dies, the proxy shows the player a
+  message and ends the game cleanly, instead of leaving a dead screen.
 
 ### 6. Performance and compatibility
 GTA IV is CPU-bound and makes many draw calls, so the per-call encode cost has

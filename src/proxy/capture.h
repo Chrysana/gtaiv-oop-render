@@ -21,6 +21,11 @@
 //   anything else      Cap_Missed with the call's name: the capture is
 //                      incomplete from there on (also logged)
 //   deferred failure   Cap_DeferredFailed after the batch it happened in
+//   query GetData      Cap_IDirect3DQuery9_GetData (for the render host's reply)
+//
+// With the render host (Host=mirror, host.h), records of calls that return an
+// HRESULT ask for a reply, and the stream goes out in chunks as it grows, not
+// only at Present, so the host works alongside the game.
 //
 // Enabled with D3D9Proxy.ini [Proxy] Capture=<file> (relative to the proxy's
 // folder) or the environment variable D3D9PROXY_CAPTURE. It starts at
@@ -86,10 +91,20 @@ public:
         p_ += padded;
     }
     uint8_t* reserve(uint32_t n);  // a blob the caller fills in: writes the count, returns where the bytes go
+    // Asks the render host for a reply (Host=mirror with HostReplies on, else
+    // nothing): the record goes out when it's done, and the host's answer is
+    // checked against the game's (`game`, and `n` bytes of output at `data`).
+    void reply(HRESULT game, const void* data = nullptr, uint32_t n = 0);
 
 private:
     uint8_t* p_;
     uint8_t* end_;
+    uint32_t header_;  // the record's offset in the buffer
+    lb::Op op_;
+    bool reply_ = false;
+    HRESULT game_ = S_OK;
+    const void* data_ = nullptr;
+    uint32_t dataBytes_ = 0;
 };
 
 // The handle a returned object is recorded as: kNull when the out pointer was
@@ -119,5 +134,8 @@ void onLockBox(WrapperCore& c, IDirect3DVolume9* real, const D3DLOCKED_BOX* lb, 
                HRESULT hr);
 // Before the real Unlock: records the locked bytes. face/level 0 where the call has none.
 void onUnlock(WrapperCore& c, UINT face, UINT level);
+
+// Query GetData: not needed to replay, but recorded so the render host answers it too.
+void onGetData(WrapperCore& c, const void* data, DWORD size, DWORD flags, HRESULT hr);
 
 }  // namespace proxy::cap

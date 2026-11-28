@@ -29,6 +29,7 @@ unsigned g_liveDevices = 0;       // devices recorded and not yet released
 
 HANDLE g_file = INVALID_HANDLE_VALUE;
 constexpr size_t kBufferBytes = 8 << 20;
+constexpr size_t kStreamChunk = 256 << 10;  // to the render host: send once this much has gathered
 std::vector<uint8_t> g_out;  // records not yet written to the file
 size_t g_used = 0;
 
@@ -268,11 +269,14 @@ void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD fla
     r.put(type);
     r.put(flags);
     r.blob(words, sizeof words);
+    r.reply(D3D_OK);  // (only successful devices get here)
 }
 
 void appendCommands(const uint8_t* data, size_t bytes)
 {
-    if (g_on && bytes) std::memcpy(grow(bytes), data, bytes);
+    if (!g_on || !bytes) return;
+    std::memcpy(grow(bytes), data, bytes);
+    if (g_toHost && g_used >= kStreamChunk) writeOut();  // keeps the host busy while the game builds the frame
 }
 
 void onDestroy(const WrapperCore* core)
@@ -344,6 +348,8 @@ Record::Record(lb::Op op, uint32_t handle, uint32_t argBytes)
     std::memcpy(p + 8, &handle, 4);
     p_ = p + lb::kHeaderBytes;
     end_ = p + total;
+    header_ = static_cast<uint32_t>(p - g_out.data());
+    op_ = op;
     ++g_total.records;
 }
 
@@ -356,6 +362,21 @@ Record::~Record()
             log("capture error: a record wrote %d bytes more than it reserved", static_cast<int>(p_ - end_));
         }
     }
+    if (reply_) {
+        const long long at = host::sendTime();
+        writeOut();  // the host can't answer what it hasn't got
+        if (g_on) host::sent(op_, game_, data_, dataBytes_, at);
+    }
+}
+
+void Record::reply(HRESULT game, const void* data, uint32_t n)
+{
+    if (!g_toHost || !host::replies()) return;
+    std::memcpy(g_out.data() + header_ + 2, &lb::kFlagReply, 2);
+    reply_ = true;
+    game_ = game;
+    data_ = data;
+    dataBytes_ = data ? std::min(n, lb::kMaxReplyData) : 0;
 }
 
 uint8_t* Record::reserve(uint32_t n)
@@ -523,6 +544,20 @@ void onUnlock(WrapperCore& c, UINT face, UINT level)
         ++g_total.uploads;
         g_total.uploadBytes += bytes;
     }
+}
+
+// ---- queries ----------------------------------------------------------------------------
+
+void onGetData(WrapperCore& c, const void* data, DWORD size, DWORD flags, HRESULT hr)
+{
+    if (!g_on) return;
+    if (c.handle == lb::kNoHandle) return noteMissed("IDirect3DQuery9::GetData with an object that has no handle");
+    Record r(lb::Op::Cap_IDirect3DQuery9_GetData, c.handle, 12);
+    r.put(static_cast<uint32_t>(size));
+    r.put(flags);
+    r.put(hr);
+    // The data only counts once the query is done (S_OK); before that it's untouched.
+    r.reply(hr, hr == S_OK ? data : nullptr, size);
 }
 
 }  // namespace proxy::cap

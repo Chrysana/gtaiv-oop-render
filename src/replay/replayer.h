@@ -33,6 +33,22 @@ void setup(IDirect3D9* d3d, HWND window, bool hidden);
 // One record: `p` points at its header, and its `total` bytes are all there.
 void execute(const uint8_t* p, uint32_t total);
 
+// What the last record executed did, for the render host's reply (protocol.h).
+struct Outcome {
+    bool ran = true;   // false: a stale handle or a malformed record kept it from running
+    HRESULT hr = D3D_OK;
+    uint32_t dataBytes = 0;  // output (query GetData), at most kMaxReplyData
+    uint8_t data[proxy::lb::kMaxReplyData] = {};
+};
+const Outcome& lastOutcome();
+// The record at p asks for a reply.
+inline bool wantsReply(const uint8_t* p)
+{
+    uint16_t flags;
+    std::memcpy(&flags, p + 2, 2);
+    return (flags & proxy::lb::kFlagReply) != 0;
+}
+
 // The record at p: its op and size, if its header is complete (avail >= 12).
 // Returns false if the size is malformed (smaller than a header).
 bool peek(const uint8_t* p, proxy::lb::Op* op, uint32_t* total);

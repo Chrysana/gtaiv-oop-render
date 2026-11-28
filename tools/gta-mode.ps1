@@ -27,7 +27,9 @@ states the whole setup. The capture goes to the repo's captures\ folder by
 default, not the game folder.
 -RenderHost copies RenderHost.exe and an x64 DXVK (-HostDxvk, default
 dxvk-3.1.1\x64\d3d9.dll) into renderhost\ and sets Host=mirror (and
-HostArgs=). The folder stays after -Normal, where nothing loads it.
+HostArgs=). -HostReplies wait|off sets HostReplies= (default check: the
+host's replies are checked as they come in). The folder stays after
+-Normal, where nothing loads it.
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
 the proxy at it (Real= in D3D9Proxy.ini), leaving FusionFix's DXVK alone.
 Without -Dxvk (and with -Normal) the custom copy and the Real= line go.
@@ -47,6 +49,8 @@ param(
     [string]$Dxvk,
     [switch]$RenderHost,  # milestone 3: the live mirror through RenderHost.exe (needs -Loopback)
     [string]$HostArgs,    # extra RenderHost.exe options, e.g. "--show" or "--dump 600 menu.bmp"
+    [ValidateSet("check", "wait", "off")]
+    [string]$HostReplies = "check",  # the host's replies: checked as they come, waited for, or none
     [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
     [string]$GameDir  # default: $env:GTAIV_DIR, or found through Steam
 )
@@ -128,7 +132,10 @@ function Show-State {
         $c = Get-ProxySetting "Capture"
         if ($c) { "capture:       $c ($(Get-ProxySetting "CaptureFrames") frames)" }
         $h = Get-ProxySetting "Host"
-        if ($h) { "render host:   $h $(Get-ProxySetting "HostArgs")" }
+        if ($h) {
+            $r = Get-ProxySetting "HostReplies"
+            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" }))"
+        }
         $i = Get-ProxySetting "Interop"
         if ($i) { "DXVK interop:  $i" }
         $real = Get-ProxySetting "Real"
@@ -146,6 +153,7 @@ if ($Loopback -and -not $Dev) { throw "-Loopback goes with -Dev" }
 if (($Verify -or $Capture -or $RenderHost) -and -not $Loopback) { throw "-Verify, -Capture and -RenderHost go with -Dev -Loopback" }
 if ($RenderHost -and $Capture) { throw "Pick one: -RenderHost or -Capture (both use the stream)" }
 if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
+if ($PSBoundParameters.ContainsKey("HostReplies") -and -not $RenderHost) { throw "-HostReplies goes with -RenderHost" }
 if ($RenderHost) {
     if (-not (Test-Path $builtHost)) { throw "No RenderHost.exe at $builtHost; build the x64 preset first." }
     if (-not (Test-IsDxvk $HostDxvk)) { throw "$HostDxvk isn't a DXVK d3d9.dll" }
@@ -201,10 +209,12 @@ elseif ($Dev) {
         Copy-Item $HostDxvk (Join-Path $hostDir "d3d9.dll") -Force
         Set-ProxySetting "Host" "mirror"
         Set-ProxySetting "HostArgs" $(if ($HostArgs) { $HostArgs } else { $null })
-        "render host: mirror, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" })"
+        Set-ProxySetting "HostReplies" $(if ($HostReplies -ne "check") { $HostReplies } else { $null })
+        "render host: mirror, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies"
     } else {
         Set-ProxySetting "Host" $null
         Set-ProxySetting "HostArgs" $null
+        Set-ProxySetting "HostReplies" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null

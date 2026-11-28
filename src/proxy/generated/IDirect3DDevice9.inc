@@ -342,6 +342,7 @@ public:
         e_.blob(pp_pPresentationParameters, n_pPresentationParameters);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), pSwapChain));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain) override
     { countCall(13); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(13); const HRESULT r_ = real_->CreateAdditionalSwapChain(pPresentationParameters, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateAdditionalSwapChain(proxyHandle(), pPresentationParameters, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
@@ -355,6 +356,7 @@ public:
         e_.put(iSwapChain);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), pSwapChain));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain) override
     { countCall(14); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(14); const HRESULT r_ = real_->GetSwapChain(iSwapChain, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetSwapChain(proxyHandle(), iSwapChain, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
@@ -372,6 +374,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_Reset, h_, 4 + proxy::lb::blobBytes(n_pPresentationParameters));
         e_.blob(pp_pPresentationParameters, n_pPresentationParameters);
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pPresentationParameters) override;  // manual
     static void capture_Present(uint32_t h_, CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion, uint32_t r_)
@@ -388,6 +391,7 @@ public:
         e_.put(static_cast<uint32_t>(hDestWindowOverride != nullptr));
         e_.put(static_cast<uint32_t>(pDirtyRegion != nullptr));
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE Present(CONST RECT* pSourceRect, CONST RECT* pDestRect, HWND hDestWindowOverride, CONST RGNDATA* pDirtyRegion) override;  // manual
     static void capture_GetBackBuffer(uint32_t h_, UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer, uint32_t r_)
@@ -402,6 +406,7 @@ public:
         e_.put(Type);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppBackBuffer));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override
     { countCall(18); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(18); const HRESULT r_ = real_->GetBackBuffer(iSwapChain, iBackBuffer, Type, ppBackBuffer); if (SUCCEEDED(r_)) { proxy::wrapOut(ppBackBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetBackBuffer(proxyHandle(), iSwapChain, iBackBuffer, Type, ppBackBuffer, static_cast<uint32_t>(r_)); return r_; }
@@ -458,6 +463,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppTexture));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle) override
     { countCall(23); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(23); const HRESULT r_ = real_->CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateTexture(proxyHandle(), Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -478,6 +484,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppVolumeTexture));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle) override
     { countCall(24); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(24); const HRESULT r_ = real_->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVolumeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVolumeTexture(proxyHandle(), Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -496,6 +503,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppCubeTexture));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle) override
     { countCall(25); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(25); const HRESULT r_ = real_->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppCubeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateCubeTexture(proxyHandle(), EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -513,6 +521,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppVertexBuffer));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer9** ppVertexBuffer, HANDLE* pSharedHandle) override
     { countCall(26); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(26); const HRESULT r_ = real_->CreateVertexBuffer(Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVertexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexBuffer(proxyHandle(), Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -530,6 +539,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppIndexBuffer));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer9** ppIndexBuffer, HANDLE* pSharedHandle) override
     { countCall(27); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(27); const HRESULT r_ = real_->CreateIndexBuffer(Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppIndexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateIndexBuffer(proxyHandle(), Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -549,6 +559,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSurface));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
     { countCall(28); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(28); const HRESULT r_ = real_->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateRenderTarget(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -568,6 +579,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSurface));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
     { countCall(29); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(29); const HRESULT r_ = real_->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateDepthStencilSurface(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -617,6 +629,7 @@ public:
         e_.put(h_pRenderTarget);
         e_.put(h_pDestSurface);
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override
     { countCall(32); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(32); const HRESULT r_ = real_->GetRenderTargetData(proxy::unwrap(pRenderTarget), proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetRenderTargetData(proxyHandle(), pRenderTarget, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
@@ -631,6 +644,7 @@ public:
         e_.put(iSwapChain);
         e_.put(h_pDestSurface);
         e_.put(r_);
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override
     { countCall(33); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(33); const HRESULT r_ = real_->GetFrontBufferData(iSwapChain, proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), iSwapChain, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
@@ -683,6 +697,7 @@ public:
         e_.put(static_cast<uint32_t>(pSharedHandle != nullptr));
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSurface));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
     { countCall(36); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(36); const HRESULT r_ = real_->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateOffscreenPlainSurface(proxyHandle(), Width, Height, Format, Pool, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
@@ -713,6 +728,7 @@ public:
         e_.put(RenderTargetIndex);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppRenderTarget));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget) override;  // manual
     HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9* pNewZStencil) override  // deferred in loopback mode
@@ -741,6 +757,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_GetDepthStencilSurface, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppZStencilSurface));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetDepthStencilSurface(IDirect3DSurface9** ppZStencilSurface) override;  // manual
     HRESULT STDMETHODCALLTYPE BeginScene() override  // deferred in loopback mode
@@ -948,6 +965,7 @@ public:
         e_.put(Type);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSB));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) override
     { countCall(59); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(59); const HRESULT r_ = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().createdStateBlock(Type, *ppSB); } if (proxy::cap::g_on && sync_.active()) capture_CreateStateBlock(proxyHandle(), Type, ppSB, static_cast<uint32_t>(r_)); return r_; }
@@ -976,6 +994,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_EndStateBlock, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppSB));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** ppSB) override
     { countCall(61); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(61); if (sync_.active()) { proxyDevice()->shadow().endRecording(); } const HRESULT r_ = real_->EndStateBlock(ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().recordedStateBlock(*ppSB); } if (proxy::cap::g_on && sync_.active()) capture_EndStateBlock(proxyHandle(), ppSB, static_cast<uint32_t>(r_)); return r_; }
@@ -1008,6 +1027,7 @@ public:
         e_.put(Stage);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppTexture));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetTexture(DWORD Stage, IDirect3DBaseTexture9** ppTexture) override;  // manual
     HRESULT STDMETHODCALLTYPE SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) override  // deferred in loopback mode
@@ -1251,6 +1271,7 @@ public:
         e_.blob(pVertexElements, n_pVertexElements);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppDecl));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl) override
     { countCall(86); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(86); const HRESULT r_ = real_->CreateVertexDeclaration(pVertexElements, ppDecl); if (SUCCEEDED(r_)) { proxy::wrapOut(ppDecl, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexDeclaration(proxyHandle(), pVertexElements, ppDecl, static_cast<uint32_t>(r_)); return r_; }
@@ -1280,6 +1301,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_GetVertexDeclaration, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppDecl));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9** ppDecl) override;  // manual
     HRESULT STDMETHODCALLTYPE SetFVF(DWORD FVF) override  // deferred in loopback mode
@@ -1311,6 +1333,7 @@ public:
         e_.blob(pFunction, n_pFunction);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppShader));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) override
     { countCall(91); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(91); const HRESULT r_ = real_->CreateVertexShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
@@ -1340,6 +1363,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_GetVertexShader, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppShader));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9** ppShader) override;  // manual
     HRESULT STDMETHODCALLTYPE SetVertexShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) override  // deferred in loopback mode
@@ -1426,6 +1450,7 @@ public:
         e_.put(StreamNumber);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppStreamData));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9** ppStreamData, UINT* pOffsetInBytes, UINT* pStride) override;  // manual
     HRESULT STDMETHODCALLTYPE SetStreamSourceFreq(UINT StreamNumber, UINT Setting) override  // deferred in loopback mode
@@ -1472,6 +1497,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_GetIndices, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppIndexData));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer9** ppIndexData) override;  // manual
     static void capture_CreatePixelShader(uint32_t h_, CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader, uint32_t r_)
@@ -1485,6 +1511,7 @@ public:
         e_.blob(pFunction, n_pFunction);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppShader));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) override
     { countCall(106); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(106); const HRESULT r_ = real_->CreatePixelShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreatePixelShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
@@ -1514,6 +1541,7 @@ public:
         proxy::cap::Record e_(proxy::lb::Op::Cap_IDirect3DDevice9_GetPixelShader, h_, 8);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppShader));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9** ppShader) override;  // manual
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT StartRegister, CONST float* pConstantData, UINT Vector4fCount) override  // deferred in loopback mode
@@ -1603,6 +1631,7 @@ public:
         e_.put(Type);
         e_.put(r_);
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppQuery));
+        e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery) override
     { countCall(118); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(118); const HRESULT r_ = real_->CreateQuery(Type, ppQuery); if (SUCCEEDED(r_)) { proxy::wrapOut(ppQuery, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateQuery(proxyHandle(), Type, ppQuery, static_cast<uint32_t>(r_)); return r_; }
