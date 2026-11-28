@@ -79,6 +79,54 @@ void logPresentParams(const char* what, const D3DPRESENT_PARAMETERS* pp)
         pp->FullScreen_RefreshRateInHz, pp->PresentationInterval);
 }
 
+// Host=present: the real device's window. Never shown, so DXVK in the game
+// never touches the game's window; the render host presents there instead.
+HWND makeHiddenWindow(UINT width, UINT height)
+{
+    static const ATOM cls = [] {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = self();
+        wc.lpszClassName = L"D3D9ProxyOffscreen";
+        return RegisterClassW(&wc);
+    }();
+    if (!cls) return nullptr;
+    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"D3D9ProxyOffscreen", L"D3D9 proxy (offscreen)",
+                           WS_POPUP, 0, 0, static_cast<int>(width ? width : 640), static_cast<int>(height ? height : 480),
+                           nullptr, nullptr, self(), nullptr);
+}
+
+// A windowed device with no back buffer size takes its window's: the game's.
+void fillWindowSize(D3DPRESENT_PARAMETERS* p, HWND gameWindow)
+{
+    RECT rc{};
+    if (p->BackBufferWidth && p->BackBufferHeight) return;
+    if (!gameWindow || !GetClientRect(gameWindow, &rc)) return;
+    if (!p->BackBufferWidth) p->BackBufferWidth = static_cast<UINT>(std::max<LONG>(1, rc.right - rc.left));
+    if (!p->BackBufferHeight) p->BackBufferHeight = static_cast<UINT>(std::max<LONG>(1, rc.bottom - rc.top));
+}
+
+// The real device's parameters: the game's, on the hidden window, windowed,
+// without vsync (the game is paced by the host's Present replies).
+D3DPRESENT_PARAMETERS offscreenParams(const D3DPRESENT_PARAMETERS& recorded, HWND hidden)
+{
+    D3DPRESENT_PARAMETERS p = recorded;
+    p.hDeviceWindow = hidden;
+    p.Windowed = TRUE;
+    p.FullScreen_RefreshRateInHz = 0;
+    p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    return p;
+}
+
+// What D3D9 fills in (sizes, format, count) goes back from `from` to `to`.
+void copyFilledIn(const D3DPRESENT_PARAMETERS& from, D3DPRESENT_PARAMETERS* to)
+{
+    to->BackBufferWidth = from.BackBufferWidth;
+    to->BackBufferHeight = from.BackBufferHeight;
+    to->BackBufferFormat = from.BackBufferFormat;
+    to->BackBufferCount = from.BackBufferCount;
+}
+
 }  // namespace
 
 // ---- utilities --------------------------------------------------------------
@@ -202,20 +250,50 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     log("CreateDevice(adapter %u, type %d, focus window %p, flags %s)", adapter, type, static_cast<void*>(focus),
         behaviorFlags(flags).c_str());
     logPresentParams("requested", pp);
+
+    // Host=present: the real device goes on a hidden window of ours; the
+    // stream records the game's window, for the render host.
+    HWND hidden = nullptr, gameWindow = nullptr;
+    D3DPRESENT_PARAMETERS realPP{}, recorded{};
+    D3DPRESENT_PARAMETERS* use = pp;
+    if (lb::g_enabled && host::presenting() && pp) {
+        gameWindow = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
+        recorded = *pp;
+        recorded.hDeviceWindow = gameWindow;
+        fillWindowSize(&recorded, gameWindow);
+        hidden = makeHiddenWindow(recorded.BackBufferWidth, recorded.BackBufferHeight);
+        if (hidden) {
+            realPP = offscreenParams(recorded, hidden);
+            use = &realPP;
+            log("  present: the game's DXVK renders to a hidden window (%p), windowed and without vsync; the "
+                "render host presents into the game's window %p%s",
+                static_cast<void*>(hidden), static_cast<void*>(gameWindow),
+                pp->Windowed ? "" : " (the game asked for fullscreen: the host shows it windowed)");
+        } else {
+            log("  present: can't make a hidden window (error %lu); the game presents itself", GetLastError());
+        }
+    }
+
     IDirect3DDevice9* device = nullptr;
-    const HRESULT hr = real_->CreateDevice(adapter, type, focus, flags, pp, out ? &device : nullptr);
+    const HRESULT hr = real_->CreateDevice(adapter, type, hidden ? hidden : focus, flags, use, out ? &device : nullptr);
+    if (hidden && SUCCEEDED(hr)) {
+        copyFilledIn(realPP, pp);
+        copyFilledIn(realPP, &recorded);
+    }
     if (SUCCEEDED(hr) && device) {
         auto* wrapped = new Device9Proxy(device, this);
         *out = wrapped;
+        if (hidden) wrapped->setOffscreen(hidden, gameWindow, *pp);
         if (lb::g_enabled) {
             lb::lock();
-            cap::startDevice(wrapped->handle(), adapter, type, flags, pp);
+            cap::startDevice(wrapped->handle(), adapter, type, flags, hidden ? &recorded : pp);
             lb::unlock();
         }
         logPresentParams("actual", pp);
         log("  -> device %p, wrapped as %p", static_cast<void*>(device), static_cast<void*>(*out));
     } else {
         log("  -> failed: 0x%08lX", hr);
+        if (hidden) DestroyWindow(hidden);
     }
     return hr;
 }
@@ -253,6 +331,26 @@ Device9Proxy::~Device9Proxy()
     }
     lb::freeHandle(handle_);
     parent_->Release();
+    // The real device is gone. DestroyWindow works only on the thread that
+    // made the window; from any other, the window closes itself.
+    if (hidden_ && !DestroyWindow(hidden_)) PostMessageW(hidden_, WM_CLOSE, 0, 0);
+}
+
+void Device9Proxy::setOffscreen(HWND hidden, HWND gameWindow, const D3DPRESENT_PARAMETERS& game)
+{
+    hidden_ = hidden;
+    gameWindow_ = gameWindow;
+    gamePP_ = game;
+}
+
+HWND Device9Proxy::presentWindow(HWND override)
+{
+    if (!hidden_ || host::streaming()) return override;
+    if (!fellBack_) {
+        fellBack_ = true;
+        log("present: the render host is gone; the game presents to its own window again");
+    }
+    return override ? override : gameWindow_;
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::QueryInterface(REFIID riid, void** out)
@@ -307,10 +405,28 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
     // their idle wrappers first (in a capture, their handles are destroyed
     // before the Reset record, as a replayer needs).
     dropImplicitWrappers(this);
-    const HRESULT hr = real_->Reset(pp);
+    // Host=present: the real device stays on the hidden window, windowed.
+    D3DPRESENT_PARAMETERS realPP{}, recorded{};
+    D3DPRESENT_PARAMETERS* use = pp;
+    if (hidden_ && pp) {
+        if (pp->hDeviceWindow) gameWindow_ = pp->hDeviceWindow;
+        recorded = *pp;
+        recorded.hDeviceWindow = gameWindow_;
+        fillWindowSize(&recorded, gameWindow_);
+        realPP = offscreenParams(recorded, hidden_);
+        SetWindowPos(hidden_, nullptr, 0, 0, static_cast<int>(realPP.BackBufferWidth),
+                     static_cast<int>(realPP.BackBufferHeight), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        use = &realPP;
+    }
+    const HRESULT hr = real_->Reset(use);
     log("  -> 0x%08lX", hr);
+    if (use != pp && SUCCEEDED(hr)) {
+        copyFilledIn(realPP, pp);
+        copyFilledIn(realPP, &recorded);
+        gamePP_ = *pp;
+    }
     if (SUCCEEDED(hr)) findAutoDepthStencil();
-    if (cap::g_on && sync.active()) capture_Reset(handle_, pp, static_cast<uint32_t>(hr));
+    if (cap::g_on && sync.active()) capture_Reset(handle_, use != pp ? &recorded : pp, static_cast<uint32_t>(hr));
     if (lb::g_enabled) {
         shadow_.invalidate();  // Reset puts every state back to its default
         shadow_.endRecording();
@@ -324,7 +440,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Present(CONST RECT* src, CONST RECT* dst
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_Present);
     onFrame();
-    const HRESULT hr = real_->Present(src, dst, window, dirty);
+    const HRESULT hr = real_->Present(src, dst, presentWindow(window), dirty);
     if (cap::g_on && sync.active()) {
         capture_Present(handle_, src, dst, window, dirty, static_cast<uint32_t>(hr));
         cap::onPresent();

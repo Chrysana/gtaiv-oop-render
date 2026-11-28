@@ -26,6 +26,7 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 2a: buffer locks without round trips (`staging.cpp`) | **Tested in game** (runs 8, 8b): sync calls per frame ~890 → median 8, a steady 60 fps, no ring waits, host 0 errors. The copies are write-watched, so only written pages travel. Run 8's heavy scene (whole-buffer locks, ~100 MB a frame before the fix) hasn't been replayed since the fix |
 | 3, step 2b (first part): `GetLevelDesc` and `GetFVF` on the game side | **Tested in game** (run 9, verify): 0 mismatches over 1.35 million cached answers checked against DXVK. The shadow no longer has to ask for `GetFVF` |
 | 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Tested in game** (run 10, 2026-11-28): 146,337 replies, **0 mismatches**, host 0 errors over 23,228 frames. Run 10b (every call waits): 190,725 replies, 0 mismatches, waiting costs 0.3–1.3 ms a frame. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Round trips: median ≤ 0.3 ms, 95% under 2.5 ms in play, spikes of 150–180 ms when the host falls behind |
+| 3, step 3a: the host presents into the game's window (`Host=present`) | **Tested in game** (run 11, 2026-11-28): what the player sees is the host's frame, 58.5–60 fps, the game waiting for the host ≤ 0.44 ms a frame, 0 reply mismatches, host 0 errors. The game's DXVK renders to a hidden window, the host's device is on the game's window, the game is paced by the host's `Present` replies, and it presents itself again if the host goes away. proxytest reads its window back and finds the frames, with the host and after it quits |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
@@ -270,17 +271,43 @@ under the same limits: CPU affinity (4 cores, and 4 cores without SMT
 siblings) and the power plan's maximum processor state (e.g. 60%, which
 turns off boost).
 
-## Next: step 3 (the host presents)
+## Run 11 (the host's frame on screen, step 3a): done, 2026-11-28
 
-ROADMAP.md, milestone 3, step 3: the host presents borderless into the
-game's window, and the game's DXVK stops rendering.
+`-Dev -Loopback -RenderHost -Present`, ~6 minutes, borderless windowed.
+**What the user saw was the render host's frame**, drawn by x64 DXVK into
+the game's window, and the game played as usual. The user felt "maybe the
+slightest hint of lag", most likely placebo.
+- **Proxy:** both of the game's devices went on hidden windows; the host's
+  device went on the game's window (`CreateDevice: 2560x1440 ..., on the
+  game's window`). Its swap chain is FIFO (vsync) at 2560x1440, 3 images;
+  the game's DXVK presents IMMEDIATE to its hidden window.
+- **fps:** 58.5–60.1 in 33 of 34 intervals (47.0 while loading). 0 waits
+  for ring space.
+- **Pacing:** the game waited for the host 0.0–0.44 ms a frame in play (2
+  ms a frame in the first 10 s). The host is almost never 2 frames behind.
+  `Present` round trips: a median of 0.14–0.84 ms per interval. So the
+  host shows a frame well under 1 ms after the game's `Present`, plus the
+  vsync the game's own DXVK had too. That fits the "slightest hint" being
+  placebo, but nothing has measured the whole chain from input to photons
+  yet.
+- **Replies:** 0 mismatches, 0 data mismatches, 0 not run, in every
+  interval. Host: 0 errors over 20,705 frames, 4–56% busy.
+- **The Steam overlay** still opens (its cursor shows over links), but the
+  overlay itself isn't visible: it hooks the game process's DXVK, which now
+  presents to the hidden window (open questions).
+- The only `Reset` was at startup. In borderless mode alt-tab doesn't
+  `Reset`, so nothing more to see there.
+
+Optional: run 11b with `-FramesAhead 1`, and a latency measurement
+(PresentMon on GTAIV.exe in `-Normal` against RenderHost.exe in
+`-Present`).
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
-2. Step 3: the host presents into the game's window, borderless by default
-   (ROADMAP.md, step 3), and the game's DXVK stops rendering. By then the
-   game uses the host's replies instead of its own DXVK's answers.
+2. Step 3b: the game's DXVK stops drawing (ROADMAP.md, step 3), after the
+   read-backs are covered. By then the game uses the host's replies
+   instead of its own DXVK's answers.
 3. Milestone 4: resources out of the game. Dynamic buffer locks are
    already staged on the game side (2a). Next would be texture locks and
    the other buffers, so the game never holds the real resource data.
@@ -339,6 +366,14 @@ game's window, and the game's DXVK stops rendering.
   the game's real alt-tab behaviour. Better tested with the real host.
 - Anything that hooks D3D9 in the game process (the Steam overlay,
   FusionFix's hooks) will have no device to hook once rendering moves out.
+  - **Seen in run 11 (step 3a):** the Steam overlay opens and takes the
+    mouse, but draws on the game's DXVK swap chain, which is now on the
+    hidden window, so it can't be seen. To try: the host loading Steam's
+    64-bit `GameOverlayRenderer64.dll` itself (when the game has
+    `GameOverlayRenderer.dll` loaded, with the game's `SteamAppId`) before
+    it creates its device, so the overlay hooks the host's swap chain.
+    Untested; the overlay may also want its input hooks in the window's own
+    process.
 - The capture can't record `GetDC`/`ReleaseDC` or patch draws, and the
   replayer forces windowed mode. If the game uses any of these, the log and
   the replayer say so.

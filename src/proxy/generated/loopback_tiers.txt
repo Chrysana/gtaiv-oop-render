@@ -149,7 +149,6 @@ sync: IDirect3DSwapChain9::GetBackBuffer
 sync: IDirect3DSwapChain9::GetRasterStatus
 sync: IDirect3DSwapChain9::GetDisplayMode
 sync: IDirect3DSwapChain9::GetDevice
-sync: IDirect3DSwapChain9::GetPresentParameters
 sync: IDirect3DTexture9::GetDevice
 sync: IDirect3DTexture9::SetPrivateData
 sync: IDirect3DTexture9::GetPrivateData

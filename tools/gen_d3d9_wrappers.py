@@ -76,7 +76,7 @@ SHADOW_POST_HOOKS = {
 # Wrapped objects handed out by the device: interface -> (class, manual methods).
 # QueryInterface and Release are generated for these.
 WRAPPED = {
-    "IDirect3DSwapChain9": ("SwapChainProxy", {"Present"}),
+    "IDirect3DSwapChain9": ("SwapChainProxy", {"Present", "GetPresentParameters"}),
     "IDirect3DTexture9": ("TextureProxy", {"GetSurfaceLevel", "GetLevelDesc"}),
     "IDirect3DCubeTexture9": ("CubeTextureProxy", {"GetCubeMapSurface", "GetLevelDesc"}),
     "IDirect3DVolumeTexture9": ("VolumeTextureProxy", {"GetVolumeLevel", "GetLevelDesc"}),

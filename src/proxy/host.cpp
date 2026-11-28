@@ -17,6 +17,8 @@ namespace {
 enum class Replies { Off, Check, Wait };
 
 bool g_configured = false;
+bool g_present = false;  // Host=present: the host shows the frames (step 3a)
+unsigned g_framesAhead = 2;
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
 Replies g_replies = Replies::Check;
@@ -32,6 +34,7 @@ constexpr ULONGLONG kStallLimitMs = 10000;
 constexpr ULONGLONG kReplyWaitLimitMs = 5000;
 constexpr ULONGLONG kFirstReplyWaitLimitMs = 30000;  // CreateDevice: the host is still starting (DXVK, the device)
 constexpr size_t kMaxPending = 100000;  // check mode: more than this outstanding means the replies stopped
+constexpr ULONGLONG kPaceLimitMs = 5000;  // present: longer than this behind, and the game stops waiting for the host
 
 struct Stats {
     unsigned long long bytes = 0, waits = 0;
@@ -75,12 +78,19 @@ struct Pending {
 };
 std::deque<Pending> g_pending;
 uint32_t g_nextSeq = 1;
+unsigned g_presentsOut = 0;  // Present records whose reply hasn't come back yet
+bool g_pacing = true;        // present: the game waits for the host (off after a long wait)
+
+bool isPresentOp(lb::Op op)
+{
+    return op == lb::Op::Cap_IDirect3DDevice9_Present || op == lb::Op::Cap_IDirect3DSwapChain9_Present;
+}
 bool g_checking = false;  // replies are being taken in (off after a protocol error or once streaming stops)
 
 struct ReplyStats {
     unsigned long long asked = 0, received = 0, mismatches = 0, dataMismatches = 0, otherSuccess = 0,
-                       deviceLost = 0, notRun = 0, waits = 0;
-    double waitSeconds = 0;
+                       deviceLost = 0, notRun = 0, waits = 0, paces = 0;
+    double waitSeconds = 0, paceSeconds = 0;  // paces: Present waiting for the host to catch up
     std::vector<float> ms;                    // round trips
     std::map<lb::Op, std::vector<float>> byOp;  // the same, per op (interval only)
 };
@@ -108,6 +118,7 @@ void stopChecking(const char* why)
     g_checking = false;
     log("host replies: stopped checking: %s (%zu replies outstanding)", why, g_pending.size());
     g_pending.clear();
+    g_presentsOut = 0;
 }
 
 template <class F>
@@ -129,6 +140,7 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
     }
     const Pending p = std::move(g_pending.front());
     g_pending.pop_front();
+    if (isPresentOp(p.op) && g_presentsOut) --g_presentsOut;
     const float ms = static_cast<float>(std::max(0.0, seconds(static_cast<LONG64>(r.doneTime) - p.sent)) * 1000.0);
     bothStats([&](ReplyStats& s) { ++s.received; });
     g_rInterval.ms.push_back(ms);
@@ -183,6 +195,36 @@ void poll()
         check(r, data, r.dataBytes);
     }
     if (took) SetEvent(g_replySpaceEvent);
+}
+
+bool hostGone();
+
+// Present: waits while the host is more than g_framesAhead frames behind.
+// The first frame may take long (the host starts DXVK and builds pipelines).
+void pace()
+{
+    if (!g_pacing || g_presentsOut <= g_framesAhead) return;
+    const LONG64 t0 = now();
+    static bool first = true;
+    const ULONGLONG wait = first ? kFirstReplyWaitLimitMs : kPaceLimitMs;
+    first = false;
+    const ULONGLONG limit = GetTickCount64() + wait;
+    while (g_checking && g_presentsOut > g_framesAhead) {
+        if (hostGone()) break;
+        if (GetTickCount64() > limit) {
+            log("host: the render host is %u frames behind after %llu s; the game stops waiting for it", g_presentsOut,
+                wait / 1000);
+            g_pacing = false;
+            break;
+        }
+        WaitForSingleObject(g_replyDataEvent, 50);
+        poll();
+    }
+    const double s = seconds(now() - t0);
+    bothStats([&](ReplyStats& st) {
+        ++st.paces;
+        st.paceSeconds += s;
+    });
 }
 
 // ---- the stream -----------------------------------------------------------------------
@@ -240,7 +282,9 @@ ring::Header* makeRing(const wchar_t* what, uint64_t capacity, HANDLE* mapping)
 
 bool configure()
 {
-    g_configured = _wcsicmp(setting(L"D3D9PROXY_HOST", L"Host", L"").c_str(), L"mirror") == 0;
+    const std::wstring mode = setting(L"D3D9PROXY_HOST", L"Host", L"");
+    g_present = _wcsicmp(mode.c_str(), L"present") == 0;
+    g_configured = g_present || _wcsicmp(mode.c_str(), L"mirror") == 0;
     if (!g_configured) return false;
     g_path = setting(L"D3D9PROXY_HOST_PATH", L"HostPath", L"renderhost\\RenderHost.exe");
     if (g_path.size() < 2 || (g_path[1] != L':' && g_path[0] != L'\\')) g_path = moduleDir() + g_path;
@@ -252,9 +296,18 @@ bool configure()
     g_replies = _wcsicmp(replies.c_str(), L"off") == 0    ? Replies::Off
                 : _wcsicmp(replies.c_str(), L"wait") == 0 ? Replies::Wait
                                                            : Replies::Check;
-    log("host: mirror configured: %s%s%s, %u MB ring, replies %s", narrow(g_path).c_str(), g_args.empty() ? "" : " ",
-        narrow(g_args).c_str(), mb,
-        g_replies == Replies::Off ? "off" : g_replies == Replies::Wait ? "waited for" : "checked");
+    if (g_present && g_replies == Replies::Off) {
+        log("host: HostReplies=off doesn't go with Host=present (the game paces itself by the host's replies); "
+            "checking them");
+        g_replies = Replies::Check;
+    }
+    g_framesAhead = std::clamp<UINT>(
+        GetPrivateProfileIntW(L"Proxy", L"HostFramesAhead", 2, (moduleDir() + L"D3D9Proxy.ini").c_str()), 1, 8);
+    char ahead[64] = "";
+    if (g_present) snprintf(ahead, sizeof ahead, ", the game at most %u frames ahead", g_framesAhead);
+    log("host: %s configured: %s%s%s, %u MB ring, replies %s%s", g_present ? "present" : "mirror",
+        narrow(g_path).c_str(), g_args.empty() ? "" : " ", narrow(g_args).c_str(), mb,
+        g_replies == Replies::Off ? "off" : g_replies == Replies::Wait ? "waited for" : "checked", ahead);
     return true;
 }
 
@@ -275,6 +328,7 @@ bool start()
     }
 
     std::wstring cmd = L"\"" + g_path + L"\" --game " + std::to_wstring(id);
+    if (g_present) cmd += L" --present";
     if (!g_args.empty()) cmd += L" " + g_args;
     const std::wstring dir = g_path.substr(0, g_path.find_last_of(L'\\') + 1);
     STARTUPINFOW si{};
@@ -334,6 +388,10 @@ bool write(const uint8_t* p, size_t n)
     return true;
 }
 
+bool presenting() { return g_configured && g_present; }
+
+bool streaming() { return g_streaming; }
+
 bool replies() { return g_streaming && g_checking; }
 
 long long sendTime() { return now(); }
@@ -350,8 +408,10 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
     Pending p{seq, op, game, {}, sentAt};
     if (data && n) p.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
     g_pending.push_back(std::move(p));
+    if (isPresentOp(op)) ++g_presentsOut;
     bothStats([](ReplyStats& s) { ++s.asked; });
     poll();
+    if (g_present && isPresentOp(op) && g_replies != Replies::Wait) pace();
     if (g_replies != Replies::Wait) return;
 
     // Wait mode: until this one's back.
@@ -388,11 +448,11 @@ void close()
     if (g_rTotal.asked) {
         log("host replies: %llu of %llu received; round trip median %.2f ms, 95%% %.2f ms, max %.1f ms; %llu "
             "mismatches, %llu data mismatches, %llu the host couldn't run, %llu other success codes (timing), %llu "
-            "device lost in the game only; waited %.2f s for them in all",
+            "device lost in the game only; waited %.2f s for them in all, %.2f s for the host to catch up",
             g_rTotal.received, g_rTotal.asked, percentile(g_rTotal.ms, 0.5), percentile(g_rTotal.ms, 0.95),
             g_rTotal.ms.empty() ? 0.0f : *std::max_element(g_rTotal.ms.begin(), g_rTotal.ms.end()),
             g_rTotal.mismatches, g_rTotal.dataMismatches, g_rTotal.notRun, g_rTotal.otherSuccess,
-            g_rTotal.deviceLost, g_rTotal.waitSeconds);
+            g_rTotal.deviceLost, g_rTotal.waitSeconds, g_rTotal.paceSeconds);
     }
     g_checking = false;
     g_streaming = false;
@@ -437,7 +497,10 @@ std::string replyStats(double frames)
                       "lost (game only); %zu outstanding",
                       s.mismatches, s.dataMismatches, s.notRun, s.otherSuccess, s.deviceLost, g_pending.size());
     if (s.waits && n > 0 && n < static_cast<int>(sizeof line))
-        snprintf(line + n, sizeof line - n, "; waited %.2f ms/frame", s.waitSeconds * 1000.0 / frames);
+        n += snprintf(line + n, sizeof line - n, "; waited %.2f ms/frame", s.waitSeconds * 1000.0 / frames);
+    if (g_present && n > 0 && n < static_cast<int>(sizeof line))
+        snprintf(line + n, sizeof line - n, "; paced: waited for the host %.2f ms/frame%s",
+                 s.paceSeconds * 1000.0 / frames, g_pacing ? "" : " (pacing off)");
     g_rInterval = {};
     return line;
 }

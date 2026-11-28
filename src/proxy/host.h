@@ -13,7 +13,16 @@
 // host's against it. The periodic report shows how long the round trips take
 // (from the record going into the ring to the host finishing the call).
 //
-//   Host=mirror            on (environment: D3D9PROXY_HOST)
+// Step 3a, the host presents (Host=present): the host's device goes on the
+// game's window (the stream records it), so what the player sees is the
+// host's frame. The game's own DXVK carries on with everything else, but on
+// a hidden window of the proxy's, windowed and without vsync, so it never
+// touches the game's window. The game's Present waits while the host is more
+// than HostFramesAhead frames behind (counted by the host's Present replies),
+// which keeps the latency down and paces the game to the host's display. If
+// the host goes away, the game's Present goes to the game's window again.
+//
+//   Host=mirror|present    on (environment: D3D9PROXY_HOST)
 //   HostPath=<exe>         default renderhost\RenderHost.exe next to the proxy
 //                          (D3D9PROXY_HOST_PATH)
 //   HostArgs=<args>        added to the host's command line, e.g. --show or
@@ -25,7 +34,10 @@
 //                          it will once the host answers for real (step 3). The
 //                          game's own DXVK has already presented, so this costs
 //                          more than step 3 will: it's for measuring.
-//                          off: no replies (D3D9PROXY_HOST_REPLIES)
+//                          off: no replies (D3D9PROXY_HOST_REPLIES; present
+//                          needs them, so it turns off into check)
+//   HostFramesAhead=<n>    present: how many frames the game may be ahead of
+//                          the host's last Present, default 2 (1-8)
 //
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a
@@ -42,7 +54,9 @@
 
 namespace proxy::host {
 
-bool configure();  // from cap::configure(): true if Host=mirror
+bool configure();  // from cap::configure(): true if Host=mirror or Host=present
+bool presenting();  // Host=present is configured (whether or not the host is still there)
+bool streaming();   // the host is started and still taking the stream
 // At the first device: makes the rings and starts the host. False on failure (logged).
 bool start();
 // Appends bytes to the ring, waiting for space if it's full. False once the

@@ -576,6 +576,34 @@ the main menu renders.
          needs them.
   3. **The host presents** into the game's window (direct mode, from the
      prototype), and the game's DXVK stops rendering.
+     - **3a, the host's frame on screen** (`Host=present`, built and
+       **tested in game** 2026-11-28, run 11: the host's frame on screen
+       for ~6 minutes at 58.5–60 fps, the game waiting for the host
+       ≤ 0.44 ms a frame, 0 reply mismatches, host 0 errors; the Steam
+       overlay opens but can't be seen, see STATUS.md). The stream records the game's
+       window (the present parameters' window word, which was 0 before),
+       and the host puts its device there: windowed, its own hidden window
+       as the focus window, `D3DCREATE_NOWINDOWCHANGES`. The game's DXVK
+       still runs every call, so every answer the game gets stays as it
+       was, but on a hidden window of the proxy's, windowed and without
+       vsync. `GetPresentParameters` gives the game back what it asked
+       for. Pacing: the game's `Present` waits while more than
+       `HostFramesAhead` (default 2) of its Presents have no reply yet, so
+       the host's vsync paces the game and the host can't fall far behind
+       (input latency). Fallback: once the host is gone, the game's
+       `Present` goes to its own window (`hDestWindowOverride`), and the
+       host releases its devices before it says it's gone, so the window
+       is free by then. Outside the game: proxytest reads its window back
+       with `PrintWindow` and finds the frames, both with the host
+       presenting and after the host quits (`--quit-after 30`). A host
+       that doesn't present makes that check fail, as it should.
+       Still the game's DXVK renders every frame (to nothing), so the GPU
+       does the work twice: 3b drops that.
+     - **3b, the game's DXVK stops drawing.** Draws, clears and Present
+       are skipped on the game side; the answers come from the shadow,
+       the caches, the staging copies and the host's replies (2b). Needs
+       the read-backs covered first (`GetRenderTargetData`, read-only
+       locks), since those would read a picture the game no longer draws.
      - **Present borderless, whatever the game asks for.** The host owns
        the swapchain, so it can show the game's "fullscreen" as a
        borderless window at the desktop's mode (the replay already forces

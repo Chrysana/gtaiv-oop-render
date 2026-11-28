@@ -27,8 +27,11 @@ extern Errors g_err;
 // Checks a stream's header (the first bytes of a capture). On failure, prints why.
 bool checkHeader(const proxy::lb::CaptureHeader& h);
 
-// Devices are created on `window`, shown unless `hidden`.
-void setup(IDirect3D9* d3d, HWND window, bool hidden);
+// Devices are created on `window`, shown unless `hidden`. With
+// `gameWindow` (the render host's --present), they go on the window the
+// stream records instead (the game's), windowed, and `window` is only their
+// focus window; a stream without one (an older capture) falls back to `window`.
+void setup(IDirect3D9* d3d, HWND window, bool hidden, bool gameWindow = false);
 
 // One record: `p` points at its header, and its `total` bytes are all there.
 void execute(const uint8_t* p, uint32_t total);

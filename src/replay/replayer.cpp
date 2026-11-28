@@ -24,6 +24,8 @@ using proxy::lb::opName;
 
 HWND g_window;
 bool g_hidden = false;
+bool g_gameWindow = false;  // present into the window the stream records
+HWND g_presentWindow;       // the window the last present parameters went on (g_window, or the game's)
 IDirect3D9* g_d3d;
 std::vector<IDirect3DDevice9*> g_devices;  // live devices, oldest first (no extra references)
 std::vector<IUnknown*> g_objects;          // handle -> object; one reference held per handle
@@ -105,12 +107,18 @@ public:
         if (const auto* p = blob<GUID>()) g = *p;
         return g;
     }
-    // Present parameters with this process's window, always windowed.
+    // Present parameters with this process's window (or the game's), always windowed.
     D3DPRESENT_PARAMETERS* presentParams(D3DPRESENT_PARAMETERS* out)
     {
         const auto* words = blob<uint32_t>();
         if (!words) return nullptr;
-        proxy::lb::unpackPresentParams(words, g_window, out);
+        HWND window = g_window;
+        if (g_gameWindow) {
+            const HWND game = proxy::lb::windowFromWord(words[proxy::lb::kPresentParamsWindowWord]);
+            if (game && IsWindow(game)) window = game;
+        }
+        g_presentWindow = window;
+        proxy::lb::unpackPresentParams(words, window, out);
         out->Windowed = TRUE;
         out->FullScreen_RefreshRateInHz = 0;
         return out;
@@ -195,16 +203,25 @@ void createDevice(uint32_t handle, Reader& r)
         return;
     }
     const UINT w = pp.BackBufferWidth ? pp.BackBufferWidth : 640, h = pp.BackBufferHeight ? pp.BackBufferHeight : 480;
-    RECT rc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
-    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    SetWindowPos(g_window, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    if (!g_hidden) ShowWindow(g_window, SW_SHOWNOACTIVATE);
+    const bool onGame = g_presentWindow && g_presentWindow != g_window;
+    DWORD use = flags;
+    if (onGame) {
+        use |= D3DCREATE_NOWINDOWCHANGES;  // the game's window is the game's: never moved or resized from here
+    } else {
+        RECT rc{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
+        AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+        SetWindowPos(g_window, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!g_hidden) ShowWindow(g_window, SW_SHOWNOACTIVATE);
+    }
+    // The focus window is always this process's own: DXVK watches it for
+    // focus changes, and the game's belongs to the game.
     IDirect3DDevice9* dev = nullptr;
     const HRESULT hr = g_d3d->CreateDevice(adapter < g_d3d->GetAdapterCount() ? adapter : D3DADAPTER_DEFAULT, type,
-                                           g_window, flags, &pp, &dev);
-    std::printf("CreateDevice: %ux%u format %d, flags 0x%lX -> 0x%08lX\n", w, h, pp.BackBufferFormat, flags,
-                static_cast<unsigned long>(hr));
+                                           g_window, use, &pp, &dev);
+    std::printf("CreateDevice: %ux%u format %d, flags 0x%lX%s -> 0x%08lX\n", w, h, pp.BackBufferFormat, flags,
+                onGame ? ", on the game's window" : "", static_cast<unsigned long>(hr));
+    if (g_gameWindow && !onGame) std::printf("note: the stream names no game window: presenting into our own\n");
     std::fflush(stdout);
     g_last.hr = hr;
     if (FAILED(hr)) {
@@ -479,11 +496,12 @@ bool checkHeader(const proxy::lb::CaptureHeader& h)
     return true;
 }
 
-void setup(IDirect3D9* d3d, HWND window, bool hidden)
+void setup(IDirect3D9* d3d, HWND window, bool hidden, bool gameWindow)
 {
     g_d3d = d3d;
     g_window = window;
     g_hidden = hidden;
+    g_gameWindow = gameWindow;
     for (size_t i = 0; i < static_cast<size_t>(Op::Count); ++i)
         if (std::strncmp(proxy::lb::kOpNames[i], "Cap_", 4) == 0) {
             g_firstCaptureOp = i;

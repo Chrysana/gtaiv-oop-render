@@ -108,5 +108,4 @@ public:
     { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); return real_->GetDisplayMode(pMode); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
     { countCall(8); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
-    HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPresentationParameters) override
-    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); return real_->GetPresentParameters(pPresentationParameters); }
+    HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPresentationParameters) override;  // manual

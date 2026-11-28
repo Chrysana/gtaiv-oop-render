@@ -96,8 +96,16 @@ struct Reply {
 };
 static_assert(sizeof(Reply) == 24, "the reply layout must be the same on x86 and x64");
 
-// D3DPRESENT_PARAMETERS without its window handle: 14 fields of 32 bits.
+// D3DPRESENT_PARAMETERS: 14 fields of 32 bits. The window handle goes in as
+// its 32-bit value (window handles are the same in every process, and a
+// 64-bit process sign-extends them). Readers use it only to present into the
+// game's window (Host=present); otherwise they supply their own.
 constexpr uint32_t kPresentParamsWords = 14;
+constexpr size_t kPresentParamsWindowWord = 7;
+inline HWND windowFromWord(uint32_t w)
+{
+    return reinterpret_cast<HWND>(static_cast<intptr_t>(static_cast<int32_t>(w)));
+}
 inline void packPresentParams(const D3DPRESENT_PARAMETERS& p, uint32_t out[kPresentParamsWords])
 {
     const uint32_t v[kPresentParamsWords] = {p.BackBufferWidth,
@@ -107,7 +115,7 @@ inline void packPresentParams(const D3DPRESENT_PARAMETERS& p, uint32_t out[kPres
                                              static_cast<uint32_t>(p.MultiSampleType),
                                              p.MultiSampleQuality,
                                              static_cast<uint32_t>(p.SwapEffect),
-                                             0,  // hDeviceWindow: the reader supplies its own window
+                                             static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p.hDeviceWindow)),
                                              static_cast<uint32_t>(p.Windowed),
                                              static_cast<uint32_t>(p.EnableAutoDepthStencil),
                                              static_cast<uint32_t>(p.AutoDepthStencilFormat),

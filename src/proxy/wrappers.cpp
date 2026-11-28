@@ -517,11 +517,23 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::Present(CONST RECT* src, CONST RECT* d
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_Present);
     proxyDevice()->onFrame();
-    const HRESULT hr = real_->Present(src, dst, window, dirty, flags);
+    const HRESULT hr = real_->Present(src, dst, proxyDevice()->presentWindow(window), dirty, flags);
     if (cap::g_on && sync.active()) {
         capture_Present(proxyHandle(), src, dst, window, dirty, flags, static_cast<uint32_t>(hr));
         cap::onPresent();
     }
+    return hr;
+}
+
+// Host=present: the real swap chain is on a hidden window, windowed; the game
+// gets back what it asked for.
+HRESULT STDMETHODCALLTYPE SwapChainProxy::GetPresentParameters(D3DPRESENT_PARAMETERS* out)
+{
+    countCall(kIdx_GetPresentParameters);
+    lb::SyncScope sync;
+    if (sync.active()) countSync(kIdx_GetPresentParameters);
+    const HRESULT hr = real_->GetPresentParameters(out);
+    if (SUCCEEDED(hr) && out && proxyDevice()->offscreen()) *out = proxyDevice()->gamePresentParams();
     return hr;
 }
 

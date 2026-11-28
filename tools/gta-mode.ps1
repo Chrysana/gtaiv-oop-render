@@ -11,6 +11,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Loopback -Capture   # loopback, recording a capture (see -CaptureFrames)
 .\tools\gta-mode.ps1 -Dev -Interop stub   # DXVK's interop query gets the proxy's own object, as out of process (1c)
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost   # milestone 3: RenderHost.exe mirrors the game live (-HostArgs "--show")
+.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present   # step 3a: what you see is the render host's frame
 .\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
 .\tools\gta-mode.ps1             # show the current state
 
@@ -27,9 +28,11 @@ states the whole setup. The capture goes to the repo's captures\ folder by
 default, not the game folder.
 -RenderHost copies RenderHost.exe and an x64 DXVK (-HostDxvk, default
 dxvk-3.1.1\x64\d3d9.dll) into renderhost\ and sets Host=mirror (and
-HostArgs=). -HostReplies wait|off sets HostReplies= (default check: the
-host's replies are checked as they come in). The folder stays after
--Normal, where nothing loads it.
+HostArgs=). -Present makes that Host=present: the host presents into the
+game's window and the game's DXVK renders to a hidden one (-FramesAhead sets
+HostFramesAhead=, default 2). -HostReplies wait|off sets HostReplies=
+(default check: the host's replies are checked as they come in). The folder
+stays after -Normal, where nothing loads it.
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
 the proxy at it (Real= in D3D9Proxy.ini), leaving FusionFix's DXVK alone.
 Without -Dxvk (and with -Normal) the custom copy and the Real= line go.
@@ -49,6 +52,9 @@ param(
     [string]$Dxvk,
     [switch]$RenderHost,  # milestone 3: the live mirror through RenderHost.exe (needs -Loopback)
     [string]$HostArgs,    # extra RenderHost.exe options, e.g. "--show" or "--dump 600 menu.bmp"
+    [switch]$Present,     # step 3a: the host presents into the game's window (needs -RenderHost)
+    [ValidateRange(1, 8)]
+    [int]$FramesAhead = 2,  # -Present: how far the game may run ahead of the host's Present
     [ValidateSet("check", "wait", "off")]
     [string]$HostReplies = "check",  # the host's replies: checked as they come, waited for, or none
     [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
@@ -134,7 +140,9 @@ function Show-State {
         $h = Get-ProxySetting "Host"
         if ($h) {
             $r = Get-ProxySetting "HostReplies"
-            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" }))"
+            $f = Get-ProxySetting "HostFramesAhead"
+            $ahead = if ($h -eq "present") { ", frames ahead: $(if ($f) { $f } else { 2 })" } else { "" }
+            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead)"
         }
         $i = Get-ProxySetting "Interop"
         if ($i) { "DXVK interop:  $i" }
@@ -153,6 +161,8 @@ if ($Loopback -and -not $Dev) { throw "-Loopback goes with -Dev" }
 if (($Verify -or $Capture -or $RenderHost) -and -not $Loopback) { throw "-Verify, -Capture and -RenderHost go with -Dev -Loopback" }
 if ($RenderHost -and $Capture) { throw "Pick one: -RenderHost or -Capture (both use the stream)" }
 if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
+if ($Present -and -not $RenderHost) { throw "-Present goes with -RenderHost" }
+if ($PSBoundParameters.ContainsKey("FramesAhead") -and -not $Present) { throw "-FramesAhead goes with -Present" }
 if ($PSBoundParameters.ContainsKey("HostReplies") -and -not $RenderHost) { throw "-HostReplies goes with -RenderHost" }
 if ($RenderHost) {
     if (-not (Test-Path $builtHost)) { throw "No RenderHost.exe at $builtHost; build the x64 preset first." }
@@ -207,14 +217,18 @@ elseif ($Dev) {
         New-Item -ItemType Directory -Force $hostDir | Out-Null
         Copy-Item $builtHost (Join-Path $hostDir "RenderHost.exe") -Force
         Copy-Item $HostDxvk (Join-Path $hostDir "d3d9.dll") -Force
-        Set-ProxySetting "Host" "mirror"
+        $hostMode = if ($Present) { "present" } else { "mirror" }
+        Set-ProxySetting "Host" $hostMode
         Set-ProxySetting "HostArgs" $(if ($HostArgs) { $HostArgs } else { $null })
         Set-ProxySetting "HostReplies" $(if ($HostReplies -ne "check") { $HostReplies } else { $null })
-        "render host: mirror, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies"
+        Set-ProxySetting "HostFramesAhead" $(if ($Present -and $FramesAhead -ne 2) { $FramesAhead } else { $null })
+        $ahead = if ($Present) { ", frames ahead: $FramesAhead" } else { "" }
+        "render host: $hostMode, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies$ahead"
     } else {
         Set-ProxySetting "Host" $null
         Set-ProxySetting "HostArgs" $null
         Set-ProxySetting "HostReplies" $null
+        Set-ProxySetting "HostFramesAhead" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null

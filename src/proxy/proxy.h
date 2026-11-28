@@ -224,6 +224,17 @@ public:
     // creation and after every Reset.
     const void* autoDepthStencil() const { return autoDepth_; }
 
+    // Host=present (host.h): the game's own DXVK presents to a hidden window,
+    // and the render host into the game's window. These give the game back
+    // what it asked for.
+    bool offscreen() const { return hidden_ != nullptr; }
+    const D3DPRESENT_PARAMETERS& gamePresentParams() const { return gamePP_; }
+    // The window the real Present should go to: the caller's override, or the
+    // game's window once the host is gone (so the game shows its frames again).
+    HWND presentWindow(HWND override);
+    // From CreateDevice: the real device is on `hidden`; `game` is what the game asked for.
+    void setOffscreen(HWND hidden, HWND gameWindow, const D3DPRESENT_PARAMETERS& game);
+
 #include "generated/IDirect3DDevice9.inc"
 
 private:
@@ -238,6 +249,12 @@ private:
     uint32_t handle_ = lb::kNoHandle;  // loopback mode
     Shadow shadow_;
     Direct3D9Proxy* parent_;  // holds a reference for the device's lifetime
+
+    // Host=present
+    HWND hidden_ = nullptr;      // the real device's window (ours)
+    HWND gameWindow_ = nullptr;  // the game's device window
+    D3DPRESENT_PARAMETERS gamePP_{};
+    bool fellBack_ = false;      // the host went away: presenting to the game's window
 
     // Per-frame statistics, touched only from Present (the render thread).
     double reportSeconds_ = 10;  // D3D9Proxy.ini [Proxy] ReportSeconds

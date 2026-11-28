@@ -25,6 +25,34 @@ static int g_failures = 0;
 
 static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
 
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
+// Whether the window shows a frame of the render loop: its clear colour
+// (green 32, blue 64) near the top right, where no triangle is. Read through
+// PrintWindow, which gets the window's own content even if it's covered.
+// With Host=present, that content comes from the render host.
+static bool windowShowsFrame(HWND w)
+{
+    RECT rc{};
+    GetClientRect(w, &rc);
+    if (rc.right < 64 || rc.bottom < 64) return false;
+    HDC wdc = GetDC(w);
+    HDC mem = CreateCompatibleDC(wdc);
+    HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    const BOOL printed = PrintWindow(w, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+    const COLORREF c = GetPixel(mem, rc.right - 20, 10);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(w, wdc);
+    if (!printed || c == CLR_INVALID) return false;
+    const int g = GetGValue(c), b = GetBValue(c);
+    return g >= 24 && g <= 40 && b >= 56 && b <= 72;
+}
+
 struct Vertex {
     float x, y, z, rhw;
     DWORD color;
@@ -157,6 +185,14 @@ int wmain(int argc, wchar_t** argv)
     IDirect3DSwapChain9* bbContainer = nullptr;
     bb1->GetContainer(IID_IDirect3DSwapChain9, reinterpret_cast<void**>(&bbContainer));
     CHECK(bbContainer == sc1, "BackBuffer::GetContainer(swap chain) returns the swap-chain wrapper");
+    {
+        // With Host=present the real swap chain is on a hidden window: the
+        // program still gets back the window and mode it asked for.
+        D3DPRESENT_PARAMETERS got{};
+        CHECK(SUCCEEDED(sc1->GetPresentParameters(&got)) && got.hDeviceWindow == window && got.Windowed &&
+                  got.PresentationInterval == pp.PresentationInterval && got.BackBufferWidth > 0,
+              "SwapChain::GetPresentParameters: the window and mode asked for, the size filled in");
+    }
     release(bbContainer);
     release(sc2);
     release(bb2);
@@ -712,10 +748,17 @@ int wmain(int argc, wchar_t** argv)
     }
 
     // --- render loop: present through the swap chain (as GTA IV does)
-    const ULONGLONG end = GetTickCount64() + seconds * 1000ull;
+    const ULONGLONG begin = GetTickCount64(), end = begin + seconds * 1000ull;
     unsigned frames = 0;
-    bool didReset = false, presentOk = true;
+    bool didReset = false, presentOk = true, shownBefore = false, shownAfter = false;
     while (GetTickCount64() < end) {
+        // The window shows the frames: between 15% and 50% of the loop (before
+        // the Reset), and in the last quarter (after it).
+        const double at = static_cast<double>(GetTickCount64() - begin) / (seconds * 1000.0);
+        if (frames % 8 == 7) {
+            if (!shownBefore && at >= 0.15 && at < 0.5) shownBefore = windowShowsFrame(window);
+            if (!shownAfter && at >= 0.75) shownAfter = windowShowsFrame(window);
+        }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         dev->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(frames % 256, 32, 64), 1.0f, 0);
@@ -794,6 +837,8 @@ int wmain(int argc, wchar_t** argv)
         }
     }
     CHECK(presentOk, "SwapChain::Present every frame");
+    CHECK(shownBefore, "the window shows the frames (before the Reset)");
+    CHECK(shownAfter, "the window shows the frames (after the Reset)");
     std::printf("rendered %u frames in %d s\n", frames, seconds);
 
     // --- release order: surface outlives its texture (shared count)

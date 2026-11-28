@@ -12,8 +12,10 @@
 //     --d3d9 <dll>          the D3D9 to use (default: d3d9.dll next to this exe)
 //     --log <file>          where to write the log (default: RenderHost.log next to this exe)
 //     --show                show the mirror window
+//     --present             present into the game's window (Host=present, step 3a)
 //     --dump <frame> <bmp>  save the back buffer just before that present
 //                           (1-based, relative paths next to this exe); may be given several times
+//     --quit-after <n>      stop after n presents, as if the host had died (tests the game's fallback)
 //
 // It exits when the game closes the stream or exits. The exit code is the
 // replayer's error count (at most 255).
@@ -100,7 +102,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD game = 0;
     std::wstring d3d9Path = L"d3d9.dll", logPath = L"RenderHost.log";
-    bool show = false;
+    bool show = false, present = false;
+    unsigned long long quitAfter = 0;
     std::map<unsigned long long, std::wstring> dumps;
     std::wstring bad;
     for (int i = 1; i < argc; ++i) {
@@ -108,6 +111,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         else if (!wcscmp(argv[i], L"--d3d9") && i + 1 < argc) d3d9Path = argv[++i];
         else if (!wcscmp(argv[i], L"--log") && i + 1 < argc) logPath = argv[++i];
         else if (!wcscmp(argv[i], L"--show")) show = true;
+        else if (!wcscmp(argv[i], L"--present")) present = true;
+        else if (!wcscmp(argv[i], L"--quit-after") && i + 1 < argc) quitAfter = _wtoi64(argv[++i]);
         else if (!wcscmp(argv[i], L"--dump") && i + 2 < argc) {
             const unsigned long long frame = _wtoi64(argv[++i]);
             dumps[frame] = besideExe(argv[++i]);
@@ -115,7 +120,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     }
     FILE* f = nullptr;
     if (_wfreopen_s(&f, besideExe(logPath).c_str(), L"w", stdout) != 0) return 255;
-    log("RenderHost (x64): game process %lu", game);
+    log("RenderHost (x64): game process %lu%s", game, present ? ", presenting into the game's window" : " (mirror)");
     if (!bad.empty()) log("unknown option %ls (ignored)", bad.c_str());
 
     // The game and its rings: the stream in, the replies out.
@@ -197,7 +202,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     RegisterClassW(&wc);
     HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"RenderHost", L"GTA IV render host (mirror)", WS_OVERLAPPEDWINDOW,
                                   100, 100, 640, 480, nullptr, nullptr, wc.hInstance, nullptr);
-    replay::setup(d3d, window, !show);
+    replay::setup(d3d, window, !show || present, present);
     rh->reader.store(static_cast<uint32_t>(ring::Reader::Ready), std::memory_order_release);
 
     // Read and replay.
@@ -265,6 +270,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
                 ++frames;
                 ++reportFrames;
                 pump();
+                if (quitAfter && frames >= quitAfter) {
+                    why = "--quit-after";
+                    ok = false;
+                    break;
+                }
             }
         }
         const double spent = seconds(now() - b0);
@@ -295,13 +305,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
             pump();
         }
     }
-    rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone), std::memory_order_release);
-    SetEvent(spaceEvent);
     const double total = seconds(now() - t0);
     log("stopped: %s; %.1f s, busy %.1f s replaying, %llu replies sent", why, total, busy, repliesSent);
 
+    // The devices go before the game hears the host is gone: with --present,
+    // the game then presents into its window again, and the window must be
+    // free of the host's swap chain by then.
     const unsigned long long errors = replay::finish(records, frames, total, bytesIn / 1048576.0);
     d3d->Release();
+    rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone), std::memory_order_release);
+    SetEvent(spaceEvent);
     DestroyWindow(window);
     UnmapViewOfFile(rh);
     UnmapViewOfFile(replies);

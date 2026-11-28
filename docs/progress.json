@@ -100,8 +100,8 @@
       "id": "3",
       "name": "Out-of-process render host",
       "weight": 25,
-      "works": "A 64-bit process can render into a 32-bit process's window (prototype). RenderHost.exe mirrors the game live from a shared-memory ring at 60 fps with 0 errors, and answers the game's sync calls: 337,000 replies in game, 0 mismatches; waiting for them costs about 1 ms a frame.",
-      "next": "Present into the game's window, so the game's own DXVK stops rendering.",
+      "works": "A 64-bit process renders into the game's window: what the player sees is RenderHost.exe's frame, drawn by x64 DXVK, at 60 fps. It answers the game's sync calls (0 mismatches) and paces the game, which waits under 0.5 ms a frame.",
+      "next": "Stop the game's own DXVK drawing (it still renders every frame to a hidden window).",
       "steps": [
         {
           "name": "cross-process window prototype",
@@ -125,6 +125,10 @@
         },
         {
           "name": "present to the game's window",
+          "state": "done"
+        },
+        {
+          "name": "the game's DXVK stops drawing",
           "state": "todo"
         },
         {
