@@ -141,12 +141,12 @@
       "id": "4",
       "name": "Resources out of the game",
       "weight": 20,
-      "works": "-",
-      "next": "Test the host's IDirect3D9 answers in game (built); then the device's own queries, and the game's DXVK not loaded at all.",
+      "works": "The render host answers every IDirect3D9 query the game makes the same as the game's own DXVK (4,032 of 4,032).",
+      "next": "The device's own queries on the game side or from the host; then the game's DXVK not loaded at all.",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "no DXVK loaded in the game",

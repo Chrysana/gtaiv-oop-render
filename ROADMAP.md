@@ -655,7 +655,8 @@ the main menu renders.
      space come back. That's when DXVK's GTAIV.exe profile has to come
      along as the host's `dxvk.conf`.
      - **4a, the host answers IDirect3D9** (built 2026-11-28, checked
-       like the replies in run 10). GTA IV calls `GetAdapterCount` and a
+       like the replies in run 10; **tested in game**, run 14: 4,032
+       answers, 0 differ, over 3 adapters, DF24/RAWZ/INTZ/NVDB included). GTA IV calls `GetAdapterCount` and a
        CreateDevice that fails (`PUREDEVICE` without a vertex processing
        flag, `D3DERR_INVALIDCALL`) before any device exists, so the host
        now starts at the first `Direct3DCreate9`. The other queries come
