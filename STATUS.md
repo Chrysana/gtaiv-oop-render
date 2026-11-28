@@ -362,7 +362,11 @@ screen was the render host's.
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
 2. Order-of-work step 4, no DXVK in the game (ROADMAP.md, milestone 3),
-   with milestone 4: that's when the address space comes back.
+   with milestone 4: that's when the address space comes back. Its first
+   game test should include a mirror (the bathroom mirror in Niko's Hove
+   Beach safehouse, most likely): once the host answers `CheckDeviceFormat`,
+   its `supportDFFormats = False` decides which mirror path the game takes.
+   Until then the game asks its own DXVK, which has the same setting.
 3. Milestone 4: resources out of the game. Dynamic buffer locks are
    already staged on the game side (2a). Next would be texture locks and
    the other buffers, so the game never holds the real resource data.
