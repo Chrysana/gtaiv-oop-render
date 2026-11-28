@@ -287,6 +287,12 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
         if (lb::g_enabled) {
             lb::lock();
             cap::startDevice(wrapped->handle(), adapter, type, flags, hidden ? &recorded : pp);
+            // No-draw (3b): only once the host is there to draw instead.
+            if (hidden && !host::gameDraws() && host::streaming() && !lb::g_skipDraws &&
+                !lb::g_drawsBack) {
+                lb::g_skipDraws = true;
+                log("  no-draw: the game's DXVK skips draws and clears from here (GameDraws=0); the render host draws");
+            }
             lb::unlock();
         }
         logPresentParams("actual", pp);

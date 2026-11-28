@@ -232,5 +232,4 @@ sync: IDirect3DVertexDeclaration9::GetDeclaration
 sync: IDirect3DQuery9::GetDevice
 sync: IDirect3DQuery9::GetType
 sync: IDirect3DQuery9::GetDataSize
-sync: IDirect3DQuery9::GetData
 sync: IDirect3DStateBlock9::GetDevice

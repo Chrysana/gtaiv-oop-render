@@ -2,6 +2,7 @@
 
 #include <set>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -535,6 +536,48 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::GetPresentParameters(D3DPRESENT_PARAME
     const HRESULT hr = real_->GetPresentParameters(out);
     if (SUCCEEDED(hr) && out && proxyDevice()->offscreen()) *out = proxyDevice()->gamePresentParams();
     return hr;
+}
+
+// Recorded for the render host's reply. In no-draw mode (3b) the game's own
+// DXVK hasn't drawn, so the game gets the host's answer.
+HRESULT STDMETHODCALLTYPE QueryProxy::GetData(void* data, DWORD size, DWORD flags)
+{
+    countCall(kIdx_GetData);
+    lb::SyncScope sync;
+    if (sync.active()) countSync(kIdx_GetData);
+    HRESULT hr = real_->GetData(data, size, flags);
+    if (cap::g_hooks && sync.active()) hr = cap::onGetData(core_, data, size, flags, hr);
+    return hr;
+}
+
+// No-draw (3b): a lock that may read what the GPU drew. Lockable render
+// targets and depth buffers, and read-only locks of default-pool surfaces
+// (which StretchRect & co. can fill), turn drawing back on. Other kinds are
+// logged once each, to see what the game locks.
+void noDrawSurfaceLock(const WrapperCore& c, DWORD flags)
+{
+    static std::set<std::tuple<int, DWORD, bool>> seen;
+    const D3DSURFACE_DESC& d = c.desc.surface;
+    const bool readOnly = (flags & D3DLOCK_READONLY) != 0;
+    if (!c.descKnown) {
+        if (seen.insert({-1, 0, readOnly}).second)
+            log("no-draw: Surface::LockRect on a surface of unknown kind%s (logged once)", readOnly ? ", read-only" : "");
+        return;
+    }
+    const bool drawn = (d.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0;
+    if (drawn || (readOnly && d.Pool == D3DPOOL_DEFAULT)) {
+        char why[192];
+        snprintf(why, sizeof why,
+                 "the game locks a surface the GPU may have drawn (pool %d, usage 0x%lX, flags 0x%lX); this read "
+                 "gets an undrawn picture",
+                 d.Pool, d.Usage, flags);
+        lb::stopSkippingDraws(why);
+        return;
+    }
+    if (seen.insert({static_cast<int>(d.Pool), d.Usage, readOnly}).second)
+        log("no-draw: Surface::LockRect on pool %d, usage 0x%lX%s: fine, the GPU doesn't draw these (logged once per "
+            "kind)",
+            d.Pool, d.Usage, readOnly ? ", read-only" : "");
 }
 
 HRESULT STDMETHODCALLTYPE SurfaceProxy::GetContainer(REFIID riid, void** out)

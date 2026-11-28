@@ -44,6 +44,16 @@ extern bool g_enabled;  // set once by init(), before any device exists
 extern bool g_verifyShadow;
 void init();            // reads the mode; logs it
 
+// Step 3b (Host=present with GameDraws=0, host.h): the decoder skips draws
+// and clears, so the game's DXVK no longer renders; everything else (state,
+// uploads, Present to its hidden window) still runs, so every answer the
+// game gets stays the same. The render host draws. Query GetData gets the
+// host's answer (capture.cpp). Turned off for good, and logged, if the host
+// goes away or the game reads a render target back.
+extern bool g_skipDraws;
+extern bool g_drawsBack;  // stopSkippingDraws() ran: it stays off
+void stopSkippingDraws(const char* why);
+
 // Handle table: handle -> real object. Handle 0 means null.
 uint32_t allocHandle(void* real);
 void freeHandle(uint32_t handle);

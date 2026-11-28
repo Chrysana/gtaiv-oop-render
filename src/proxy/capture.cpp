@@ -548,16 +548,26 @@ void onUnlock(WrapperCore& c, UINT face, UINT level)
 
 // ---- queries ----------------------------------------------------------------------------
 
-void onGetData(WrapperCore& c, const void* data, DWORD size, DWORD flags, HRESULT hr)
+HRESULT onGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT hr)
 {
-    if (!g_on) return;
-    if (c.handle == lb::kNoHandle) return noteMissed("IDirect3DQuery9::GetData with an object that has no handle");
-    Record r(lb::Op::Cap_IDirect3DQuery9_GetData, c.handle, 12);
-    r.put(static_cast<uint32_t>(size));
-    r.put(flags);
-    r.put(hr);
-    // The data only counts once the query is done (S_OK); before that it's untouched.
-    r.reply(hr, hr == S_OK ? data : nullptr, size);
+    if (!g_on) return hr;
+    if (c.handle == lb::kNoHandle) {
+        noteMissed("IDirect3DQuery9::GetData with an object that has no handle");
+        return hr;
+    }
+    const bool ask = lb::g_skipDraws;  // no-draw: the game's DXVK didn't draw, the host did
+    if (ask) host::wantAnswer();
+    {
+        Record r(lb::Op::Cap_IDirect3DQuery9_GetData, c.handle, 12);
+        r.put(static_cast<uint32_t>(size));
+        r.put(flags);
+        r.put(hr);
+        // The data only counts once the query is done (S_OK); before that it's untouched.
+        r.reply(hr, hr == S_OK ? data : nullptr, size);
+    }  // sent to the host here
+    HRESULT host = hr;
+    if (ask && host::answer(&host, data, size)) return host;
+    return hr;
 }
 
 }  // namespace proxy::cap

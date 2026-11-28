@@ -27,6 +27,11 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 the same, but the host quits after 30 frames: proxytest's
                 window must show its frames again (the proxy presents there
                 itself once the host is gone)
+  host-present-nodraw
+                host-present with GameDraws=0 (step 3b): proxytest's own
+                DXVK skips draws and clears, the host draws, and query
+                GetData gets the host's answer. At the end a read-back
+                (GetRenderTargetData) must turn drawing back on
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -40,7 +45,7 @@ GTAIV.exe is running.
 #>
 param(
     [string[]]$Modes = @("passthrough", "loopback", "verify", "capture", "host", "host-wait", "host-present",
-                         "host-present-fallback"),
+                         "host-present-fallback", "host-present-nodraw"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -94,6 +99,7 @@ foreach ($mode in $Modes) {
     $isHost = $mode -like "host*"
     $isPresent = $mode -like "host-present*"
     $isFallback = $mode -eq "host-present-fallback"
+    $isNoDraw = $mode -eq "host-present-nodraw"
     if ($isHost -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
@@ -103,12 +109,13 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_HOST_PATH = if ($isHost) { $hostExe } else { $null }
     $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"$(if ($isFallback) { ' --quit-after 30' })" } else { $null }
     $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
+    $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw) { "0" } else { $null }
     if ($isHost) { Remove-Item $hostLog -ErrorAction SilentlyContinue }
     $out = & (Join-Path $Bench "proxytest.exe") (Join-Path $Bench "vulkan.dll") $Seconds 2>&1
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|stream to|present: " |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|stream to|present: |no-draw: " |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -118,6 +125,16 @@ foreach ($mode in $Modes) {
     }
     if ($isFallback -and -not ($log | Select-String "present: the render host is gone; the game presents to its own window again")) {
         "FAIL  the proxy didn't fall back to presenting itself"; $failures++
+    }
+    if ($isNoDraw) {
+        if (-not ($log | Select-String "no-draw: the game's DXVK skips draws and clears")) { "FAIL  no-draw didn't start"; $failures++ }
+        $skipped = ($log | Select-String "draws and clears skipped \(no-draw\): (\d+)/frame").Matches |
+            Where-Object { [int]$_.Groups[1].Value -gt 0 }
+        if (-not $skipped) { "FAIL  no-draw skipped no draws"; $failures++ }
+        if (-not ($log | Select-String "the host's answers: ")) { "FAIL  no-draw: GetData never took the host's answer"; $failures++ }
+        if (-not ($log | Select-String "no-draw: the game's DXVK draws again from here: the game reads a render target back")) {
+            "FAIL  no-draw: the read-back didn't turn drawing back on"; $failures++
+        }
     }
     if ($isHost) {
         # The replies: every one back, none different (timing and device-lost differences are fine).

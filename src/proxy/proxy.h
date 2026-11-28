@@ -191,6 +191,10 @@ void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
 
 // Called when a device wrapper goes away: frees every wrapper it created.
 void purgeDevice(Device9Proxy* device);
+
+// No-draw mode (loopback.h): a surface is being locked (wrappers.cpp). Turns drawing
+// back on if the lock may read what the GPU drew; caller holds the loopback lock.
+void noDrawSurfaceLock(const WrapperCore& c, DWORD flags);
 // Before a Reset: frees the device's implicit-surface wrappers that nothing
 // holds (count 0), since Reset replaces those objects. Caller holds the
 // loopback lock in loopback mode.

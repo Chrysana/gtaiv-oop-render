@@ -632,7 +632,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override
-    { countCall(32); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(32); const HRESULT r_ = real_->GetRenderTargetData(proxy::unwrap(pRenderTarget), proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetRenderTargetData(proxyHandle(), pRenderTarget, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(32); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(32); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads a render target back (IDirect3DDevice9::GetRenderTargetData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetRenderTargetData(proxy::unwrap(pRenderTarget), proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetRenderTargetData(proxyHandle(), pRenderTarget, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     static void capture_GetFrontBufferData(uint32_t h_, UINT iSwapChain, IDirect3DSurface9* pDestSurface, uint32_t r_)
     {
         const uint32_t h_pDestSurface = proxy::lb::handleOf(pDestSurface);
@@ -647,7 +647,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override
-    { countCall(33); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(33); const HRESULT r_ = real_->GetFrontBufferData(iSwapChain, proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), iSwapChain, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(33); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(33); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DDevice9::GetFrontBufferData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetFrontBufferData(iSwapChain, proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), iSwapChain, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter) override  // deferred in loopback mode
     {
         countCall(34);

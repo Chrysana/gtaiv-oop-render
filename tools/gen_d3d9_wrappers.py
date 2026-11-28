@@ -65,6 +65,17 @@ SHADOW_HOOKS = {
     ("IDirect3DDevice9", "EndStateBlock"): _SH + "endRecording();",
     ("IDirect3DStateBlock9", "Apply"): _SH + "applyStateBlock(&core_);",
     ("IDirect3DStateBlock9", "Capture"): _SH + "captureStateBlock(&core_);",
+    # No-draw (3b): reading a render target back needs the game's DXVK to have drawn it.
+    ("IDirect3DDevice9", "GetRenderTargetData"):
+        'if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads a render target back '
+        '(IDirect3DDevice9::GetRenderTargetData); this read gets an undrawn picture");',
+    ("IDirect3DDevice9", "GetFrontBufferData"):
+        'if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back '
+        '(IDirect3DDevice9::GetFrontBufferData); this read gets an undrawn picture");',
+    ("IDirect3DSwapChain9", "GetFrontBufferData"):
+        'if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back '
+        '(IDirect3DSwapChain9::GetFrontBufferData); this read gets an undrawn picture");',
+    ("IDirect3DSurface9", "LockRect"): "if (proxy::lb::g_skipDraws) proxy::noDrawSurfaceLock(core_, Flags);",
 }
 # Sync methods: statements run after the call (and the wrapping of returned
 # objects), with the result in r_, under the loopback lock.
@@ -87,7 +98,7 @@ WRAPPED = {
     "IDirect3DVertexShader9": ("VertexShaderProxy", set()),
     "IDirect3DPixelShader9": ("PixelShaderProxy", set()),
     "IDirect3DVertexDeclaration9": ("VertexDeclarationProxy", set()),
-    "IDirect3DQuery9": ("QueryProxy", set()),
+    "IDirect3DQuery9": ("QueryProxy", {"GetData"}),  # no-draw (3b): may return the host's answer
     "IDirect3DStateBlock9": ("StateBlockProxy", set()),
 }
 
@@ -165,8 +176,6 @@ CAPTURE_POST_HOOKS = {  # after the real call (r_ is its result)
     ("IDirect3DSurface9", "LockRect"): _LOCK_RECT + "pLockedRect, pRect, Flags, r_);",
     ("IDirect3DVolumeTexture9", "LockBox"): "proxy::cap::onLockBox(core_, real_, Level, pLockedVolume, pBox, Flags, r_);",
     ("IDirect3DVolume9", "LockBox"): "proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_);",
-    # a pure query, but the render host has to answer it from step 3 on: recorded for its reply
-    ("IDirect3DQuery9", "GetData"): "proxy::cap::onGetData(core_, pData, dwSize, dwGetDataFlags, r_);",
 }
 CAPTURE_PRE_HOOKS = {  # before the real call
     ("IDirect3DVertexBuffer9", "Unlock"): "proxy::cap::onUnlock(core_, 0, 0);",

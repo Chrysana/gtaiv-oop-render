@@ -76,6 +76,11 @@ int wmain(int argc, wchar_t** argv)
     wchar_t mode[32] = L"";
     GetEnvironmentVariableW(L"D3D9PROXY_MODE", mode, _countof(mode));
     const bool loopback = _wcsicmp(mode, L"loopback") == 0;  // as the proxy decides it (without an ini)
+    // No-draw (Host=present, GameDraws=0): the proxy's own DXVK doesn't draw, so
+    // reading pixels back would find nothing; only the render host draws.
+    wchar_t draws[8] = L"";
+    GetEnvironmentVariableW(L"D3D9PROXY_GAME_DRAWS", draws, _countof(draws));
+    const bool noDraw = loopback && wcscmp(draws, L"0") == 0;
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
@@ -405,7 +410,10 @@ int wmain(int argc, wchar_t** argv)
 
     // --- pixels: the deferred calls (in loopback mode) really execute, in order.
     // Clear the 256x256 target, draw a red triangle in its top-left half, read back.
-    {
+    // (Not in no-draw mode: the read-backs would turn drawing back on. That's
+    // tested once at the end.)
+    if (noDraw) std::printf("note  no-draw: skipping the pixel read-backs\n");
+    if (!noDraw) {
         dev->SetRenderTarget(0, rtSurf);
         dev->SetRenderState(D3DRS_ZENABLE, FALSE);
         dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
@@ -839,6 +847,18 @@ int wmain(int argc, wchar_t** argv)
     CHECK(presentOk, "SwapChain::Present every frame");
     CHECK(shownBefore, "the window shows the frames (before the Reset)");
     CHECK(shownAfter, "the window shows the frames (after the Reset)");
+
+    // --- no-draw: a read-back turns the proxy's own drawing back on (it logs
+    // that), and the read still works.
+    if (noDraw) {
+        IDirect3DSurface9 *bb = nullptr, *sys = nullptr;
+        D3DSURFACE_DESC d{};
+        if (SUCCEEDED(sc1->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb) bb->GetDesc(&d);
+        if (bb) dev->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &sys, nullptr);
+        CHECK(sys && SUCCEEDED(dev->GetRenderTargetData(bb, sys)), "no-draw: GetRenderTargetData of the back buffer");
+        release(sys);
+        release(bb);
+    }
     std::printf("rendered %u frames in %d s\n", frames, seconds);
 
     // --- release order: surface outlives its texture (shared count)

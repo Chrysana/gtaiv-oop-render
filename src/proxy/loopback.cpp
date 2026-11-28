@@ -9,6 +9,8 @@ namespace proxy::lb {
 
 bool g_enabled = false;
 bool g_verifyShadow = false;
+bool g_skipDraws = false;
+bool g_drawsBack = false;
 
 namespace {
 
@@ -32,8 +34,22 @@ size_t g_used = 0;
 
 // ---- statistics (under g_cs) ----------------------------------------------------
 struct Counters {
-    unsigned long long commands = 0, bytes = 0, flushes = 0, syncs = 0, flushTicks = 0, failures = 0, stale = 0;
+    unsigned long long commands = 0, bytes = 0, flushes = 0, syncs = 0, flushTicks = 0, failures = 0, stale = 0,
+                       skipped = 0;
 };
+
+// The commands that only draw: skipped while g_skipDraws (step 3b).
+bool drawsOnly(Op op)
+{
+    switch (op) {
+    case Op::IDirect3DDevice9_Clear:
+    case Op::IDirect3DDevice9_DrawPrimitive:
+    case Op::IDirect3DDevice9_DrawIndexedPrimitive:
+    case Op::IDirect3DDevice9_DrawPrimitiveUP:
+    case Op::IDirect3DDevice9_DrawIndexedPrimitiveUP: return true;
+    default: return false;
+    }
+}
 Counters g_total, g_reported;
 unsigned g_failuresByOp[static_cast<size_t>(Op::Count) + 1];
 unsigned g_failuresLogged = 0;
@@ -282,6 +298,11 @@ void flushLocked()
                 op16, total, static_cast<size_t>(p - g_buf.data()));
             break;
         }
+        if (g_skipDraws && drawsOnly(static_cast<Op>(op16))) {
+            ++g_total.skipped;
+            p += total;
+            continue;
+        }
         Reader r(p + 8, p + total);
         execute(static_cast<Op>(op16), r);
         p += total;
@@ -323,6 +344,16 @@ Encoder::~Encoder()
     unlock();
 }
 
+void stopSkippingDraws(const char* why)
+{
+    lock();
+    const bool was = g_skipDraws;
+    g_skipDraws = false;
+    g_drawsBack = true;
+    unlock();
+    if (was) log("no-draw: the game's DXVK draws again from here: %s", why);
+}
+
 SyncScope::SyncScope() : active_(g_enabled)
 {
     if (!active_) return;
@@ -344,7 +375,7 @@ std::string stats(double frames)
     const Counters d{now.commands - g_reported.commands, now.bytes - g_reported.bytes,
                      now.flushes - g_reported.flushes,   now.syncs - g_reported.syncs,
                      now.flushTicks - g_reported.flushTicks, now.failures - g_reported.failures,
-                     now.stale - g_reported.stale};
+                     now.stale - g_reported.stale,       now.skipped - g_reported.skipped};
     g_reported = now;
     std::string worst;
     unsigned worstCount = 0;
@@ -358,15 +389,19 @@ std::string stats(double frames)
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     if (frames <= 0) frames = 1;
-    char line[512];
-    snprintf(line, sizeof line,
-             "loopback: %.0f commands/frame (%.0f KB/frame), %.0f flushes/frame (%.0f commands per flush), "
-             "%.0f sync calls/frame, executing %.2f ms/frame; deferred failures %llu this interval, %llu in total%s%s%s, "
-             "stale handles %llu",
-             d.commands / frames, d.bytes / frames / 1024.0, d.flushes / frames,
-             d.flushes ? static_cast<double>(d.commands) / d.flushes : 0.0, d.syncs / frames,
-             1000.0 * d.flushTicks / f.QuadPart / frames, d.failures, now.failures, worst.empty() ? "" : " (most: ",
-             worst.c_str(), worst.empty() ? "" : ")", now.stale);
+    char line[640];
+    const int n = snprintf(
+        line, sizeof line,
+        "loopback: %.0f commands/frame (%.0f KB/frame), %.0f flushes/frame (%.0f commands per flush), "
+        "%.0f sync calls/frame, executing %.2f ms/frame; deferred failures %llu this interval, %llu in total%s%s%s, "
+        "stale handles %llu",
+        d.commands / frames, d.bytes / frames / 1024.0, d.flushes / frames,
+        d.flushes ? static_cast<double>(d.commands) / d.flushes : 0.0, d.syncs / frames,
+        1000.0 * d.flushTicks / f.QuadPart / frames, d.failures, now.failures, worst.empty() ? "" : " (most: ",
+        worst.c_str(), worst.empty() ? "" : ")", now.stale);
+    if (now.skipped && n > 0 && n < static_cast<int>(sizeof line))
+        snprintf(line + n, sizeof line - n, "; draws and clears skipped (no-draw): %.0f/frame%s", d.skipped / frames,
+                 g_skipDraws ? "" : " (drawing again)");
     return line;
 }
 

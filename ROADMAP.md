@@ -599,11 +599,28 @@ the main menu renders.
        that doesn't present makes that check fail, as it should.
        Still the game's DXVK renders every frame (to nothing), so the GPU
        does the work twice: 3b drops that.
-     - **3b, the game's DXVK stops drawing.** Draws, clears and Present
-       are skipped on the game side; the answers come from the shadow,
-       the caches, the staging copies and the host's replies (2b). Needs
-       the read-backs covered first (`GetRenderTargetData`, read-only
-       locks), since those would read a picture the game no longer draws.
+     - **3b, the game's DXVK stops drawing** (`GameDraws=0`, built and
+       **tested in game** 2026-11-28, run 12: 11 minutes with only the host
+       drawing, ~3,400 draws and clears a frame skipped in the game,
+       59–60 fps, no read-backs, 0 reply mismatches). The game-side decoder skips
+       draws and clears; state, uploads and `Present` (to the hidden
+       window) still run, so DXVK keeps recycling its resources and every
+       answer stays the same. Which answers depend on drawing? A scan of
+       run 3's capture (1,300 frames): the only queries are event queries
+       (1,537 made, 3,461 `Issue(END)`), and there's no
+       `GetRenderTargetData`, `GetFrontBufferData`, `StretchRect`,
+       `UpdateSurface` or `ColorFill`. GTA IV never calls
+       `CreateRenderTarget`, so it has no lockable render target. So
+       `GetData` takes the host's answer (it waits for the reply), and the
+       read-backs are covered by turning drawing back on for good, logged
+       (`no-draw:`): `GetRenderTargetData`, `GetFrontBufferData`, locks of
+       lockable render targets and depth buffers, and read-only locks of
+       default-pool surfaces. Other surface locks are logged once per
+       kind. Answering read-backs from the host instead (its pixels in a
+       reply) is left until a game needs it. Outside the game
+       (`host-present-nodraw`): the window shows the host's frames, the
+       event query gets the host's answers, and the read-back at the end
+       turns drawing back on.
      - **Present borderless, whatever the game asks for.** The host owns
        the swapchain, so it can show the game's "fullscreen" as a
        borderless window at the desktop's mode (the replay already forces

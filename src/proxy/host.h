@@ -38,6 +38,9 @@
 //                          needs them, so it turns off into check)
 //   HostFramesAhead=<n>    present: how many frames the game may be ahead of
 //                          the host's last Present, default 2 (1-8)
+//   GameDraws=0            present: the game's DXVK stops drawing (step 3b,
+//                          loopback.h), and query GetData takes the host's
+//                          answer (D3D9PROXY_GAME_DRAWS; default 1)
 //
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a
@@ -56,6 +59,7 @@ namespace proxy::host {
 
 bool configure();  // from cap::configure(): true if Host=mirror or Host=present
 bool presenting();  // Host=present is configured (whether or not the host is still there)
+bool gameDraws();   // false: Host=present with GameDraws=0
 bool streaming();   // the host is started and still taking the stream
 // At the first device: makes the rings and starts the host. False on failure (logged).
 bool start();
@@ -71,6 +75,13 @@ bool replies();  // records should ask for replies (streaming, and HostReplies i
 // there). Takes in the replies that have arrived; in wait mode, waits for this one.
 long long sendTime();
 void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt);
+
+// The host's answer instead of the game's: call wantAnswer() before the
+// record that asks for a reply is sent, then answer() waits for that reply
+// (up to 5 s) and copies the host's output (at most `size` bytes) to `data`.
+// False if there's no answer (the host is gone, or it couldn't run the call).
+void wantAnswer();
+bool answer(HRESULT* hr, void* data, uint32_t size);
 
 std::string stats();                    // one line for the periodic report, empty if not streaming
 std::string replyStats(double frames);  // the replies' line, empty if there are none

@@ -27,6 +27,7 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 2b (first part): `GetLevelDesc` and `GetFVF` on the game side | **Tested in game** (run 9, verify): 0 mismatches over 1.35 million cached answers checked against DXVK. The shadow no longer has to ask for `GetFVF` |
 | 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Tested in game** (run 10, 2026-11-28): 146,337 replies, **0 mismatches**, host 0 errors over 23,228 frames. Run 10b (every call waits): 190,725 replies, 0 mismatches, waiting costs 0.3–1.3 ms a frame. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Round trips: median ≤ 0.3 ms, 95% under 2.5 ms in play, spikes of 150–180 ms when the host falls behind |
 | 3, step 3a: the host presents into the game's window (`Host=present`) | **Tested in game** (run 11, 2026-11-28): what the player sees is the host's frame, 58.5–60 fps, the game waiting for the host ≤ 0.44 ms a frame, 0 reply mismatches, host 0 errors. The game's DXVK renders to a hidden window, the host's device is on the game's window, the game is paced by the host's `Present` replies, and it presents itself again if the host goes away. proxytest reads its window back and finds the frames, with the host and after it quits |
+| 3, step 3b: only the host draws (`GameDraws=0`) | **Tested in game** (run 12, 2026-11-28): 11 minutes with every frame drawn by the host alone, ~3,400 draws a frame skipped in the game, 59–60 fps, 0 reply mismatches, host 0 errors, no read-backs. The game's decoder skips draws and clears; event-query `GetData` takes the host's answer; a read-back turns drawing back on. GTA IV makes no read-backs (run 3's capture) |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
@@ -302,12 +303,36 @@ Optional: run 11b with `-FramesAhead 1`, and a latency measurement
 (PresentMon on GTAIV.exe in `-Normal` against RenderHost.exe in
 `-Present`).
 
+## Run 12 (only the host draws, step 3b): done, 2026-11-28
+
+`-Dev -Loopback -RenderHost -Present -NoGameDraws`, ~11 minutes,
+borderless windowed. **The game's own DXVK drew nothing**: every frame on
+screen was the render host's.
+- **Skipped on the game side:** a median of 3,415 draws and clears a frame
+  (244–10,735). The safety valve never tripped: no `draws again` line, and
+  the host never went away.
+- **The only kind of surface lock** the game made: managed pool, usage 0
+  (textures it fills itself), which the GPU doesn't draw. So no read-backs,
+  as run 3's capture said.
+- **Event queries:** ~1 `GetData` a frame took the host's answer, waiting
+  0.01–0.75 ms a frame in play (3.7 ms in the first 10 s, ~10 a frame while
+  loading). No answer ever timed out.
+- **fps:** 59–60 in nearly every interval (39.7 while loading, 57.8–58.7
+  twice, and 60.5–64.3 four times). 0 waits for ring
+  space; pacing waited 0.00 ms a frame in every interval.
+- **Replies:** 0 mismatches, 0 data mismatches, 0 not run. `Present` round
+  trips: a median of 0.05–1.8 ms per interval. Host: 0 errors over 40,393
+  frames, 4–58% busy (median 26%).
+- About 6 minutes (from 13:59:32) were the same scene every frame, so most
+  likely paused or standing still.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
-2. Step 3b: the game's DXVK stops drawing (ROADMAP.md, step 3), after the
-   read-backs are covered. By then the game uses the host's replies
-   instead of its own DXVK's answers.
+2. The host's DXVK config: DXVK's built-in GTAIV.exe profile doesn't
+   apply to RenderHost.exe, so the host needs its own `dxvk.conf` (ROADMAP.md,
+   "What still ties us to FusionFix and SISCO"). Then step 4, no DXVK in the
+   game, which is when the address space comes back.
 3. Milestone 4: resources out of the game. Dynamic buffer locks are
    already staged on the game side (2a). Next would be texture locks and
    the other buffers, so the game never holds the real resource data.

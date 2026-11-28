@@ -136,6 +136,9 @@ void onLockBox(WrapperCore& c, IDirect3DVolume9* real, const D3DLOCKED_BOX* lb, 
 void onUnlock(WrapperCore& c, UINT face, UINT level);
 
 // Query GetData: not needed to replay, but recorded so the render host answers it too.
-void onGetData(WrapperCore& c, const void* data, DWORD size, DWORD flags, HRESULT hr);
+// Records a query's GetData (with the game's result `hr`) for the host's reply.
+// Returns the result to give the game: in no-draw mode the host's answer (its
+// output copied to `data`), otherwise `hr`.
+HRESULT onGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT hr);
 
 }  // namespace proxy::cap

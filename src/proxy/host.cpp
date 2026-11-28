@@ -18,6 +18,7 @@ enum class Replies { Off, Check, Wait };
 
 bool g_configured = false;
 bool g_present = false;  // Host=present: the host shows the frames (step 3a)
+bool g_gameDraws = true;  // GameDraws=0: the game's DXVK stops drawing (step 3b)
 unsigned g_framesAhead = 2;
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
@@ -81,6 +82,18 @@ uint32_t g_nextSeq = 1;
 unsigned g_presentsOut = 0;  // Present records whose reply hasn't come back yet
 bool g_pacing = true;        // present: the game waits for the host (off after a long wait)
 
+// answer(): the reply to the record sent after wantAnswer().
+bool g_wantNext = false;
+uint32_t g_wanted = 0;  // its seq (0: none)
+struct Answer {
+    uint32_t seq = 0;
+    bool ran = false;
+    HRESULT hr = D3D_OK;
+    uint32_t n = 0;
+    uint8_t data[lb::kMaxReplyData] = {};
+};
+Answer g_answer;
+
 bool isPresentOp(lb::Op op)
 {
     return op == lb::Op::Cap_IDirect3DDevice9_Present || op == lb::Op::Cap_IDirect3DSwapChain9_Present;
@@ -89,8 +102,9 @@ bool g_checking = false;  // replies are being taken in (off after a protocol er
 
 struct ReplyStats {
     unsigned long long asked = 0, received = 0, mismatches = 0, dataMismatches = 0, otherSuccess = 0,
-                       deviceLost = 0, notRun = 0, waits = 0, paces = 0;
+                       deviceLost = 0, notRun = 0, waits = 0, paces = 0, answers = 0;
     double waitSeconds = 0, paceSeconds = 0;  // paces: Present waiting for the host to catch up
+    double answerSeconds = 0;                 // answers: the game using the host's answer (GetData, no-draw)
     std::vector<float> ms;                    // round trips
     std::map<lb::Op, std::vector<float>> byOp;  // the same, per op (interval only)
 };
@@ -148,6 +162,13 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
     if (g_rTotal.ms.size() < kMaxTotalSamples) g_rTotal.ms.push_back(ms);
 
     const HRESULT host = static_cast<HRESULT>(r.hr), game = p.game;
+    if (r.seq == g_wanted) {
+        g_answer.seq = r.seq;
+        g_answer.ran = r.status == static_cast<uint16_t>(lb::ReplyStatus::Ran);
+        g_answer.hr = host;
+        g_answer.n = std::min<uint32_t>(n, lb::kMaxReplyData);
+        std::memcpy(g_answer.data, data, g_answer.n);
+    }
     const char* what = nullptr;  // set: a mismatch to log
     if (r.status != static_cast<uint16_t>(lb::ReplyStatus::Ran)) {
         bothStats([](ReplyStats& s) { ++s.notRun; });
@@ -245,6 +266,7 @@ void disconnect(const char* why)
     log("host: stopped streaming after %.1f MB: %s. The game carries on; see RenderHost.log",
         g_total.bytes / 1048576.0, why);
     stopChecking("the stream stopped");
+    lb::stopSkippingDraws("the render host is gone");
 }
 
 // The host is gone, or reports it stopped reading.
@@ -303,8 +325,16 @@ bool configure()
     }
     g_framesAhead = std::clamp<UINT>(
         GetPrivateProfileIntW(L"Proxy", L"HostFramesAhead", 2, (moduleDir() + L"D3D9Proxy.ini").c_str()), 1, 8);
-    char ahead[64] = "";
-    if (g_present) snprintf(ahead, sizeof ahead, ", the game at most %u frames ahead", g_framesAhead);
+    const std::wstring draws = setting(L"D3D9PROXY_GAME_DRAWS", L"GameDraws", L"1");
+    g_gameDraws = draws != L"0";
+    if (!g_gameDraws && !g_present) {
+        log("host: GameDraws=0 goes with Host=present (someone has to draw); the game draws");
+        g_gameDraws = true;
+    }
+    char ahead[96] = "";
+    if (g_present)
+        snprintf(ahead, sizeof ahead, ", the game at most %u frames ahead%s", g_framesAhead,
+                 g_gameDraws ? "" : ", the game's DXVK not drawing (GameDraws=0)");
     log("host: %s configured: %s%s%s, %u MB ring, replies %s%s", g_present ? "present" : "mirror",
         narrow(g_path).c_str(), g_args.empty() ? "" : " ", narrow(g_args).c_str(), mb,
         g_replies == Replies::Off ? "off" : g_replies == Replies::Wait ? "waited for" : "checked", ahead);
@@ -390,6 +420,8 @@ bool write(const uint8_t* p, size_t n)
 
 bool presenting() { return g_configured && g_present; }
 
+bool gameDraws() { return g_gameDraws; }
+
 bool streaming() { return g_streaming; }
 
 bool replies() { return g_streaming && g_checking; }
@@ -405,6 +437,10 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
     }
     // First this call, then the replies: the host may have answered it already.
     const uint32_t seq = g_nextSeq++;
+    if (g_wantNext) {
+        g_wantNext = false;
+        g_wanted = seq;
+    }
     Pending p{seq, op, game, {}, sentAt};
     if (data && n) p.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
     g_pending.push_back(std::move(p));
@@ -434,6 +470,37 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
         ++st.waits;
         st.waitSeconds += s;
     });
+}
+
+void wantAnswer() { g_wantNext = replies(); }
+
+bool answer(HRESULT* hr, void* data, uint32_t size)
+{
+    g_wantNext = false;
+    const uint32_t seq = g_wanted;  // stays set while waiting: check() keeps that reply
+    if (!seq) return false;
+    const LONG64 t0 = now();
+    const ULONGLONG limit = GetTickCount64() + kReplyWaitLimitMs;
+    poll();
+    while (g_checking && g_answer.seq != seq) {
+        if (hostGone()) break;
+        if (GetTickCount64() > limit) {
+            log("host replies: no answer from the host in %llu s; the game uses its own", kReplyWaitLimitMs / 1000);
+            break;
+        }
+        WaitForSingleObject(g_replyDataEvent, 50);
+        poll();
+    }
+    g_wanted = 0;
+    const double s = seconds(now() - t0);
+    bothStats([&](ReplyStats& st) {
+        ++st.answers;
+        st.answerSeconds += s;
+    });
+    if (g_answer.seq != seq || !g_answer.ran) return false;
+    *hr = g_answer.hr;
+    if (data && size && g_answer.hr == S_OK) std::memcpy(data, g_answer.data, std::min(size, g_answer.n));
+    return true;
 }
 
 void close()
@@ -499,8 +566,11 @@ std::string replyStats(double frames)
     if (s.waits && n > 0 && n < static_cast<int>(sizeof line))
         n += snprintf(line + n, sizeof line - n, "; waited %.2f ms/frame", s.waitSeconds * 1000.0 / frames);
     if (g_present && n > 0 && n < static_cast<int>(sizeof line))
-        snprintf(line + n, sizeof line - n, "; paced: waited for the host %.2f ms/frame%s",
-                 s.paceSeconds * 1000.0 / frames, g_pacing ? "" : " (pacing off)");
+        n += snprintf(line + n, sizeof line - n, "; paced: waited for the host %.2f ms/frame%s",
+                      s.paceSeconds * 1000.0 / frames, g_pacing ? "" : " (pacing off)");
+    if (s.answers && n > 0 && n < static_cast<int>(sizeof line))
+        snprintf(line + n, sizeof line - n, "; the host's answers: %.1f/frame, waited %.2f ms/frame", s.answers / frames,
+                 s.answerSeconds * 1000.0 / frames);
     g_rInterval = {};
     return line;
 }

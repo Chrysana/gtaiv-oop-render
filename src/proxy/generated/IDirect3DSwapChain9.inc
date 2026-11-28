@@ -86,7 +86,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* pDestSurface) override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); const HRESULT r_ = real_->GetFrontBufferData(proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DSwapChain9::GetFrontBufferData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetFrontBufferData(proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     static void capture_GetBackBuffer(uint32_t h_, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {

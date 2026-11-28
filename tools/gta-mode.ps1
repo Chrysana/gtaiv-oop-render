@@ -12,6 +12,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Interop stub   # DXVK's interop query gets the proxy's own object, as out of process (1c)
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost   # milestone 3: RenderHost.exe mirrors the game live (-HostArgs "--show")
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present   # step 3a: what you see is the render host's frame
+.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws   # step 3b: only the host draws
 .\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
 .\tools\gta-mode.ps1             # show the current state
 
@@ -30,7 +31,8 @@ default, not the game folder.
 dxvk-3.1.1\x64\d3d9.dll) into renderhost\ and sets Host=mirror (and
 HostArgs=). -Present makes that Host=present: the host presents into the
 game's window and the game's DXVK renders to a hidden one (-FramesAhead sets
-HostFramesAhead=, default 2). -HostReplies wait|off sets HostReplies=
+HostFramesAhead=, default 2; -NoGameDraws sets GameDraws=0, so the game's
+own DXVK stops drawing). -HostReplies wait|off sets HostReplies=
 (default check: the host's replies are checked as they come in). The folder
 stays after -Normal, where nothing loads it.
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
@@ -55,6 +57,7 @@ param(
     [switch]$Present,     # step 3a: the host presents into the game's window (needs -RenderHost)
     [ValidateRange(1, 8)]
     [int]$FramesAhead = 2,  # -Present: how far the game may run ahead of the host's Present
+    [switch]$NoGameDraws,   # -Present: step 3b, the game's own DXVK stops drawing (GameDraws=0)
     [ValidateSet("check", "wait", "off")]
     [string]$HostReplies = "check",  # the host's replies: checked as they come, waited for, or none
     [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
@@ -141,8 +144,9 @@ function Show-State {
         if ($h) {
             $r = Get-ProxySetting "HostReplies"
             $f = Get-ProxySetting "HostFramesAhead"
+            $nd = if ((Get-ProxySetting "GameDraws") -eq "0") { ", the game's DXVK not drawing" } else { "" }
             $ahead = if ($h -eq "present") { ", frames ahead: $(if ($f) { $f } else { 2 })" } else { "" }
-            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead)"
+            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead$nd)"
         }
         $i = Get-ProxySetting "Interop"
         if ($i) { "DXVK interop:  $i" }
@@ -163,6 +167,7 @@ if ($RenderHost -and $Capture) { throw "Pick one: -RenderHost or -Capture (both 
 if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
 if ($Present -and -not $RenderHost) { throw "-Present goes with -RenderHost" }
 if ($PSBoundParameters.ContainsKey("FramesAhead") -and -not $Present) { throw "-FramesAhead goes with -Present" }
+if ($NoGameDraws -and -not $Present) { throw "-NoGameDraws goes with -Present" }
 if ($PSBoundParameters.ContainsKey("HostReplies") -and -not $RenderHost) { throw "-HostReplies goes with -RenderHost" }
 if ($RenderHost) {
     if (-not (Test-Path $builtHost)) { throw "No RenderHost.exe at $builtHost; build the x64 preset first." }
@@ -222,13 +227,15 @@ elseif ($Dev) {
         Set-ProxySetting "HostArgs" $(if ($HostArgs) { $HostArgs } else { $null })
         Set-ProxySetting "HostReplies" $(if ($HostReplies -ne "check") { $HostReplies } else { $null })
         Set-ProxySetting "HostFramesAhead" $(if ($Present -and $FramesAhead -ne 2) { $FramesAhead } else { $null })
-        $ahead = if ($Present) { ", frames ahead: $FramesAhead" } else { "" }
+        Set-ProxySetting "GameDraws" $(if ($NoGameDraws) { "0" } else { $null })
+        $ahead = if ($Present) { ", frames ahead: $FramesAhead$(if ($NoGameDraws) { ", the game's DXVK not drawing" })" } else { "" }
         "render host: $hostMode, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies$ahead"
     } else {
         Set-ProxySetting "Host" $null
         Set-ProxySetting "HostArgs" $null
         Set-ProxySetting "HostReplies" $null
         Set-ProxySetting "HostFramesAhead" $null
+        Set-ProxySetting "GameDraws" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null
