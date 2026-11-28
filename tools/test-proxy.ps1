@@ -32,6 +32,13 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 DXVK skips draws and clears, the host draws, and query
                 GetData gets the host's answer. At the end a read-back
                 (GetRenderTargetData) must turn drawing back on
+  host-present-fullscreen
+                host-present-nodraw, with proxytest asking for fullscreen
+                at 30 Hz (as the game without FusionFix asks for
+                fullscreen): its window must become borderless over its
+                monitor (for 2 s it covers that screen), the host must keep
+                to 30 frames/s, and the window gets its style back when the
+                device goes
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -47,7 +54,7 @@ GTAIV.exe is running.
 #>
 param(
     [string[]]$Modes = @("passthrough", "loopback", "verify", "capture", "host", "host-wait", "host-present",
-                         "host-present-fallback", "host-present-nodraw"),
+                         "host-present-fallback", "host-present-nodraw", "host-present-fullscreen"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -101,7 +108,8 @@ foreach ($mode in $Modes) {
     $isHost = $mode -like "host*"
     $isPresent = $mode -like "host-present*"
     $isFallback = $mode -eq "host-present-fallback"
-    $isNoDraw = $mode -eq "host-present-nodraw"
+    $isFullscreen = $mode -eq "host-present-fullscreen"
+    $isNoDraw = $mode -eq "host-present-nodraw" -or $isFullscreen
     if ($isHost -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
@@ -112,6 +120,7 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"$(if ($isFallback) { ' --quit-after 30' })" } else { $null }
     $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
     $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw) { "0" } else { $null }
+    $env:D3D9PROXY_TEST_FULLSCREEN = if ($isFullscreen) { "30" } else { $null }
     # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
     # built in (its GTAIV.exe profile): the IDirect3D9 answers must agree.
     $env:DXVK_CONFIG_FILE = if ($isHost) { Join-Path (Split-Path -Parent $hostExe) "dxvk.conf" } else { $null }
@@ -201,6 +210,12 @@ foreach ($mode in $Modes) {
         if ($isPresent -and -not ($hl | Select-String "CreateDevice: .*, on the game's window")) {
             "FAIL  render host: its device isn't on proxytest's window"; $failures++
         }
+        if ($isFullscreen) {
+            if (-not ($log | Select-String "present: the game asked for fullscreen .*borderless")) { "FAIL  fullscreen: the proxy didn't go borderless"; $failures++ }
+            if (-not ($hl | Select-String "frame rate: kept to 30 Hz")) { "FAIL  fullscreen: the host didn't keep to 30 Hz"; $failures++ }
+            $limit = 30 * $Seconds * 1.25 + 5
+            if ($rendered -gt $limit -or $rendered -lt 30 * $Seconds * 0.5) { "FAIL  fullscreen: $rendered frames in $Seconds s, not about 30/s"; $failures++ }
+        }
     }
 
     if ($mode -eq "capture") {
@@ -224,7 +239,7 @@ foreach ($mode in $Modes) {
     Remove-Item Env:D3D9PROXY_MODE, Env:D3D9PROXY_VERIFY -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
-    Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE, Env:D3D9PROXY_TEST_FULLSCREEN -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

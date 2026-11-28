@@ -31,6 +31,8 @@ Last updated: 2026-11-28. For the plan and the detailed findings, see
 | 3: the host's DXVK config (`src/host/dxvk.conf`) | **Tested in game** (run 13, 2026-11-28): the game's DXVK profile (3 of its 4 settings) for `RenderHost.exe`; its DXVK applies them, and `test-proxy.ps1` checks that. Plus `tools\gpu-log.ps1`: GPU and CPU use per process during a run |
 | **Milestone 3** | **Complete** (2026-11-28): every frame on screen is drawn by `RenderHost.exe` (x64 DXVK); the game's DXVK draws nothing and uses ~0.5% of the GPU |
 | 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Tested in game** (run 14, 2026-11-28): **4,032 answers, 0 differ**. The host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. One fix found on the bench: the driver DLL's name is per bitness |
+| 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
+| Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
@@ -390,6 +392,27 @@ Still going to the game's DXVK every frame: texture `LockRect`/`UnlockRect`
 (1–22 a frame), managed buffer locks (~3), `Present`, swap-chain
 `GetBackBuffer` and query `GetData` (1 each); at startup also the device's
 `GetDeviceCaps`, `GetDisplayMode` and `GetCreationParameters`, and the creates.
+
+## Next: the test package on an Nvidia PC
+
+`.\tools\make-test-package.ps1` makes `build\package\GTAIV-render-test-<commit>.zip`;
+the tester runs `RUN-TEST.bat` and sends back the results .zip. It's the
+plain Steam game there, so it's also the first run of: the proxy loaded as
+`d3d9.dll` by the game itself, the game without FusionFix's changes, and
+fullscreen shown borderless. What to look for in the results:
+- the same as run 14 in `D3D9Proxy.log` and `RenderHost.log` (IDirect3D9
+  answers, reply mismatches, host errors), now on Nvidia's driver, with
+  DXVK's `hideNvidiaGpu` in effect on both sides;
+- `present: the game asked for fullscreen ...` and the host's `frame rate:
+  kept to N Hz`;
+- `1-baseline-monitor.txt` against `2-render-host-monitor.txt`: native D3D9
+  with Nvidia's driver against DXVK and Nvidia's Vulkan driver in the game
+  (the proxy's DXVK is still loaded until step 4 is done), for the vanilla
+  measurement in ROADMAP's distribution section;
+- `crash-events.txt` and the tester's `notes.txt`.
+
+Optional first, on this PC: the same mode with the game set to fullscreen
+instead of FusionFix's borderless, to see the borderless path once in game.
 
 ## Next work (no game needed)
 

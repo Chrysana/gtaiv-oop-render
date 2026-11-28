@@ -630,7 +630,13 @@ the main menu renders.
        (`host-present-nodraw`): the window shows the host's frames, the
        event query gets the host's answers, and the read-back at the end
        turns drawing back on.
-     - **Present borderless, whatever the game asks for.** The host owns
+     - **Present borderless, whatever the game asks for.** (Built
+       2026-11-28 for the test package, since the game without FusionFix
+       asks for fullscreen: the proxy makes the game's window a borderless
+       popup over its monitor, the host's DXVK scales the frame to it, and
+       the host keeps presents to the refresh rate the game asked for.
+       `test-proxy.ps1`'s `host-present-fullscreen` mode checks all three.
+       Not yet tested in game.) The host owns
        the swapchain, so it can show the game's "fullscreen" as a
        borderless window at the desktop's mode (the replay already forces
        windowed). The game still gets the device-lost/Reset cycle it

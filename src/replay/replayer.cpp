@@ -32,6 +32,16 @@ std::vector<IUnknown*> g_objects;          // handle -> object; one reference he
 
 Outcome g_last;  // the last record's
 
+// The refresh rate a device asked for in fullscreen (0: windowed, or no
+// rate), per device. The replay is always windowed, so with limitRate() on
+// (the render host) presents keep to that rate, as exclusive fullscreen would.
+bool g_limitRate = false;
+UINT g_lastRequestedHz = 0;  // the present parameters read last
+std::map<IUnknown*, UINT> g_requestedHz;
+UINT g_limitingHz = 0;       // the rate the last present kept to (for logging changes)
+LONG64 g_nextPresent = 0;    // QueryPerformanceCounter time the next present may go at
+double g_rateWaitSeconds = 0;  // spent waiting for present slots
+
 std::map<std::string, unsigned> g_failedByOp;
 std::map<std::string, unsigned> g_deferredExpected, g_deferredActual;  // per op name
 std::map<std::string, unsigned long long> g_opCounts;
@@ -118,6 +128,7 @@ public:
             if (game && IsWindow(game)) window = game;
         }
         g_presentWindow = window;
+        g_lastRequestedHz = words[8] ? 0 : words[12];  // Windowed, FullScreen_RefreshRateInHz
         proxy::lb::unpackPresentParams(words, window, out);
         out->Windowed = TRUE;
         out->FullScreen_RefreshRateInHz = 0;
@@ -252,6 +263,7 @@ void destroy(uint32_t handle)
     }
     g_devices.erase(std::remove(g_devices.begin(), g_devices.end(), reinterpret_cast<IDirect3DDevice9*>(o)),
                     g_devices.end());
+    g_requestedHz.erase(o);
     o->Release();
     setObject(handle, nullptr);
 }
@@ -562,6 +574,70 @@ void uploadBox(uint32_t handle, Reader& r)
     if (FAILED(hr)) uploadFailed("LockBox", hr);
 }
 
+// ---- the frame rate a fullscreen device asked for --------------------------------------------------
+
+// The device a present record presents for, if it's bound.
+IUnknown* presentingDevice(Op op, uint32_t handle)
+{
+    IUnknown* o = lookup(handle);
+    if (!o || op == Op::Cap_IDirect3DDevice9_Present) return o;
+    IDirect3DDevice9* dev = nullptr;
+    reinterpret_cast<IDirect3DSwapChain9*>(o)->GetDevice(&dev);
+    if (dev) dev->Release();  // the handle table holds it
+    return dev;
+}
+
+// Waits until the next present slot at `hz` (a high-resolution timer, then a short spin).
+void waitForSlot(UINT hz)
+{
+    static const LONG64 perSecond = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart;
+    }();
+    static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                 TIMER_ALL_ACCESS);
+    const LONG64 period = perSecond / hz;
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    const LONG64 start = t.QuadPart;
+    if (!g_nextPresent || t.QuadPart - g_nextPresent > period) g_nextPresent = t.QuadPart;  // first, or a frame late
+    for (;;) {
+        QueryPerformanceCounter(&t);
+        const LONG64 left = g_nextPresent - t.QuadPart;
+        if (left <= 0) break;
+        const double ms = static_cast<double>(left) * 1000.0 / static_cast<double>(perSecond);
+        if (ms > 1.0) {
+            LARGE_INTEGER due;
+            due.QuadPart = -static_cast<LONGLONG>((ms - 0.5) * 10000.0);  // 100 ns units, relative
+            if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+            else Sleep(1);
+        } else {
+            YieldProcessor();
+        }
+    }
+    g_nextPresent += period;
+    g_rateWaitSeconds += static_cast<double>(t.QuadPart - start) / static_cast<double>(perSecond);
+}
+
+void beforePresent(Op op, uint32_t handle)
+{
+    if (!g_limitRate) return;
+    IUnknown* dev = presentingDevice(op, handle);
+    const auto it = dev ? g_requestedHz.find(dev) : g_requestedHz.end();
+    const UINT hz = it != g_requestedHz.end() ? it->second : 0;
+    if (hz != g_limitingHz) {
+        g_limitingHz = hz;
+        if (hz)
+            std::printf("frame rate: kept to %u Hz (the game asked for fullscreen at %u Hz; this is windowed)\n", hz,
+                        hz);
+        else
+            std::printf("frame rate: not limited (the game's device is windowed, or asked for no rate)\n");
+        std::fflush(stdout);
+    }
+    if (hz) waitForSlot(hz);
+}
+
 // ---- the record switch ---------------------------------------------------------------------------
 
 void executeOp(Op op, uint32_t handle, Reader& r)
@@ -718,11 +794,19 @@ void execute(const uint8_t* p, uint32_t total)
     g_last.hr = D3D_OK;
     g_last.dataBytes = 0;
     const unsigned long long notRun = g_err.stale + g_err.malformed;
+    if (isPresent(op)) beforePresent(op, handle);
     executeOp(op, handle, r);
     if (g_err.stale + g_err.malformed != notRun) g_last.ran = false;
+    // The rate a device asked for: from its CreateDevice and every Reset.
+    if ((op == Op::Cap_CreateDevice || op == Op::Cap_IDirect3DDevice9_Reset) && g_last.ran && SUCCEEDED(g_last.hr))
+        if (IUnknown* dev = lookup(handle)) g_requestedHz[dev] = g_lastRequestedHz;
 }
 
 const Outcome& lastOutcome() { return g_last; }
+
+void limitRate(bool on) { g_limitRate = on; }
+
+double rateWaitSeconds() { return g_rateWaitSeconds; }
 
 bool isPresent(Op op) { return op == Op::Cap_IDirect3DDevice9_Present || op == Op::Cap_IDirect3DSwapChain9_Present; }
 

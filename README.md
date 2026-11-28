@@ -398,6 +398,34 @@ percentile and max of each column. It opens no window, so it can run while
 playing. Steam's in-game counter shows the system totals; this splits them
 between the game and the host.
 
+**Fullscreen without exclusive mode.** With `Host=present`, when the game
+asks for fullscreen (the game without FusionFix's borderless option does),
+the proxy makes the game's window a borderless popup over its monitor, as
+D3D9 would for exclusive fullscreen but with no mode change, and the host's
+DXVK scales the frame to it. The host keeps presents to the refresh rate the
+game asked for (`frame rate: kept to N Hz` in `RenderHost.log`), since a
+windowed swap chain would otherwise run at the monitor's own rate. Going
+windowed, or the device going away, gives the window its own style back.
+
+## Test package for other PCs
+
+`.\tools\make-test-package.ps1` builds `build\package\GTAIV-render-test-<commit>.zip`
+for someone to run on their own PC with the plain Steam game (no FusionFix
+or SISCO): the proxy as `d3d9.dll` (the game loads it itself), DXVK 3.1.1 x86
+as `dxvk_d3d9.dll`, a `D3D9Proxy.ini` for `Host=present` with
+`GameDraws=0`, `renderhost\` (RenderHost.exe, DXVK x64, `dxvk.conf`) and
+AddrSpaceMon. The tester double-clicks `RUN-TEST.bat`, which runs a baseline
+session (the game as it is) and a render-host session with AddrSpaceMon
+watching both, then puts the game folder back and leaves a results .zip on
+their Desktop: the proxy's, the host's and DXVK's logs, the memory readings,
+the game's settings file, crash and hang events, a system summary and their
+notes. What the tester reads is `tools\test-package\README.txt`.
+
+Before zipping, the script self-tests the package's own files laid out as a
+game folder (proxytest asking for fullscreen at 60 Hz), and keeps the
+binaries and PDBs in `build\package\symbols-<commit>\` for crash dumps.
+proxytest's window covers the screen for a few seconds there.
+
 ## Cross-process window prototype
 
 `WinTestOwner.exe` (x86 build) stands in for the game: a window that never

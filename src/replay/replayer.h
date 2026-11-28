@@ -44,6 +44,12 @@ struct Outcome {
     uint8_t data[proxy::lb::kMaxReplyData] = {};
 };
 const Outcome& lastOutcome();
+
+// The render host: a device that asked for fullscreen at some refresh rate
+// presents at most at that rate (the replay is windowed, so the monitor's
+// own rate would apply otherwise). Off by default (replay.exe runs flat out).
+void limitRate(bool on);
+double rateWaitSeconds();  // time spent keeping to those rates, so far
 // The record at p asks for a reply.
 inline bool wantsReply(const uint8_t* p)
 {

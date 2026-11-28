@@ -238,6 +238,13 @@ public:
     HWND presentWindow(HWND override);
     // From CreateDevice: the real device is on `hidden`; `game` is what the game asked for.
     void setOffscreen(HWND hidden, HWND gameWindow, const D3DPRESENT_PARAMETERS& game);
+    // Present borderless, whatever the game asks for (ROADMAP, step 3): when
+    // the game asks for fullscreen, its window becomes a borderless popup
+    // covering its monitor, as D3D9 would make it for exclusive fullscreen
+    // (but with no mode change; the host's DXVK scales the frame to the
+    // window). Back to windowed, or the device going, puts the window's style
+    // and place back.
+    void showBorderless(bool fullscreen);
 
 #include "generated/IDirect3DDevice9.inc"
 
@@ -259,6 +266,9 @@ private:
     HWND gameWindow_ = nullptr;  // the game's device window
     D3DPRESENT_PARAMETERS gamePP_{};
     bool fellBack_ = false;      // the host went away: presenting to the game's window
+    bool borderless_ = false;    // the game's window is ours to put back:
+    LONG_PTR savedStyle_ = 0, savedExStyle_ = 0;
+    RECT savedRect_{};
 
     // Per-frame statistics, touched only from Present (the render thread).
     double reportSeconds_ = 10;  // D3D9Proxy.ini [Proxy] ReportSeconds

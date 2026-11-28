@@ -289,7 +289,10 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     if (SUCCEEDED(hr) && device) {
         auto* wrapped = new Device9Proxy(device, this);
         *out = wrapped;
-        if (hidden) wrapped->setOffscreen(hidden, gameWindow, *pp);
+        if (hidden) {
+            wrapped->setOffscreen(hidden, gameWindow, *pp);
+            wrapped->showBorderless(!pp->Windowed);
+        }
         if (lb::g_enabled) {
             lb::lock();
             cap::startDevice(wrapped->handle(), adapter, type, flags, hidden ? &recorded : pp);
@@ -348,6 +351,7 @@ Device9Proxy::~Device9Proxy()
     }
     lb::freeHandle(handle_);
     parent_->Release();
+    showBorderless(false);  // as DXVK leaves fullscreen when its swap chain goes
     // The real device is gone. DestroyWindow works only on the thread that
     // made the window; from any other, the window closes itself.
     if (hidden_ && !DestroyWindow(hidden_)) PostMessageW(hidden_, WM_CLOSE, 0, 0);
@@ -358,6 +362,45 @@ void Device9Proxy::setOffscreen(HWND hidden, HWND gameWindow, const D3DPRESENT_P
     hidden_ = hidden;
     gameWindow_ = gameWindow;
     gamePP_ = game;
+}
+
+void Device9Proxy::showBorderless(bool fullscreen)
+{
+    HWND w = gameWindow_;
+    if (!w || !IsWindow(w)) return;
+    if (fullscreen) {
+        HMONITOR mon = MonitorFromWindow(w, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        if (!GetMonitorInfoW(mon, &mi)) return;
+        const RECT& m = mi.rcMonitor;
+        if (!borderless_) {
+            savedStyle_ = GetWindowLongPtrW(w, GWL_STYLE);
+            savedExStyle_ = GetWindowLongPtrW(w, GWL_EXSTYLE);
+            GetWindowRect(w, &savedRect_);
+            borderless_ = true;
+            log("present: the game asked for fullscreen (%ux%u at %u Hz): its window becomes borderless over its "
+                "monitor (%ldx%ld at %ld,%ld), and the render host shows the frame there without a mode change",
+                gamePP_.BackBufferWidth, gamePP_.BackBufferHeight, gamePP_.FullScreen_RefreshRateInHz,
+                m.right - m.left, m.bottom - m.top, m.left, m.top);
+        }
+        // What D3D9 does for exclusive fullscreen: a popup, no frame, over the whole monitor.
+        const LONG_PTR style = (savedStyle_ & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME | WS_BORDER)) | WS_POPUP;
+        const LONG_PTR exStyle =
+            savedExStyle_ & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+        SetWindowLongPtrW(w, GWL_STYLE, style);
+        SetWindowLongPtrW(w, GWL_EXSTYLE, exStyle);
+        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top,
+                     SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    } else if (borderless_) {
+        borderless_ = false;
+        SetWindowLongPtrW(w, GWL_STYLE, savedStyle_);
+        SetWindowLongPtrW(w, GWL_EXSTYLE, savedExStyle_);
+        SetWindowPos(w, nullptr, savedRect_.left, savedRect_.top, savedRect_.right - savedRect_.left,
+                     savedRect_.bottom - savedRect_.top,
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        log("present: the game's window has its own style and place back");
+    }
 }
 
 HWND Device9Proxy::presentWindow(HWND override)
@@ -441,6 +484,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
         copyFilledIn(realPP, pp);
         copyFilledIn(realPP, &recorded);
         gamePP_ = *pp;
+        showBorderless(!pp->Windowed);
     }
     if (SUCCEEDED(hr)) findAutoDepthStencil();
     if (cap::g_on && sync.active()) capture_Reset(handle_, use != pp ? &recorded : pp, static_cast<uint32_t>(hr));

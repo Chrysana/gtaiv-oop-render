@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <string>
 
 static int g_failures = 0;
 #define CHECK(cond, what)                                                       \
@@ -59,6 +60,20 @@ struct Vertex {
 };
 static const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
 
+// A proxy setting as the proxy reads it: the environment variable, else
+// D3D9Proxy.ini [Proxy] next to the proxy DLL.
+static std::wstring proxySetting(const wchar_t* dll, const wchar_t* env, const wchar_t* key)
+{
+    wchar_t v[64] = L"";
+    if (GetEnvironmentVariableW(env, v, _countof(v))) return v;
+    wchar_t full[MAX_PATH * 2] = L"";
+    GetFullPathNameW(dll, _countof(full), full, nullptr);
+    std::wstring ini = full;
+    ini = ini.substr(0, ini.find_last_of(L"\\/") + 1) + L"D3D9Proxy.ini";
+    GetPrivateProfileStringW(L"Proxy", key, L"", v, _countof(v), ini.c_str());
+    return v;
+}
+
 template <class T>
 static void release(T*& p)
 {
@@ -73,14 +88,18 @@ int wmain(int argc, wchar_t** argv)
         return 2;
     }
     const int seconds = argc > 2 ? _wtoi(argv[2]) : 3;
-    wchar_t mode[32] = L"";
-    GetEnvironmentVariableW(L"D3D9PROXY_MODE", mode, _countof(mode));
-    const bool loopback = _wcsicmp(mode, L"loopback") == 0;  // as the proxy decides it (without an ini)
+    // The proxy's settings, as the proxy decides them (environment, then its ini).
+    const bool loopback = _wcsicmp(proxySetting(argv[1], L"D3D9PROXY_MODE", L"Mode").c_str(), L"loopback") == 0;
     // No-draw (Host=present, GameDraws=0): the proxy's own DXVK doesn't draw, so
     // reading pixels back would find nothing; only the render host draws.
-    wchar_t draws[8] = L"";
-    GetEnvironmentVariableW(L"D3D9PROXY_GAME_DRAWS", draws, _countof(draws));
-    const bool noDraw = loopback && wcscmp(draws, L"0") == 0;
+    const bool noDraw = loopback && proxySetting(argv[1], L"D3D9PROXY_GAME_DRAWS", L"GameDraws") == L"0";
+    // D3D9PROXY_TEST_FULLSCREEN=<Hz>: ask for fullscreen at that rate, as the
+    // game without FusionFix does. Only with Host=present, where the proxy
+    // keeps the real device windowed: never a real mode change on the bench.
+    wchar_t fsHz[8] = L"";
+    GetEnvironmentVariableW(L"D3D9PROXY_TEST_FULLSCREEN", fsHz, _countof(fsHz));
+    const bool presenting = _wcsicmp(proxySetting(argv[1], L"D3D9PROXY_HOST", L"Host").c_str(), L"present") == 0;
+    const UINT fullscreenHz = loopback && presenting ? _wtoi(fsHz) : 0;
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
@@ -190,6 +209,12 @@ int wmain(int argc, wchar_t** argv)
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    if (fullscreenHz) {
+        pp.Windowed = FALSE;
+        pp.BackBufferWidth = 640;
+        pp.BackBufferHeight = 480;
+        pp.FullScreen_RefreshRateInHz = fullscreenHz;
+    }
     IDirect3DDevice9* dev = nullptr;
     // GTA IV's first try: a pure device without a vertex processing flag,
     // which fails. With the render host, the host tries it too.
@@ -201,6 +226,17 @@ int wmain(int argc, wchar_t** argv)
                            D3DCREATE_MULTITHREADED, &pp, &dev);
     CHECK(SUCCEEDED(hr), "CreateDevice");
     if (FAILED(hr)) return 1;
+    if (fullscreenHz) {
+        // Present borderless: the window covers its monitor, with no frame.
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &mi);
+        RECT wr{};
+        GetWindowRect(window, &wr);
+        const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+        CHECK((style & WS_POPUP) && !(style & WS_CAPTION) && EqualRect(&wr, &mi.rcMonitor),
+              "fullscreen asked for: the window is borderless over its monitor");
+    }
 
     // --- a short-lived second device, as GTA IV makes at startup (its own
     // IDirect3D9, software vertex processing), released right away. A capture
@@ -246,7 +282,7 @@ int wmain(int argc, wchar_t** argv)
         // With Host=present the real swap chain is on a hidden window: the
         // program still gets back the window and mode it asked for.
         D3DPRESENT_PARAMETERS got{};
-        CHECK(SUCCEEDED(sc1->GetPresentParameters(&got)) && got.hDeviceWindow == window && got.Windowed &&
+        CHECK(SUCCEEDED(sc1->GetPresentParameters(&got)) && got.hDeviceWindow == window && got.Windowed == pp.Windowed &&
                   got.PresentationInterval == pp.PresentationInterval && got.BackBufferWidth > 0,
               "SwapChain::GetPresentParameters: the window and mode asked for, the size filled in");
     }
@@ -937,6 +973,16 @@ int wmain(int argc, wchar_t** argv)
     const ULONG d3dLeft = d3d->Release();
     std::printf("final refcounts: device %lu, d3d %lu\n", deviceLeft, d3dLeft);
     CHECK(deviceLeft == 0 && d3dLeft == 0, "device and IDirect3D9 fully released");
+    if (fullscreenHz) {
+        // The device is gone: the window has its frame back (the proxy restores it asynchronously).
+        MSG msg;
+        for (int i = 0; i < 20 && (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) != WS_CAPTION; ++i) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(10);
+        }
+        CHECK((GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION,
+              "the device released: the window has its own style back");
+    }
     DestroyWindow(window);
     std::printf("%d failure(s)\n", g_failures);
     return g_failures;

@@ -2,3 +2,5 @@
 # so regenerated files stay byte-identical.
 * text=auto eol=lf
 *.svg text eol=lf
+# cmd.exe wants CRLF in batch files.
+*.bat text eol=crlf

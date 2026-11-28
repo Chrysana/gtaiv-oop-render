@@ -219,6 +219,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"RenderHost", L"GTA IV render host (mirror)", WS_OVERLAPPEDWINDOW,
                                   100, 100, 640, 480, nullptr, nullptr, wc.hInstance, nullptr);
     replay::setup(d3d, window, !show || present, present);
+    replay::limitRate(present);  // the game's fullscreen refresh rate, without exclusive mode
     rh->reader.store(static_cast<uint32_t>(ring::Reader::Ready), std::memory_order_release);
 
     // Read and replay.
@@ -248,6 +249,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 
         // Replay every complete record.
         const LONG64 b0 = now();
+        const double waited0 = replay::rateWaitSeconds();
         if (!headerSeen && buf.size() - start >= sizeof(proxy::lb::CaptureHeader)) {
             proxy::lb::CaptureHeader h{};
             std::memcpy(&h, buf.data() + start, sizeof h);
@@ -293,7 +295,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
                 }
             }
         }
-        const double spent = seconds(now() - b0);
+        const double spent = seconds(now() - b0) - (replay::rateWaitSeconds() - waited0);  // not the frame-rate waits
         busy += spent;
         reportBusy += spent;
         if (!ok) break;
