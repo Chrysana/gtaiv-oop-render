@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "note": "Edit this file, then run: python -I tools/gen_progress.py. Step states: done (works, tested in the game or against its data), built (works outside the game, not yet tested in it), todo. Each milestone's weight is its share of the whole project. A stat value of {milestones_done} is filled in by the script.",
   "credit": {
     "done": 1.0,
@@ -100,8 +100,8 @@
       "id": "3",
       "name": "Out-of-process render host",
       "weight": 25,
-      "works": "A 64-bit process can render into a 32-bit process's window (prototype). RenderHost.exe mirrors the game live from a shared-memory ring: 9 minutes, 0 errors, 60 fps.",
-      "next": "Test the host's replies in the game, then present into the game's window.",
+      "works": "A 64-bit process can render into a 32-bit process's window (prototype). RenderHost.exe mirrors the game live from a shared-memory ring at 60 fps with 0 errors, and answers the game's sync calls: 337,000 replies in game, 0 mismatches; waiting for them costs about 1 ms a frame.",
+      "next": "Present into the game's window, so the game's own DXVK stops rendering.",
       "steps": [
         {
           "name": "cross-process window prototype",
@@ -121,7 +121,7 @@
         },
         {
           "name": "round trips for the remaining sync calls",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "present to the game's window",

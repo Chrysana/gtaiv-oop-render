@@ -25,7 +25,7 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 1: the live mirror (`host.cpp`, `ring.h`, `src/host`) | **Tested in game** (run 7): `RenderHost.exe` mirrored 9 minutes of play live through x64 DXVK, 31,832 frames, **0 errors**, at 60 fps and 15–45% busy. Its dumped frames are the game's |
 | 3, step 2a: buffer locks without round trips (`staging.cpp`) | **Tested in game** (runs 8, 8b): sync calls per frame ~890 → median 8, a steady 60 fps, no ring waits, host 0 errors. The copies are write-watched, so only written pages travel. Run 8's heavy scene (whole-buffer locks, ~100 MB a frame before the fix) hasn't been replayed since the fix |
 | 3, step 2b (first part): `GetLevelDesc` and `GetFVF` on the game side | **Tested in game** (run 9, verify): 0 mismatches over 1.35 million cached answers checked against DXVK. The shadow no longer has to ask for `GetFVF` |
-| 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Built** (2026-11-27), not yet tested in game. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Outside the game (test-proxy `host`, `host-wait`): every reply back, 0 mismatches. When each call waits, the host answers `Present` in a median 0.15 ms (95%: 0.5 ms) |
+| 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Tested in game** (run 10, 2026-11-28): 146,337 replies, **0 mismatches**, host 0 errors over 23,228 frames. Run 10b (every call waits): 190,725 replies, 0 mismatches, waiting costs 0.3–1.3 ms a frame. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Round trips: median ≤ 0.3 ms, 95% under 2.5 ms in play, spikes of 150–180 ms when the host falls behind |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
@@ -196,32 +196,88 @@ DXVK. The shadow found no state unknown. In run 8b it asked DXVK for
 `GetFVF` once a frame, and now it's learned per declaration. The host had
 0 errors over 15,811 frames. No `GetLevelDesc` spike like run 8's came up.
 
-## Next: run 10 (the host's replies)
+## Run 10 (the host's replies): done, 2026-11-28
 
-`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost`, then play 5+ minutes
-(loading, driving, ideally one alt-tab). Play in FusionFix's borderless
-windowed mode: exclusive fullscreen hangs on alt-tab even without our files
-(open questions). Replies are checked as they come in; the game doesn't
-wait for them. What to look for in `D3D9Proxy.log`:
-- the `replies:` lines: 0 mismatches, 0 data mismatches, 0 not run. "Other
-  success codes" (a query done on one side only) and "device lost (game
-  only)" are expected.
-- the round trip: the median and 95th percentile, overall and for
-  `Present`, `GetData`, `GetBackBuffer` and the creates. That's what each
-  call would cost once the host answers for real (step 3).
-- that fps and ring waits stay as in runs 8b/9, now that the stream goes
-  out in 256 KB pieces.
-- the `host replies:` summary when the game quits.
+`-Dev -Loopback -RenderHost`, ~6.5 minutes. No alt-tab: the only `Reset`
+is the one at startup.
+- **Replies: 146,337 checked, 0 mismatches**, 0 data mismatches, 0 not
+  run, 0 device lost. 361 "other success codes" (a query done on one side
+  only), as expected. The host replayed 23,228 frames with 0 errors and
+  sent 146,700 replies.
+- **Round trips.** The game doesn't wait for replies here, so a round trip
+  includes however far the host is behind in the stream. Per 10 s
+  interval: median 0.01–0.27 ms, and the 95th percentile under 2.5 ms in
+  play (4.1 ms once). The first 20 s of loading had 13 and 434 ms.
+  `Present` medians were 0.12–0.49 ms and the creates' 0.02–0.36 ms. The
+  max was 150–183 ms in 10 intervals, mostly the ones where the game
+  waited for ring space: those are the moments the host falls behind.
+- **Sync calls:** 3–67 a frame in play (160 in the first 10 s): texture
+  `LockRect`/`UnlockRect`, non-dynamic buffer locks, creates, and once a
+  frame `Present`, `GetBackBuffer` and `GetData`.
+- **fps:** 59–60 in 33 of 39 intervals. 52.6 in the first, 58.3 and 58.4
+  twice, and 56.6, 52.0 and 57.9 at 12:10:22–42. The game didn't wait for the ring in those
+  three, so the slowdown was on the game's side (it wrote 10–13 MB a frame
+  into buffers then).
+- **Ring waits came back:** 9 waits, 0.79 s in all, 46–243 ms per
+  interval. 2 came in the first 10 s and 7 between 12:07:42 and 12:11:12.
+  Run 8b had none, but this stream was heavier: up to 8.5 GB per 10 s
+  (8b: 3.3 GB), because the game wrote up to 8–13 MB a frame into its
+  dynamic buffers. Locked and sent bytes are about the same, so those are
+  real writes, not the page rounding. For 70 s (12:06:32–12:07:42) every
+  frame was identical (965.7 locks, 8,192 KB), so most likely standing
+  still or a menu. The host was up to 72% busy. Still to do: a bigger ring
+  or a leaner encoding of the staged writes.
 
-Then, optionally, run 10b with `-HostReplies wait`: every call waits for
-its reply. Expect lower fps, since the game also waits for its own
-`Present` first. It shows what the round trips cost in a frame.
+## Run 10b (every call waits): done, 2026-11-28
+
+`-Dev -Loopback -RenderHost -HostReplies wait`, ~11 minutes. About 7 of
+them (12:17:19–12:24:19) were the same scene every frame, with ~30,180
+calls and 3 sync calls a frame, so most likely standing still or paused.
+- **Replies: 190,725, 0 mismatches**, 0 data mismatches, 0 not run (234
+  other success codes). Host: 0 errors over 39,339 frames, 28% busy.
+- **What waiting costs: 0.3–1.3 ms a frame** in play (4.4 ms in the first
+  10 s of loading). Most of it is `Present`, at a median of 0.11–0.76 ms.
+  The creates' medians were ≤ 0.14 ms, a few a frame. Two spikes, 139 and
+  154 ms (12:24:59 and 12:25:29), didn't take fps below 59.
+- **fps:** 59–60 in 62 of 65 intervals (45.2 while loading, 57.6 and 58.7
+  once each). **0 ring waits**: when each call waits, the host can't fall
+  behind.
+- **So optimistic creates aren't worth doing now.** The cost is `Present`,
+  and in this test the game also waits for its own DXVK's `Present` first.
+  Step 3 drops that.
+
+## DXVK 3.2 for the host: not yet (2026-11-28)
+
+3.2 (released 2026-11-26) has almost nothing for D3D9, and it **turns off
+`VK_EXT_descriptor_heap` on AMD's Windows driver** (dxvk #5837), which its
+release notes say "will considerably regress CPU-bound performance on
+RDNA3/4 GPUs". This PC has an RX 9070 XT (RDNA4). So the host stays on
+3.1.1 for now. While the game's DXVK still renders, that also keeps the
+reply checks like for like. From step 3 on, the host's DXVK no longer has
+to match the game's. Then compare 3.1.1 and the newest release by the
+host's busy time, and ship whichever is better (dxvk.conf can turn the
+descriptor heap back on, if #5837 doesn't bite us).
+
+## Weaker CPUs (open, 2026-11-28)
+
+Measured on a Ryzen 7 9800X3D only. The host is 28–72% busy on one thread
+at 60 fps, and most of that is DXVK work that leaves the game in step 3.
+The new costs are encoding in the game, the ring copy (up to ~1 GB/s) and
+decoding in the host. Risks on smaller CPUs: four cores shared by the
+game's threads and the host's, lower clocks, and the 9800X3D's 96 MB L3
+hiding memory traffic. Test before release, comparing against plain DXVK
+under the same limits: CPU affinity (4 cores, and 4 cores without SMT
+siblings) and the power plan's maximum processor state (e.g. 60%, which
+turns off boost).
+
+## Next: step 3 (the host presents)
+
+ROADMAP.md, milestone 3, step 3: the host presents borderless into the
+game's window, and the game's DXVK stops rendering.
 
 ## Next work (no game needed)
 
-1. Milestone 3, step 2b's rest: making the creates optimistic (ROADMAP.md,
-   order of work). Whether that's worth it depends on run 10's round
-   trips for the creates.
+1. ~~Optimistic creates~~: not worth it (run 10b).
 2. Step 3: the host presents into the game's window, borderless by default
    (ROADMAP.md, step 3), and the game's DXVK stops rendering. By then the
    game uses the host's replies instead of its own DXVK's answers.

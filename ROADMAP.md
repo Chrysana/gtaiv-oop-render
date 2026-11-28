@@ -559,6 +559,17 @@ the main menu renders.
          getting the whole frame at `Present`. `HostReplies=wait` makes
          each call wait for its reply, for measuring. It costs more than
          step 3 will, since the game has presented by then.
+       - **Tested in game** (run 10, 2026-11-28, ~6.5 min): 146,337
+         replies checked against the game's DXVK, 0 mismatches. The host
+         had 0 errors. Round trips while the game doesn't wait: median
+         ≤ 0.3 ms, 95% under 2.5 ms in play, but 150–183 ms spikes when
+         the host falls behind the stream. The game wrote up to 13 MB a
+         frame into dynamic buffers there, and briefly waited for ring
+         space 9 times (0.79 s in all).
+       - **Run 10b** (`HostReplies=wait`, ~11 min): 190,725 replies, 0
+         mismatches, 0 ring waits. Waiting costs 0.3–1.3 ms a frame, mostly
+         `Present`. The creates are ≤ 0.14 ms each, so optimistic creates
+         are dropped for now.
        - Not covered yet: read-back locks (`LockRect` with
          `D3DLOCK_READONLY` after `GetRenderTargetData`) and
          `TestCooperativeLevel`. The game side answers them until step 3
