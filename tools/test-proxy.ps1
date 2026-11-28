@@ -177,6 +177,12 @@ foreach ($mode in $Modes) {
                 if ($frames -ne 30) { "FAIL  render host replayed $frames frames, not the 30 of --quit-after"; $failures++ }
             } elseif ($frames -lt $rendered) { "FAIL  render host replayed $frames frames, proxytest rendered $rendered"; $failures++ }
         }
+        # The host's DXVK got the game's profile from dxvk.conf (DXVK logs its effective configuration).
+        $dxvkLog = Join-Path (Split-Path -Parent $hostExe) "RenderHost_d3d9.log"
+        if (-not ($hl | Select-String "DXVK config: .*dxvk\.conf")) { "FAIL  render host: no dxvk.conf"; $failures++ }
+        elseif (-not ((Test-Path $dxvkLog) -and (Select-String -Path $dxvkLog -Pattern "d3d9\.supportDFFormats = False" -Quiet))) {
+            "FAIL  render host: its DXVK didn't apply dxvk.conf ($dxvkLog)"; $failures++
+        }
         if ($isPresent -and -not ($hl | Select-String "CreateDevice: .*, on the game's window")) {
             "FAIL  render host: its device isn't on proxytest's window"; $failures++
         }

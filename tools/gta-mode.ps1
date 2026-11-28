@@ -222,6 +222,7 @@ elseif ($Dev) {
         New-Item -ItemType Directory -Force $hostDir | Out-Null
         Copy-Item $builtHost (Join-Path $hostDir "RenderHost.exe") -Force
         Copy-Item $HostDxvk (Join-Path $hostDir "d3d9.dll") -Force
+        Copy-Item (Join-Path $repo "src\host\dxvk.conf") (Join-Path $hostDir "dxvk.conf") -Force  # the game's DXVK profile
         $hostMode = if ($Present) { "present" } else { "mirror" }
         Set-ProxySetting "Host" $hostMode
         Set-ProxySetting "HostArgs" $(if ($HostArgs) { $HostArgs } else { $null })

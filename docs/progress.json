@@ -101,7 +101,7 @@
       "name": "Out-of-process render host",
       "weight": 25,
       "works": "RenderHost.exe, a 64-bit process, draws every frame the player sees, through x64 DXVK at 60 fps; the game's own DXVK draws nothing. The host answers the game's sync calls (0 mismatches) and paces the game.",
-      "next": "The host's own DXVK config (DXVK's GTAIV.exe profile doesn't reach RenderHost.exe).",
+      "next": "Test the host's DXVK config in game (built); then DXVK out of the game process (milestone 3's step 4, with milestone 4).",
       "steps": [
         {
           "name": "cross-process window prototype",
@@ -133,7 +133,7 @@
         },
         {
           "name": "DXVK profile and config in the host",
-          "state": "todo"
+          "state": "built"
         }
       ]
     },

@@ -449,12 +449,21 @@ the main menu renders.
     whole d3d9 set, so it could also be installed as `d3d9.dll` for setups
     without FusionFix.
   - **DXVK's built-in GTAIV.exe profile.** It's chosen by exe name, so the
-    host won't get it. It must ship a `dxvk.conf` (or set `DXVK_CONFIG`)
-    with the same settings. In 3.1.1 those are `d3d9.deviceLossOnFocusLoss
-    = True`, `d3d9.supportDFFormats = False`, `dxgi.maxDeviceMemory = 128`
-    and `d3d9.hideNvidiaGpu = True`. Check the profile again for whichever
-    version we bundle. Some of them change what IDirect3D9 reports to the
-    game, so they matter for the host's answers to adapter/caps queries.
+    host won't get it. In 3.1.1 and 3.2 (the same in both) it's
+    `d3d9.hideNvidiaGpu = True`, `dxgi.maxDeviceMemory = 128`,
+    `d3d9.supportDFFormats = False` and `d3d9.deviceLossOnFocusLoss = True`.
+    Some of them change what IDirect3D9 reports to the game, so they matter
+    for the host's answers to adapter/caps queries (step 4).
+    - [x] **Done (built 2026-11-28):** `src/host/dxvk.conf` carries the
+          first three. The build copies it next to `RenderHost.exe`, and so
+          does `gta-mode.ps1 -RenderHost`. The host sets `DXVK_CONFIG_FILE`
+          to it before loading DXVK (an existing `DXVK_CONFIG_FILE` wins),
+          so it doesn't depend on the working folder. Its DXVK logs `Found
+          config file` and the three settings, and `test-proxy.ps1` checks
+          that in every host mode. `deviceLossOnFocusLoss` is left out: the
+          host is always windowed with its own hidden focus window, and
+          losing the device on alt-tab is the game side's to report. Check
+          the profile again whenever the bundled DXVK changes.
   - FusionFix's plugin and SISCO look for `vulkan.dll` and `vulkan-1.dll`
     to detect DXVK. SISCO says it needs DXVK (its interop interface) and is
     tested on 3.x. Out of process, `vulkan-1.dll` won't be in the game

@@ -182,6 +182,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         ++reportReplies;
     };
 
+    // DXVK's settings: the game's DXVK profile doesn't reach this exe (DXVK
+    // picks profiles by exe name), so dxvk.conf next to it carries it over.
+    // An explicit DXVK_CONFIG_FILE wins.
+    wchar_t confEnv[MAX_PATH * 2] = L"";
+    if (GetEnvironmentVariableW(L"DXVK_CONFIG_FILE", confEnv, _countof(confEnv))) {
+        log("DXVK config: %ls (DXVK_CONFIG_FILE)", confEnv);
+    } else {
+        const std::wstring conf = exeDir() + L"dxvk.conf";
+        if (GetFileAttributesW(conf.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            SetEnvironmentVariableW(L"DXVK_CONFIG_FILE", conf.c_str());
+            log("DXVK config: %ls", conf.c_str());
+        } else {
+            log("DXVK config: none (no dxvk.conf next to the host): DXVK runs without the game's profile");
+        }
+    }
+
     // D3D9 (x64 DXVK) and a window.
     d3d9Path = besideExe(d3d9Path);
     HMODULE d3d9 = LoadLibraryW(d3d9Path.c_str());
