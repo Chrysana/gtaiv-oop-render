@@ -6,6 +6,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "proxy.h"
@@ -76,6 +77,7 @@ struct Pending {
     HRESULT game;
     std::vector<uint8_t> data;  // the game's output, if any
     LONG64 sent;
+    std::string note;  // logged with both answers
 };
 std::deque<Pending> g_pending;
 uint32_t g_nextSeq = 1;
@@ -111,6 +113,17 @@ struct ReplyStats {
 ReplyStats g_rInterval, g_rTotal;
 constexpr size_t kMaxTotalSamples = 4u << 20;
 unsigned g_logged = 0;  // mismatch lines logged so far
+std::set<std::string> g_notes;  // note lines logged so far: each one once
+constexpr size_t kMaxNotes = 100;
+
+// IDirect3D9's answers (and CreateDevice's), per op: given by the host, and differing from the game's.
+struct Direct3DTally {
+    unsigned answers = 0, differ = 0;
+};
+std::map<lb::Op, Direct3DTally> g_d3dTally;
+unsigned g_d3dReported = 0;  // answers in the last direct3DStats(true) line
+
+bool isDirect3DOp(lb::Op op) { return lb::isDirect3D9Query(op) || op == lb::Op::Cap_CreateDevice; }
 
 const char* shortName(lb::Op op)
 {
@@ -179,7 +192,7 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
             bothStats([](ReplyStats& s) { ++s.dataMismatches; });
             what = "the output differs";
         }
-    } else if (SUCCEEDED(host) && SUCCEEDED(game)) {
+    } else if (SUCCEEDED(host) && SUCCEEDED(game) && !isDirect3DOp(p.op)) {
         bothStats([](ReplyStats& s) { ++s.otherSuccess; });  // e.g. a query done on one side only: timing
     } else if (SUCCEEDED(host) && (game == D3DERR_DEVICELOST || game == D3DERR_DEVICENOTRESET)) {
         bothStats([](ReplyStats& s) { ++s.deviceLost; });  // the host is windowed: it doesn't lose its device
@@ -187,14 +200,31 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
         bothStats([](ReplyStats& s) { ++s.mismatches; });
         what = "the result differs";
     }
+    if (isDirect3DOp(p.op)) {
+        Direct3DTally& t = g_d3dTally[p.op];
+        ++t.answers;
+        if (what) ++t.differ;
+    }
     if (what && g_logged < 20) {
         ++g_logged;
+        // The first 4 bytes that differ (word-aligned), or the first 4 if none do.
+        size_t at = 0;
+        const size_t both = std::min<size_t>(n, p.data.size());
+        while (at < both && data[at] == p.data[at]) ++at;
+        if (at == both) at = 0;
+        at &= ~size_t{3};
         uint32_t g0 = 0, h0 = 0;
-        if (!p.data.empty()) std::memcpy(&g0, p.data.data(), std::min<size_t>(4, p.data.size()));
-        if (n) std::memcpy(&h0, data, std::min<size_t>(4, n));
-        log("host reply %u: %s: %s (game 0x%08lX, host 0x%08lX; output %08X vs %08X)%s", r.seq, shortName(p.op), what,
-            static_cast<unsigned long>(game), static_cast<unsigned long>(host), g0, h0,
-            g_logged == 20 ? " (no more of these are logged)" : "");
+        if (at < p.data.size()) std::memcpy(&g0, p.data.data() + at, std::min<size_t>(4, p.data.size() - at));
+        if (at < n) std::memcpy(&h0, data + at, std::min<size_t>(4, n - at));
+        log("host reply %u: %s%s%s: %s (game 0x%08lX, host 0x%08lX; output at byte %zu: %08X vs %08X)%s", r.seq,
+            shortName(p.op), p.note.empty() ? "" : " ", p.note.c_str(), what, static_cast<unsigned long>(game),
+            static_cast<unsigned long>(host), at, g0, h0, g_logged == 20 ? " (no more of these are logged)" : "");
+    } else if (!what && !p.note.empty() && g_notes.size() < kMaxNotes) {
+        char line[384];
+        snprintf(line, sizeof line, "host answer: %s %s: 0x%08lX, the same as the game's", shortName(p.op),
+                 p.note.c_str(), static_cast<unsigned long>(host));
+        if (g_notes.insert(line).second)
+            log("%s%s", line, g_notes.size() == kMaxNotes ? " (no more of these are logged)" : "");
     }
 }
 
@@ -428,7 +458,7 @@ bool replies() { return g_streaming && g_checking; }
 
 long long sendTime() { return now(); }
 
-void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt)
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note)
 {
     if (!replies()) return;
     if (g_pending.size() >= kMaxPending) {
@@ -441,7 +471,7 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
         g_wantNext = false;
         g_wanted = seq;
     }
-    Pending p{seq, op, game, {}, sentAt};
+    Pending p{seq, op, game, {}, sentAt, note ? note : ""};
     if (data && n) p.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
     g_pending.push_back(std::move(p));
     if (isPresentOp(op)) ++g_presentsOut;
@@ -452,7 +482,8 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
 
     // Wait mode: until this one's back.
     const LONG64 t0 = now();
-    const ULONGLONG wait = seq == 1 ? kFirstReplyWaitLimitMs : kReplyWaitLimitMs;
+    // The first reply waits for the host to start, a CreateDevice for its device.
+    const ULONGLONG wait = seq == 1 || op == lb::Op::Cap_CreateDevice ? kFirstReplyWaitLimitMs : kReplyWaitLimitMs;
     const ULONGLONG limit = GetTickCount64() + wait;
     while (g_checking && !g_pending.empty() && g_pending.front().seq <= seq) {
         if (hostGone()) break;
@@ -520,13 +551,39 @@ void close()
             g_rTotal.ms.empty() ? 0.0f : *std::max_element(g_rTotal.ms.begin(), g_rTotal.ms.end()),
             g_rTotal.mismatches, g_rTotal.dataMismatches, g_rTotal.notRun, g_rTotal.otherSuccess,
             g_rTotal.deviceLost, g_rTotal.waitSeconds, g_rTotal.paceSeconds);
+        if (g_rTotal.answers)
+            log("host replies: the host's answers: %llu used instead of the game's, waited %.2f s for them", g_rTotal.answers,
+                g_rTotal.answerSeconds);
     }
+    if (const std::string d = direct3DStats(false); !d.empty()) log("host replies: %s", d.c_str());
     g_checking = false;
     g_streaming = false;
     g_ring->writerClosed.store(1, std::memory_order_release);
     SetEvent(g_dataEvent);
     log("host: stream closed after %.1f MB (waited for ring space %llu times, %.2f s in all)",
         g_total.bytes / 1048576.0, g_total.waits, g_total.waitSeconds);
+}
+
+std::string direct3DStats(bool onlyIfNew)
+{
+    unsigned answers = 0, differ = 0;
+    for (const auto& [op, t] : g_d3dTally) {
+        answers += t.answers;
+        differ += t.differ;
+    }
+    if (!answers || (onlyIfNew && answers == g_d3dReported)) return {};
+    if (onlyIfNew) g_d3dReported = answers;
+    std::string line = "IDirect3D9 answers from the host: " + std::to_string(answers) + " checked, " +
+                       std::to_string(differ) + " differ (";
+    bool first = true;
+    for (const auto& [op, t] : g_d3dTally) {
+        const char* name = shortName(op);
+        if (std::strncmp(name, "IDirect3D9_", 11) == 0) name += 11;
+        line += (first ? "" : ", ") + std::string(name) + " " + std::to_string(t.answers);
+        if (t.differ) line += " (" + std::to_string(t.differ) + " differ)";
+        first = false;
+    }
+    return line + ")";
 }
 
 std::string stats()

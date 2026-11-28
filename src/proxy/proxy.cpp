@@ -201,6 +201,11 @@ void noteBypass(const char* who, REFIID riid, HRESULT hr)
 IDirect3D9* wrapDirect3D9(IDirect3D9* real)
 {
     lb::init();  // decides the mode once, before any device exists
+    if (lb::g_enabled) {
+        lb::lock();
+        cap::onDirect3D();  // the render host starts here, to answer IDirect3D9's queries too
+        lb::unlock();
+    }
     return new Direct3D9Proxy(real);
 }
 
@@ -238,6 +243,7 @@ ULONG STDMETHODCALLTYPE Direct3D9Proxy::Release()
         log("IDirect3D9 released");
         // The game never releases its device at exit, only this: the totals go here too.
         if (lb::g_enabled) log("  %s; %s", cacheTotals().c_str(), refcountTotals().c_str());
+        if (const std::string d = host::direct3DStats(false); !d.empty()) log("  %s", d.c_str());
         delete this;
     }
     return n;
@@ -300,6 +306,11 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     } else {
         log("  -> failed: 0x%08lX", hr);
         if (hidden) DestroyWindow(hidden);
+        if (lb::g_enabled) {  // the render host tries the same call (step 4)
+            lb::lock();
+            cap::failedDevice(adapter, type, flags, hidden ? &recorded : pp, hr);
+            lb::unlock();
+        }
     }
     return hr;
 }
@@ -545,6 +556,7 @@ void Device9Proxy::report(double seconds)
         if (const std::string c = cap::stats(); !c.empty()) log("  %s", c.c_str());
         if (const std::string h = host::stats(); !h.empty()) log("  %s", h.c_str());
         if (const std::string h = host::replyStats(frames); !h.empty()) log("  %s", h.c_str());
+        if (const std::string d = host::direct3DStats(true); !d.empty()) log("  %s", d.c_str());
         std::string top;
         for (size_t i = 0; i < syncRows.size() && i < 15; ++i) {
             char item[160];

@@ -136,6 +136,52 @@ int wmain(int argc, wchar_t** argv)
         }
     }
 
+    // --- IDirect3D9's queries, as GTA IV makes them (step 4: with the render
+    // host, each is also answered by the host and checked against these).
+    {
+        const UINT adapters = d3d->GetAdapterCount();
+        CHECK(adapters >= 1, "GetAdapterCount");
+        D3DADAPTER_IDENTIFIER9 id{};
+        CHECK(SUCCEEDED(d3d->GetAdapterIdentifier(D3DADAPTER_DEFAULT, 0, &id)) && id.VendorId != 0,
+              "GetAdapterIdentifier");
+        const UINT modes = d3d->GetAdapterModeCount(D3DADAPTER_DEFAULT, D3DFMT_X8R8G8B8);
+        bool allModes = modes > 0;
+        for (UINT i = 0; i < modes; ++i) {
+            D3DDISPLAYMODE m{};
+            allModes = allModes && SUCCEEDED(d3d->EnumAdapterModes(D3DADAPTER_DEFAULT, D3DFMT_X8R8G8B8, i, &m)) &&
+                       m.Width && m.Height;
+        }
+        CHECK(allModes, "GetAdapterModeCount and EnumAdapterModes");
+        D3DDISPLAYMODE desktop{};
+        CHECK(SUCCEEDED(d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &desktop)) && desktop.Width,
+              "GetAdapterDisplayMode");
+        CHECK(SUCCEEDED(d3d->CheckDeviceType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, desktop.Format, D3DFMT_X8R8G8B8, TRUE)),
+              "CheckDeviceType");
+        // Whatever the answers: plain formats, and the vendor depth formats
+        // GTA IV asks about (DF16 and DF24 depend on dxvk.conf's supportDFFormats).
+        const D3DFORMAT kVendor[] = {static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6')),
+                                     static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4')),
+                                     static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z')),
+                                     static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L'))};
+        for (D3DFORMAT f : kVendor)
+            d3d->CheckDeviceFormat(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, desktop.Format, D3DUSAGE_DEPTHSTENCIL,
+                                   D3DRTYPE_TEXTURE, f);
+        CHECK(SUCCEEDED(d3d->CheckDeviceFormat(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, desktop.Format,
+                                               D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16F)),
+              "CheckDeviceFormat");
+        DWORD quality = 0;
+        d3d->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, TRUE,
+                                        D3DMULTISAMPLE_4_SAMPLES, &quality);
+        CHECK(SUCCEEDED(d3d->CheckDepthStencilMatch(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, desktop.Format,
+                                                    D3DFMT_X8R8G8B8, D3DFMT_D24S8)),
+              "CheckDepthStencilMatch");
+        d3d->CheckDeviceFormatConversion(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8);
+        D3DCAPS9 caps{};
+        CHECK(SUCCEEDED(d3d->GetDeviceCaps(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, &caps)) && caps.MaxTextureWidth,
+              "GetDeviceCaps");
+        CHECK(d3d->GetAdapterMonitor(D3DADAPTER_DEFAULT) != nullptr, "GetAdapterMonitor");
+    }
+
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
@@ -145,8 +191,14 @@ int wmain(int argc, wchar_t** argv)
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* dev = nullptr;
-    HRESULT hr = d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING |
-                                   D3DCREATE_MULTITHREADED, &pp, &dev);
+    // GTA IV's first try: a pure device without a vertex processing flag,
+    // which fails. With the render host, the host tries it too.
+    HRESULT hr = d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                   D3DCREATE_PUREDEVICE | D3DCREATE_MULTITHREADED, &pp, &dev);
+    CHECK(FAILED(hr) && !dev, "CreateDevice without a vertex processing flag fails");
+    if (dev) release(dev);
+    hr = d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING |
+                           D3DCREATE_MULTITHREADED, &pp, &dev);
     CHECK(SUCCEEDED(hr), "CreateDevice");
     if (FAILED(hr)) return 1;
 

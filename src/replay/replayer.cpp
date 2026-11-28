@@ -215,15 +215,24 @@ void createDevice(uint32_t handle, Reader& r)
         if (!g_hidden) ShowWindow(g_window, SW_SHOWNOACTIVATE);
     }
     // The focus window is always this process's own: DXVK watches it for
-    // focus changes, and the game's belongs to the game.
+    // focus changes, and the game's belongs to the game. An out-of-range
+    // adapter only falls back to the default for a device the game got: a
+    // failed one is tried as it was.
+    const bool failedInGame = handle == 0;
     IDirect3DDevice9* dev = nullptr;
-    const HRESULT hr = g_d3d->CreateDevice(adapter < g_d3d->GetAdapterCount() ? adapter : D3DADAPTER_DEFAULT, type,
-                                           g_window, use, &pp, &dev);
-    std::printf("CreateDevice: %ux%u format %d, flags 0x%lX%s -> 0x%08lX\n", w, h, pp.BackBufferFormat, flags,
-                onGame ? ", on the game's window" : "", static_cast<unsigned long>(hr));
-    if (g_gameWindow && !onGame) std::printf("note: the stream names no game window: presenting into our own\n");
+    const UINT useAdapter = failedInGame || adapter < g_d3d->GetAdapterCount() ? adapter : D3DADAPTER_DEFAULT;
+    const HRESULT hr = g_d3d->CreateDevice(useAdapter, type, g_window, use, &pp, &dev);
+    std::printf("CreateDevice: %ux%u format %d, flags 0x%lX%s -> 0x%08lX%s\n", w, h, pp.BackBufferFormat, flags,
+                onGame ? ", on the game's window" : "", static_cast<unsigned long>(hr),
+                failedInGame ? " (it failed in the game)" : "");
+    if (g_gameWindow && !onGame && !failedInGame)
+        std::printf("note: the stream names no game window: presenting into our own\n");
     std::fflush(stdout);
     g_last.hr = hr;
+    if (failedInGame) {  // only its result counts (the game compares it)
+        if (dev) dev->Release();
+        return;
+    }
     if (FAILED(hr)) {
         ++g_err.resultMismatch;
         return;
@@ -245,6 +254,171 @@ void destroy(uint32_t handle)
                     g_devices.end());
     o->Release();
     setObject(handle, nullptr);
+}
+
+// ---- IDirect3D9's queries (protocol.h) ---------------------------------------------------------
+
+void output(const void* p, uint32_t n)
+{
+    g_last.dataBytes = std::min<uint32_t>(n, proxy::lb::kMaxReplyData);
+    std::memcpy(g_last.data, p, g_last.dataBytes);
+}
+
+// The stream comes from a 32-bit game. DXVK names the driver's user-mode DLL
+// for its own bitness (aticfx64.dll and igdumd64.dll in x64, ...32.dll in
+// x86; nvd3dum.dll in both), so the name the game would see ends in 32.dll.
+void driverAs32Bit(D3DADAPTER_IDENTIFIER9& id)
+{
+    const size_t n = strnlen(id.Driver, sizeof id.Driver);
+    if (n >= 6 && _stricmp(id.Driver + n - 6, "64.dll") == 0) {
+        id.Driver[n - 6] = '3';
+        id.Driver[n - 5] = '2';
+    }
+}
+
+void malformed(Op op)
+{
+    ++g_err.malformed;
+    report("malformed %s record", opName(op));
+}
+
+// Runs one on this process's IDirect3D9. The record's handle field has been read.
+void direct3DQuery(Op op, Reader& r)
+{
+    HRESULT hr = D3D_OK;
+    switch (op) {
+    case Op::Cap_IDirect3D9_GetAdapterCount: {
+        r.get<UINT>();
+        if (r.bad()) return malformed(op);
+        const UINT n = g_d3d->GetAdapterCount();
+        output(&n, sizeof n);
+        break;
+    }
+    case Op::Cap_IDirect3D9_GetAdapterIdentifier: {
+        const auto adapter = r.get<UINT>();
+        const auto flags = r.get<DWORD>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        D3DADAPTER_IDENTIFIER9 id{};
+        hr = g_d3d->GetAdapterIdentifier(adapter, flags, hasOut ? &id : nullptr);
+        if (hr == S_OK && hasOut) {
+            driverAs32Bit(id);
+            output(&id, proxy::lb::kAdapterIdentifierBytes);
+        }
+        break;
+    }
+    case Op::Cap_IDirect3D9_GetAdapterModeCount: {
+        const auto adapter = r.get<UINT>();
+        const auto format = r.get<D3DFORMAT>();
+        r.get<UINT>();
+        if (r.bad()) return malformed(op);
+        const UINT n = g_d3d->GetAdapterModeCount(adapter, format);
+        output(&n, sizeof n);
+        break;
+    }
+    case Op::Cap_IDirect3D9_EnumAdapterModes: {
+        const auto adapter = r.get<UINT>();
+        const auto format = r.get<D3DFORMAT>();
+        const auto mode = r.get<UINT>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        D3DDISPLAYMODE m{};
+        hr = g_d3d->EnumAdapterModes(adapter, format, mode, hasOut ? &m : nullptr);
+        if (hr == S_OK && hasOut) output(&m, sizeof m);
+        break;
+    }
+    case Op::Cap_IDirect3D9_GetAdapterDisplayMode: {
+        const auto adapter = r.get<UINT>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        D3DDISPLAYMODE m{};
+        hr = g_d3d->GetAdapterDisplayMode(adapter, hasOut ? &m : nullptr);
+        if (hr == S_OK && hasOut) output(&m, sizeof m);
+        break;
+    }
+    case Op::Cap_IDirect3D9_CheckDeviceType: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto adapterFormat = r.get<D3DFORMAT>();
+        const auto backBufferFormat = r.get<D3DFORMAT>();
+        const auto windowed = r.get<BOOL>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        hr = g_d3d->CheckDeviceType(adapter, type, adapterFormat, backBufferFormat, windowed);
+        break;
+    }
+    case Op::Cap_IDirect3D9_CheckDeviceFormat: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto adapterFormat = r.get<D3DFORMAT>();
+        const auto usage = r.get<DWORD>();
+        const auto resource = r.get<D3DRESOURCETYPE>();
+        const auto format = r.get<D3DFORMAT>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        hr = g_d3d->CheckDeviceFormat(adapter, type, adapterFormat, usage, resource, format);
+        break;
+    }
+    case Op::Cap_IDirect3D9_CheckDeviceMultiSampleType: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto format = r.get<D3DFORMAT>();
+        const auto windowed = r.get<BOOL>();
+        const auto samples = r.get<D3DMULTISAMPLE_TYPE>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        DWORD q = 0;
+        hr = g_d3d->CheckDeviceMultiSampleType(adapter, type, format, windowed, samples, hasOut ? &q : nullptr);
+        if (hr == S_OK && hasOut) output(&q, sizeof q);
+        break;
+    }
+    case Op::Cap_IDirect3D9_CheckDepthStencilMatch: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto adapterFormat = r.get<D3DFORMAT>();
+        const auto rtFormat = r.get<D3DFORMAT>();
+        const auto dsFormat = r.get<D3DFORMAT>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        hr = g_d3d->CheckDepthStencilMatch(adapter, type, adapterFormat, rtFormat, dsFormat);
+        break;
+    }
+    case Op::Cap_IDirect3D9_CheckDeviceFormatConversion: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto source = r.get<D3DFORMAT>();
+        const auto target = r.get<D3DFORMAT>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        hr = g_d3d->CheckDeviceFormatConversion(adapter, type, source, target);
+        break;
+    }
+    case Op::Cap_IDirect3D9_GetDeviceCaps: {
+        const auto adapter = r.get<UINT>();
+        const auto type = r.get<D3DDEVTYPE>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        D3DCAPS9 caps{};
+        hr = g_d3d->GetDeviceCaps(adapter, type, hasOut ? &caps : nullptr);
+        if (hr == S_OK && hasOut) output(&caps, sizeof caps);
+        break;
+    }
+    case Op::Cap_IDirect3D9_GetAdapterMonitor: {
+        const auto adapter = r.get<UINT>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        const auto v = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(g_d3d->GetAdapterMonitor(adapter)));
+        output(&v, sizeof v);
+        break;
+    }
+    default: return malformed(op);
+    }
+    g_last.hr = hr;
 }
 
 void uploadFailed(const char* what, HRESULT hr)
@@ -398,6 +572,18 @@ void executeOp(Op op, uint32_t handle, Reader& r)
 #include "generated/replay.inc"
     // Hand-written records: skip the handle field (it's passed separately).
     case Op::Cap_CreateDevice: r.get<uint32_t>(); createDevice(handle, r); return;
+    case Op::Cap_IDirect3D9_GetAdapterCount:
+    case Op::Cap_IDirect3D9_GetAdapterIdentifier:
+    case Op::Cap_IDirect3D9_GetAdapterModeCount:
+    case Op::Cap_IDirect3D9_EnumAdapterModes:
+    case Op::Cap_IDirect3D9_GetAdapterDisplayMode:
+    case Op::Cap_IDirect3D9_CheckDeviceType:
+    case Op::Cap_IDirect3D9_CheckDeviceFormat:
+    case Op::Cap_IDirect3D9_CheckDeviceMultiSampleType:
+    case Op::Cap_IDirect3D9_CheckDepthStencilMatch:
+    case Op::Cap_IDirect3D9_CheckDeviceFormatConversion:
+    case Op::Cap_IDirect3D9_GetDeviceCaps:
+    case Op::Cap_IDirect3D9_GetAdapterMonitor: r.get<uint32_t>(); direct3DQuery(op, r); return;
     case Op::Cap_Destroy: r.get<uint32_t>(); destroy(handle); return;
     // The game's AddRef/Release: the replayer holds its own reference per
     // handle until FreeHandle, so these only check that the handle is bound.

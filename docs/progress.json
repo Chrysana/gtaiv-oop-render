@@ -142,8 +142,16 @@
       "name": "Resources out of the game",
       "weight": 20,
       "works": "-",
-      "next": "Take DXVK out of the game process: the host answers the adapter and caps queries, and resource data stops living in the game.",
+      "next": "Test the host's IDirect3D9 answers in game (built); then the device's own queries, and the game's DXVK not loaded at all.",
       "steps": [
+        {
+          "name": "the host answers IDirect3D9's queries",
+          "state": "built"
+        },
+        {
+          "name": "no DXVK loaded in the game",
+          "state": "todo"
+        },
         {
           "name": "buffer uploads through a staging ring",
           "state": "todo"

@@ -36,7 +36,9 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
 replayed fewer frames than proxytest rendered, or a reply didn't come back
-or didn't match. proxytest opens a window, so this refuses to run while
+or didn't match. In the host modes, IDirect3D9's queries must have the same
+answers from the host (proxytest's DXVK gets the host's dxvk.conf for that,
+as the game's DXVK has those settings built in). proxytest opens a window, so this refuses to run while
 GTAIV.exe is running.
 
 .EXAMPLE
@@ -110,12 +112,15 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"$(if ($isFallback) { ' --quit-after 30' })" } else { $null }
     $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
     $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw) { "0" } else { $null }
+    # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
+    # built in (its GTAIV.exe profile): the IDirect3D9 answers must agree.
+    $env:DXVK_CONFIG_FILE = if ($isHost) { Join-Path (Split-Path -Parent $hostExe) "dxvk.conf" } else { $null }
     if ($isHost) { Remove-Item $hostLog -ErrorAction SilentlyContinue }
     $out = & (Join-Path $Bench "proxytest.exe") (Join-Path $Bench "vulkan.dll") $Seconds 2>&1
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|stream to|present: |no-draw: " |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -151,6 +156,16 @@ foreach ($mode in $Modes) {
             if ([int]$g[2].Value -eq 0) { "FAIL  no replies were asked for"; $failures++ }
         }
         if (-not $isFallback -and ($log | Select-String "host replies: stopped checking")) { "FAIL  the proxy stopped checking replies"; $failures++ }
+        # IDirect3D9's queries (step 4): the host answered every one the same, the failed CreateDevice too,
+        # and the vendor depth formats were asked about.
+        $d3d = ($log | Select-String "IDirect3D9 answers from the host: (\d+) checked, (\d+) differ \((.*)\)").Matches | Select-Object -Last 1
+        if (-not $d3d) { "FAIL  no IDirect3D9 answers from the host"; $failures++ }
+        else {
+            if ([int]$d3d.Groups[1].Value -lt 12) { "FAIL  only $($d3d.Groups[1].Value) IDirect3D9 answers checked"; $failures++ }
+            if ([int]$d3d.Groups[2].Value -gt 0) { "FAIL  $($d3d.Groups[2].Value) IDirect3D9 answers differ from the game's"; $failures++ }
+            if ($d3d.Groups[3].Value -notmatch "CreateDevice [2-9]") { "FAIL  the failed CreateDevice wasn't answered"; $failures++ }
+        }
+        if (-not ($log | Select-String "host answer: IDirect3D9_CheckDeviceFormat \(DF24")) { "FAIL  no DF24 answer logged"; $failures++ }
         # The host finishes the stream after proxytest exits: wait for that process, then read its log
         # (shared, retrying: something may still hold it for a moment after the host exits).
         $hostPid = ($log | Select-String "started RenderHost\.exe \(pid (\d+)\)").Matches | Select-Object -First 1
@@ -209,6 +224,7 @@ foreach ($mode in $Modes) {
     Remove-Item Env:D3D9PROXY_MODE, Env:D3D9PROXY_VERIFY -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

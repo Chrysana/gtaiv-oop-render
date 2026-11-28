@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <d3d9.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -69,7 +70,8 @@ struct CaptureHeader {
 // 2: wrapper handles are freed by FreeHandle commands
 // 3: dynamic buffer locks are UploadBuffer commands in the stream (staging.h)
 // 4: records may ask for a reply (kFlagReply); query GetData is recorded
-constexpr uint32_t kCaptureVersion = 4;
+// 5: IDirect3D9's queries (Cap_IDirect3D9_*) and failed CreateDevice calls (handle 0) are recorded
+constexpr uint32_t kCaptureVersion = 5;
 static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
 
 // ---- replies (the render host's answers, host.h) -------------------------------------
@@ -79,7 +81,7 @@ static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
 // records were sent, on a second ring (ring.h), as a Reply and then
 // `dataBytes` bytes of output (padded to 4). The file replayer ignores the flag.
 constexpr uint16_t kFlagReply = 1;
-constexpr uint32_t kMaxReplyData = 256;  // outputs larger than this aren't sent (none are, so far)
+constexpr uint32_t kMaxReplyData = 2048;  // outputs larger than this aren't sent (the largest: an adapter identifier)
 
 enum class ReplyStatus : uint16_t {
     Ran = 0,     // the call ran; hr is its result
@@ -95,6 +97,33 @@ struct Reply {
     uint64_t doneTime;   // the host's QueryPerformanceCounter when it finished (the same clock in every process)
 };
 static_assert(sizeof(Reply) == 24, "the reply layout must be the same on x86 and x64");
+
+// IDirect3D9's queries (step 4): the host runs them on its own IDirect3D9
+// and replies with the same output the game got. Records: the inputs in
+// parameter order, a word saying whether the output pointer was non-null
+// (for calls that have one), then the game's result (its HRESULT, or the
+// UINT/HMONITOR it returned). The reply's output is the struct, or the
+// returned value as 4 bytes. Both sides fill a zeroed struct, so bytes the
+// call doesn't write compare equal. CreateDevice calls that failed in the
+// game are Cap_CreateDevice records with handle 0: the host tries the same
+// call and replies with its result (and releases the device if it got one).
+inline bool isDirect3D9Query(Op op)
+{
+    return op >= Op::Cap_IDirect3D9_GetAdapterCount && op <= Op::Cap_IDirect3D9_GetAdapterMonitor;
+}
+// These go through the protocol as raw bytes. d3d9types.h packs to 4 on x86
+// only, but their fields have the same offsets on x64; the adapter
+// identifier just gets 4 bytes of padding at the end there, so only its
+// first kAdapterIdentifierBytes are sent.
+constexpr uint32_t kAdapterIdentifierBytes = 1100;
+static_assert(offsetof(D3DADAPTER_IDENTIFIER9, DriverVersion) == 1056 &&
+                  offsetof(D3DADAPTER_IDENTIFIER9, DeviceIdentifier) == 1080 &&
+                  offsetof(D3DADAPTER_IDENTIFIER9, WHQLLevel) + sizeof(DWORD) == kAdapterIdentifierBytes,
+              "adapter identifier layout");
+static_assert(sizeof(D3DCAPS9) == 304, "caps layout");
+static_assert(sizeof(D3DDISPLAYMODE) == 16, "display mode layout");
+static_assert(kAdapterIdentifierBytes <= kMaxReplyData && sizeof(D3DCAPS9) <= kMaxReplyData,
+              "IDirect3D9's outputs must fit in a reply");
 
 // D3DPRESENT_PARAMETERS: 14 fields of 32 bits. The window handle goes in as
 // its 32-bit value (window handles are the same in every process, and a

@@ -17,7 +17,11 @@
 //   wrapper destroyed  a FreeHandle command, part of the deferred calls: the
 //                      handle is gone (it may be reused)
 //   device destroyed   Cap_Destroy with the device's handle
-//   CreateDevice       Cap_CreateDevice, the first record
+//   CreateDevice       Cap_CreateDevice, the first record (with the render
+//                      host, IDirect3D9's queries may come first, and a failed
+//                      CreateDevice is a Cap_CreateDevice with handle 0)
+//   IDirect3D9 queries Cap_IDirect3D9_<method>, to the render host only
+//                      (adapter.cpp, protocol.h)
 //   anything else      Cap_Missed with the call's name: the capture is
 //                      incomplete from there on (also logged)
 //   deferred failure   Cap_DeferredFailed after the batch it happened in
@@ -40,6 +44,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "protocol.h"
 
@@ -54,8 +59,15 @@ extern bool g_hooks;  // the Lock/Unlock hooks run: from the capture's start on,
                       // staged lock may still be open when the capture stops
 
 void configure();  // from lb::init(): reads the settings (loopback mode only)
+// From Direct3DCreate9: the stream to the render host starts here, before
+// any device, so the host can answer IDirect3D9's queries (step 4).
+void onDirect3D();
+// IDirect3D9's queries are recorded (adapter.cpp): streaming to the host, with replies.
+bool queriesToHost();
 // From CreateDevice: opens the file on the first device, then records the device.
 void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp);
+// A CreateDevice that failed in the game: recorded with handle 0, so the host tries it too.
+void failedDevice(UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp, HRESULT hr);
 void appendCommands(const uint8_t* data, size_t bytes);  // a flush of the command buffer
 void onDestroy(const WrapperCore* core);                 // a wrapper is going away: drops its lock state
 void onDeviceDestroyed(uint32_t deviceHandle);  // the capture stops with the last device
@@ -95,6 +107,8 @@ public:
     // nothing): the record goes out when it's done, and the host's answer is
     // checked against the game's (`game`, and `n` bytes of output at `data`).
     void reply(HRESULT game, const void* data = nullptr, uint32_t n = 0);
+    // Logged with both answers when the reply comes back (a few, chosen calls).
+    void note(std::string text) { note_ = std::move(text); }
 
 private:
     uint8_t* p_;
@@ -105,6 +119,7 @@ private:
     HRESULT game_ = S_OK;
     const void* data_ = nullptr;
     uint32_t dataBytes_ = 0;
+    std::string note_;
 };
 
 // The handle a returned object is recorded as: kNull when the out pointer was

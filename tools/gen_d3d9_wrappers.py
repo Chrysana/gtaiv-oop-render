@@ -37,8 +37,15 @@ SHADOW_GETTERS = {"GetRenderState", "GetSamplerState", "GetTextureStageState", "
                   "GetRenderTarget", "GetDepthStencilSurface", "GetVertexDeclaration", "GetVertexShader",
                   "GetPixelShader", "GetIndices", "GetStreamSource", "GetViewport", "GetScissorRect"}
 
+# IDirect3D9's queries: hand-written (adapter.cpp), each recorded as Cap_IDirect3D9_<name> for the render
+# host's answer (step 4, no DXVK in the game).
+D3D9_QUERIES = ["GetAdapterCount", "GetAdapterIdentifier", "GetAdapterModeCount", "EnumAdapterModes",
+                "GetAdapterDisplayMode", "CheckDeviceType", "CheckDeviceFormat", "CheckDeviceMultiSampleType",
+                "CheckDepthStencilMatch", "CheckDeviceFormatConversion", "GetDeviceCaps", "GetAdapterMonitor"]
+
 TOP_LEVEL = {
-    "IDirect3D9": ("Direct3D9Proxy", {"QueryInterface", "AddRef", "Release", "CreateDevice"}),
+    # The adapter queries are hand-written too (adapter.cpp): the render host answers them as well (step 4).
+    "IDirect3D9": ("Direct3D9Proxy", {"QueryInterface", "AddRef", "Release", "CreateDevice"} | set(D3D9_QUERIES)),
     "IDirect3DDevice9": ("Device9Proxy", {"QueryInterface", "AddRef", "Release", "GetDirect3D", "Present", "Reset"}
                          | SHADOW_GETTERS),
 }
@@ -204,7 +211,8 @@ FAST_PATHS = {
 }
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",
-               "Cap_Missed", "Cap_DeferredFailed", "Cap_IDirect3DQuery9_GetData"]
+               "Cap_Missed", "Cap_DeferredFailed", "Cap_IDirect3DQuery9_GetData"] + [
+               f"Cap_IDirect3D9_{m}" for m in D3D9_QUERIES]
 
 used_hooks = set()  # filled by generate(); every SHADOW_HOOKS entry must be used
 used_capture_hooks = set()

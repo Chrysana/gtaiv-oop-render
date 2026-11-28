@@ -42,6 +42,11 @@
 //                          loopback.h), and query GetData takes the host's
 //                          answer (D3D9PROXY_GAME_DRAWS; default 1)
 //
+// Step 4, no DXVK in the game, starts with IDirect3D9: the host starts at the
+// first Direct3DCreate9 (not at the first device), and IDirect3D9's queries
+// and failed CreateDevice calls go to it too (adapter.cpp). For now the game
+// checks those answers against its own DXVK's, like the replies in step 2b.
+//
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a
 // reply that takes over 5 s ends the waiting (checking carries on).
@@ -73,8 +78,9 @@ bool replies();  // records should ask for replies (streaming, and HostReplies i
 // game's own result, with `n` bytes of output at `data` to compare, and
 // `sentAt` is sendTime() from just before it went in (the round trip starts
 // there). Takes in the replies that have arrived; in wait mode, waits for this one.
+// A `note` is logged with both answers when the reply comes back.
 long long sendTime();
-void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt);
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note = nullptr);
 
 // The host's answer instead of the game's: call wantAnswer() before the
 // record that asks for a reply is sent, then answer() waits for that reply
@@ -83,6 +89,9 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
 void wantAnswer();
 bool answer(HRESULT* hr, void* data, uint32_t size);
 
+// IDirect3D9's answers (step 4): how many the host gave and how many differ
+// from the game's, per method. Empty if none, or (onlyIfNew) none since the last call.
+std::string direct3DStats(bool onlyIfNew);
 std::string stats();                    // one line for the periodic report, empty if not streaming
 std::string replyStats(double frames);  // the replies' line, empty if there are none
 

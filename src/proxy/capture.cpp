@@ -231,37 +231,44 @@ void configure()
     log("capture: configured: %s (%u frames max, %llu MB max)", narrow(g_path).c_str(), g_maxFrames, g_maxBytes >> 20);
 }
 
-void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp)
+namespace {
+
+// Opens the file or starts the host, and writes the header. False if it can't (then never again).
+bool open()
 {
-    if ((g_path.empty() && !g_toHost) || g_finished) return;
-    if (!g_on) {
-        if (g_toHost) {
-            if (!host::start()) {
-                g_finished = true;
-                return;
-            }
-        } else {
-            g_file = CreateFileW(g_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                                 FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (g_file == INVALID_HANDLE_VALUE) {
-                log("capture: can't create %s (error %lu); not capturing", narrow(g_path).c_str(), GetLastError());
-                g_finished = true;
-                return;
-            }
+    if (g_on) return true;
+    if ((g_path.empty() && !g_toHost) || g_finished) return false;
+    if (g_toHost) {
+        if (!host::start()) {
+            g_finished = true;
+            return false;
         }
-        g_out.resize(kBufferBytes);
-        lb::CaptureHeader h{};
-        std::memcpy(h.magic, "D3D9CAP", 8);
-        h.version = lb::kCaptureVersion;
-        h.opCount = static_cast<uint32_t>(lb::Op::Count);
-        h.opHash = lb::opTableHash();
-        h.headerBytes = sizeof h;
-        std::memcpy(grow(sizeof h), &h, sizeof h);
-        g_on = true;
-        g_hooks = true;
-        if (!g_toHost) log("capture: recording to %s", narrow(g_path).c_str());
+    } else {
+        g_file = CreateFileW(g_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (g_file == INVALID_HANDLE_VALUE) {
+            log("capture: can't create %s (error %lu); not capturing", narrow(g_path).c_str(), GetLastError());
+            g_finished = true;
+            return false;
+        }
     }
-    ++g_liveDevices;
+    g_out.resize(kBufferBytes);
+    lb::CaptureHeader h{};
+    std::memcpy(h.magic, "D3D9CAP", 8);
+    h.version = lb::kCaptureVersion;
+    h.opCount = static_cast<uint32_t>(lb::Op::Count);
+    h.opHash = lb::opTableHash();
+    h.headerBytes = sizeof h;
+    std::memcpy(grow(sizeof h), &h, sizeof h);
+    g_on = true;
+    g_hooks = true;
+    if (!g_toHost) log("capture: recording to %s", narrow(g_path).c_str());
+    return true;
+}
+
+void deviceRecord(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp,
+                  HRESULT game)
+{
     uint32_t words[lb::kPresentParamsWords] = {};
     if (pp) lb::packPresentParams(*pp, words);
     Record r(lb::Op::Cap_CreateDevice, deviceHandle, 12 + lb::blobBytes(sizeof words));
@@ -269,7 +276,29 @@ void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD fla
     r.put(type);
     r.put(flags);
     r.blob(words, sizeof words);
-    r.reply(D3D_OK);  // (only successful devices get here)
+    r.reply(game);
+}
+
+}  // namespace
+
+void onDirect3D()
+{
+    if (g_toHost) open();  // a file capture starts at the first device
+}
+
+bool queriesToHost() { return g_on && g_toHost && host::replies(); }
+
+void startDevice(uint32_t deviceHandle, UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp)
+{
+    if (!open()) return;
+    ++g_liveDevices;
+    deviceRecord(deviceHandle, adapter, type, flags, pp, D3D_OK);
+}
+
+void failedDevice(UINT adapter, D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp, HRESULT hr)
+{
+    if (!g_on) return;
+    deviceRecord(0, adapter, type, flags, pp, hr);
 }
 
 void appendCommands(const uint8_t* data, size_t bytes)
@@ -365,7 +394,7 @@ Record::~Record()
     if (reply_) {
         const long long at = host::sendTime();
         writeOut();  // the host can't answer what it hasn't got
-        if (g_on) host::sent(op_, game_, data_, dataBytes_, at);
+        if (g_on) host::sent(op_, game_, data_, dataBytes_, at, note_.empty() ? nullptr : note_.c_str());
     }
 }
 

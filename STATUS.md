@@ -1,6 +1,6 @@
 # Status and next steps
 
-Last updated: 2026-11-27. For the plan and the detailed findings, see
+Last updated: 2026-11-28. For the plan and the detailed findings, see
 [ROADMAP.md](ROADMAP.md). For how to build and use each tool, see
 [README.md](README.md).
 
@@ -30,10 +30,12 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 3b: only the host draws (`GameDraws=0`) | **Tested in game** (run 12, 2026-11-28): 11 minutes with every frame drawn by the host alone, ~3,400 draws a frame skipped in the game, 59–60 fps, 0 reply mismatches, host 0 errors, no read-backs. The game's decoder skips draws and clears; event-query `GetData` takes the host's answer; a read-back turns drawing back on. GTA IV makes no read-backs (run 3's capture) |
 | 3: the host's DXVK config (`src/host/dxvk.conf`) | **Tested in game** (run 13, 2026-11-28): the game's DXVK profile (3 of its 4 settings) for `RenderHost.exe`; its DXVK applies them, and `test-proxy.ps1` checks that. Plus `tools\gpu-log.ps1`: GPU and CPU use per process during a run |
 | **Milestone 3** | **Complete** (2026-11-28): every frame on screen is drawn by `RenderHost.exe` (x64 DXVK); the game's DXVK draws nothing and uses ~0.5% of the GPU |
+| 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Built** (2026-11-28): the host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. Bench: 102 answers, 0 differ, after one fix (the driver DLL's name is per bitness) |
 | 4–6 | Not started |
 
-**Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
-project's files load).
+**Game folder right now:** `-Dev -Loopback -RenderHost -Present
+-NoGameDraws` (since run 13). Run `.\tools\gta-mode.ps1 -Normal` before
+normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
@@ -358,19 +360,41 @@ screen was the render host's.
   errors over 21,665 frames.
 - The only surface locks were managed-pool ones again.
 
+## Next: run 14 (the host answers IDirect3D9, step 4a)
+
+Built 2026-11-28; `test-proxy.ps1` passes in all 9 modes.
+
+1. `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws`
+   (the same mode as run 13; this copies the new build in).
+2. Start the game and load the story. Once in game, open the pause menu's
+   graphics settings once (the resolution list asks for the display modes
+   again), then leave them without changing anything.
+3. Play a minute or two, then quit. `tools\gpu-log.ps1` isn't needed.
+
+What to look for, in `D3D9Proxy.log`:
+- `host: started RenderHost.exe` right after the first `Direct3DCreate9`,
+  before the first CreateDevice.
+- `IDirect3D9 answers from the host: N checked, 0 differ (...)`, with
+  CreateDevice, GetAdapterIdentifier, CheckDeviceFormat, EnumAdapterModes
+  and the rest in the list.
+- `host answer:` lines: the adapter, the desktop mode, and the vendor
+  formats GTA IV asks about (DF16 and DF24 should both be `0x8876086A`,
+  not available, from `supportDFFormats = False` on both sides).
+- Any `host reply ...: IDirect3D9_...: the output differs` or `the result
+  differs` line is a difference to look at (it gives the byte offset).
+- On screen: nothing should change from run 13.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
 2. Order-of-work step 4, no DXVK in the game (ROADMAP.md, milestone 3),
-   with milestone 4: that's when the address space comes back. Once the
-   host answers `CheckDeviceFormat`, its `supportDFFormats = False` decides
-   which mirror path the game takes (until then the game asks its own DXVK,
-   which has the same setting). Check it the way the replies were checked in
-   run 10: the host's answers for every adapter and format query, DF16 and
-   DF24 in particular, against the game's DXVK, before the host's answers
-   are used. No mirror needed: the user's game is past Hove Beach (that
-   safehouse has burned down), and which other places have real mirrors is
-   unknown. A mirror is a bonus if one turns up.
+   with milestone 4: that's when the address space comes back. 4a (the
+   host answers IDirect3D9, checked against the game's DXVK, DF16 and DF24
+   included) is built, for run 14. No mirror needed: the user's game is
+   past Hove Beach (that safehouse has burned down), and which other places
+   have real mirrors is unknown. A mirror is a bonus if one turns up. Next:
+   the device's own queries that nothing answers on the game side yet, then
+   the game's DXVK not loaded at all.
 3. Milestone 4: resources out of the game. Dynamic buffer locks are
    already staged on the game side (2a). Next would be texture locks and
    the other buffers, so the game never holds the real resource data.

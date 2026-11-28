@@ -654,6 +654,30 @@ the main menu renders.
      and the interop stub (1c) answers SISCO. Only then does the address
      space come back. That's when DXVK's GTAIV.exe profile has to come
      along as the host's `dxvk.conf`.
+     - **4a, the host answers IDirect3D9** (built 2026-11-28, checked
+       like the replies in run 10). GTA IV calls `GetAdapterCount` and a
+       CreateDevice that fails (`PUREDEVICE` without a vertex processing
+       flag, `D3DERR_INVALIDCALL`) before any device exists, so the host
+       now starts at the first `Direct3DCreate9`. The other queries come
+       after the first device, all at startup (none per frame in run 13).
+       All 12 query methods are hand-written (`adapter.cpp`) and recorded
+       as `Cap_IDirect3D9_*` with the game's answer; a CreateDevice that
+       fails in the game is a `Cap_CreateDevice` with handle 0, and the host
+       tries the same call (releasing the device if it gets one). Outputs
+       go through zeroed structs on both sides, so bytes the call doesn't
+       write compare equal; replies carry up to 2 KB now (the adapter
+       identifier is 1,100 bytes; on x64 it has 4 bytes of padding at the
+       end, which aren't sent). The bench found one real difference at
+       once: DXVK names the driver DLL by its own bitness (`aticfx32.dll`
+       and `igdumd32.dll` in x86, `...64.dll` in x64, `nvd3dum.dll` in
+       both), so the host reports the `32.dll` name. Outside the game every
+       host mode checks proxytest's 102 IDirect3D9 calls (84 of them
+       display modes) and its failed CreateDevice: 0 differ. proxytest's
+       DXVK gets the host's `dxvk.conf` there, since the game's DXVK has
+       those settings built in.
+     - Next: the device's own queries that no shadow or cache answers yet
+       (`GetDeviceCaps`, `GetDisplayMode`, `GetAvailableTextureMem`,
+       `TestCooperativeLevel`, ...), then the game's DXVK not loaded at all.
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and
