@@ -454,7 +454,7 @@ the main menu renders.
     `d3d9.supportDFFormats = False` and `d3d9.deviceLossOnFocusLoss = True`.
     Some of them change what IDirect3D9 reports to the game, so they matter
     for the host's answers to adapter/caps queries (step 4).
-    - [x] **Done (built 2026-11-28):** `src/host/dxvk.conf` carries the
+    - [x] **Done (tested in game 2026-11-28, run 13):** `src/host/dxvk.conf` carries the
           first three. The build copies it next to `RenderHost.exe`, and so
           does `gta-mode.ps1 -RenderHost`. The host sets `DXVK_CONFIG_FILE`
           to it before loading DXVK (an existing `DXVK_CONFIG_FILE` wins),

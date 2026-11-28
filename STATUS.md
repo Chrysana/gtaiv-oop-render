@@ -28,7 +28,8 @@ Last updated: 2026-11-27. For the plan and the detailed findings, see
 | 3, step 2b: the reply channel (`host.cpp`, `src/host`) | **Tested in game** (run 10, 2026-11-28): 146,337 replies, **0 mismatches**, host 0 errors over 23,228 frames. Run 10b (every call waits): 190,725 replies, 0 mismatches, waiting costs 0.3–1.3 ms a frame. The host replies to every recorded sync call (and query `GetData`) on a second ring, and the game checks each reply against its own DXVK's answer. Round trips: median ≤ 0.3 ms, 95% under 2.5 ms in play, spikes of 150–180 ms when the host falls behind |
 | 3, step 3a: the host presents into the game's window (`Host=present`) | **Tested in game** (run 11, 2026-11-28): what the player sees is the host's frame, 58.5–60 fps, the game waiting for the host ≤ 0.44 ms a frame, 0 reply mismatches, host 0 errors. The game's DXVK renders to a hidden window, the host's device is on the game's window, the game is paced by the host's `Present` replies, and it presents itself again if the host goes away. proxytest reads its window back and finds the frames, with the host and after it quits |
 | 3, step 3b: only the host draws (`GameDraws=0`) | **Tested in game** (run 12, 2026-11-28): 11 minutes with every frame drawn by the host alone, ~3,400 draws a frame skipped in the game, 59–60 fps, 0 reply mismatches, host 0 errors, no read-backs. The game's decoder skips draws and clears; event-query `GetData` takes the host's answer; a read-back turns drawing back on. GTA IV makes no read-backs (run 3's capture) |
-| 3: the host's DXVK config (`src/host/dxvk.conf`) | **Built** (2026-11-28): the game's DXVK profile (3 of its 4 settings) for `RenderHost.exe`; its DXVK logs them, and `test-proxy.ps1` checks that. Plus `tools\gpu-log.ps1`: GPU and CPU use per process during a run |
+| 3: the host's DXVK config (`src/host/dxvk.conf`) | **Tested in game** (run 13, 2026-11-28): the game's DXVK profile (3 of its 4 settings) for `RenderHost.exe`; its DXVK applies them, and `test-proxy.ps1` checks that. Plus `tools\gpu-log.ps1`: GPU and CPU use per process during a run |
+| **Milestone 3** | **Complete** (2026-11-28): every frame on screen is drawn by `RenderHost.exe` (x64 DXVK); the game's DXVK draws nothing and uses ~0.5% of the GPU |
 | 4–6 | Not started |
 
 **Game folder right now:** `-Normal` (plain DXVK 3.1.1, none of this
@@ -331,28 +332,31 @@ screen was the render host's.
   counter, which still shows although the overlay doesn't). Not compared
   with run 11, where it wasn't noted.
 
-## Next: run 13 (the host's DXVK config, and GPU per process)
+## Run 13 (the host's DXVK config, and GPU per process): done, 2026-11-28
 
-Built 2026-11-28; `test-proxy.ps1` passes in all 9 modes.
+`-Dev -Loopback -RenderHost -Present -NoGameDraws`, ~6 minutes, with
+`tools\gpu-log.ps1` running alongside (`captures\gpu-20261128-142902.csv`).
+- **The host's DXVK config:** `DXVK config: ...\renderhost\dxvk.conf` in
+  `RenderHost.log`; its DXVK logged `Found config file` and the three
+  settings as its effective configuration.
+- **GPU per process** (109 samples, every ~3.4 s):
 
-1. `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws`
-   (this copies `dxvk.conf` into `renderhost\`).
-2. In a separate terminal: `.\tools\gpu-log.ps1`. It waits for the game.
-3. Play ~5 minutes as in run 12, ideally a stretch standing still in one
-   spot and a stretch driving.
-4. Quit the game: the logger prints its summary and writes the CSV.
+  | | median | 95% | max |
+  |---|---|---|---|
+  | GTAIV.exe GPU | 0.5% | 0.7% | 1.0% |
+  | RenderHost.exe GPU | 28.1% | 39.9% | 47.6% |
+  | whole system GPU | 30.9% | 43.9% | 50.6% |
+  | GTAIV.exe CPU (of all 16 threads) | 7.1% | 10.7% | 16.1% |
+  | RenderHost.exe CPU | 4.1% | 7.1% | 7.5% |
 
-What to look for:
-- **`renderhost\RenderHost.log`:** `DXVK config: ...\renderhost\dxvk.conf`.
-  `renderhost\RenderHost_d3d9.log`: `Found config file` and the three
-  settings under `Effective configuration`.
-- **On screen:** the same as run 12 (mirrors in particular, since
-  `supportDFFormats` picks the mirror path).
-- **The logger's summary:** how the GPU use splits between GTAIV.exe
-  (should be near 0 with `-NoGameDraws`) and RenderHost.exe.
-
-Optional, for the comparison run 11 lacked: the same with `-Present` but
-without `-NoGameDraws`, standing in the same spot.
+  **Practically all the GPU work is in the host now.** The game's DXVK
+  uses ~0.5% (uploads and the empty Present to its hidden window). The
+  system's 31% matches the ~30% Steam's counter showed in run 12; the rest
+  of it is other programs.
+- **fps:** 57.9–60 after loading (46.3 in the first 10 s). 0 waits for ring
+  space, 0 reply mismatches, no `draws again`, no answer timed out. Host: 0
+  errors over 21,665 frames.
+- The only surface locks were managed-pool ones again.
 
 ## Next work (no game needed)
 
