@@ -325,6 +325,10 @@ screen was the render host's.
   frames, 4–58% busy (median 26%).
 - About 6 minutes (from 13:59:32) were the same scene every frame, so most
   likely paused or standing still.
+- **On screen (the user): no graphical oddities**, including the web cafe
+  PCs' in-game screens (2D drawing). GPU use was about 30% (Steam's
+  counter, which still shows although the overlay doesn't). Not compared
+  with run 11, where it wasn't noted.
 
 ## Next work (no game needed)
 
