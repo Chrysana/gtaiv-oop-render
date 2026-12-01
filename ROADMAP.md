@@ -734,11 +734,13 @@ actually frees address space.
       that writes only part of what it locked would lose the rest. So the
       buffer starts filled with an 8-byte marker pattern (laid by offset,
       so a solid colour can't look like it), and at Unlock runs of it that
-      are still there are counted, logged, and for now filled in from the
-      game's DXVK. If GTA IV never leaves any, 4c needs nothing more here;
-      if it does, those resources need a copy somewhere (or a round trip to
-      the host). A lock that reads old data back can't be seen this way:
-      it would show as wrong textures. Render targets, depth surfaces,
+      are still there are counted, logged, and left out of the upload (sent
+      in pieces), so those parts keep their old contents on both sides with
+      nothing read back. GTA IV does leave parts: it locks its streamed
+      buffers whole (rounded up to 4 KB) and writes only what it uses. The
+      first version read those parts back from the game's DXVK, and that
+      stalled streaming badly (2026-12-01 run). A lock that reads old data
+      back can't be seen this way: it would show as wrong textures. Render targets, depth surfaces,
       default-pool surfaces that aren't dynamic, and read-only locks still
       go to the game's DXVK.
 

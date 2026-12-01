@@ -371,6 +371,12 @@ int wmain(int argc, wchar_t** argv)
         }
         HRESULT h2 = tex->LockRect(0, &lr, nullptr, 0);  // writes nothing
         if (SUCCEEDED(h2)) tex->UnlockRect(0);
+        RECT half{32, 32, 48, 40};  // 16x8, only the left 8 texels of each row written
+        HRESULT h4 = tex->LockRect(0, &lr, &half, 0);
+        if (SUCCEEDED(h4)) {
+            for (int y = 0; y < 8; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x50, 8 * 4);
+            tex->UnlockRect(0);
+        }
         IDirect3DSurface9* s1 = nullptr;
         tex->GetSurfaceLevel(1, &s1);
         HRESULT h3 = s1 ? s1->LockRect(&lr, nullptr, 0) : E_FAIL;
@@ -378,11 +384,12 @@ int wmain(int argc, wchar_t** argv)
             for (int y = 0; y < 32; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x22, 32 * 4);
             s1->UnlockRect();
         }
-        bool ok = SUCCEEDED(hr) && SUCCEEDED(h2) && SUCCEEDED(h3);
+        bool ok = SUCCEEDED(hr) && SUCCEEDED(h2) && SUCCEEDED(h3) && SUCCEEDED(h4);
         if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, D3DLOCK_READONLY))) {
             const auto px = [&](int x, int y) { return static_cast<const uint8_t*>(lr.pBits)[y * lr.Pitch + x * 4]; };
             ok = ok && px(8, 8) == 0x40 && px(23, 15) == 0x40 && px(8, 11) == 0x80 && px(23, 11) == 0x80 &&
-                 px(0, 0) == 0x80 && px(63, 63) == 0x80;
+                 px(0, 0) == 0x80 && px(63, 63) == 0x80 && px(32, 32) == 0x50 && px(39, 39) == 0x50 &&
+                 px(40, 32) == 0x80 && px(47, 39) == 0x80 && px(31, 32) == 0x80;
             tex->UnlockRect(0);
         } else {
             ok = false;

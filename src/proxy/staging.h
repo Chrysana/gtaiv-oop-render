@@ -46,9 +46,13 @@ std::string stats(double frames);     // one line for the periodic report, empty
 //
 // So the game never sees what a resource held before. The buffer starts
 // filled with a marker pattern; at Unlock, runs of it the game didn't
-// overwrite are counted and, while the game's DXVK is still there, filled in
-// from the real resource before the upload goes out. The log says how often
-// that was needed, which tells whether step 4 (no DXVK in the game) needs more.
+// overwrite are left out of the upload, which goes as several pieces if it
+// must, so those parts keep their old contents on both sides with nothing
+// read back. GTA IV locks its streamed buffers whole (rounded up to 4 KB) and
+// writes only what it uses: reading the rest back from the game's DXVK, as
+// the first version did, stalled streaming (2026-12-01 run). A game that
+// reads old contents through a lock would see the marker instead; nothing
+// here can catch that, wrong textures or geometry would show it.
 //
 //   StageLocks=0          off: these locks take the sync path
 //                         (D3D9Proxy.ini [Proxy]; environment D3D9PROXY_STAGE_LOCKS)

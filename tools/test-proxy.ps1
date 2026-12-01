@@ -135,15 +135,16 @@ foreach ($mode in $Modes) {
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
     if ($mode -ne "passthrough") {
         # Texture and static buffer locks answered on the game side (milestone 4): proxytest leaves part of
-        # a texture lock and of a buffer lock unwritten, which the proxy fills in from its own DXVK.
+        # a texture lock and of a buffer lock unwritten, which the proxy leaves out of the upload (its
+        # read-backs check that the old contents stayed).
         $staged = ($log | Select-String "lock staging: .*; (\d+) texture and (\d+) static buffer locks in all").Matches
         if (-not ($staged | Where-Object { [double]$_.Groups[1].Value -gt 0 })) { "FAIL  no texture locks were staged"; $failures++ }
         if (-not ($staged | Where-Object { [double]$_.Groups[2].Value -gt 0 })) { "FAIL  no static buffer locks were staged"; $failures++ }
-        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(Texture.*filled in from the game's DXVK")) {
-            "FAIL  lock staging didn't notice (or fill in) the unwritten texels"; $failures++
+        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(Texture.*sent the written parts only \(([2-9]|\d\d+) pieces\)")) {
+            "FAIL  lock staging didn't notice (or leave out) the unwritten texels"; $failures++
         }
-        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(VertexBuffer.*filled in from the game's DXVK")) {
-            "FAIL  lock staging didn't notice (or fill in) the unwritten buffer bytes"; $failures++
+        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(VertexBuffer.*sent the written parts only")) {
+            "FAIL  lock staging didn't notice (or leave out) the unwritten buffer bytes"; $failures++
         }
     }
 
