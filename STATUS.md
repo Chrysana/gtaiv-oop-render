@@ -448,14 +448,37 @@ fullscreen shown borderless. What to look for in the results:
 Optional first, on this PC: the same mode with the game set to fullscreen
 instead of FusionFix's borderless, to see the borderless path once in game.
 
-## Next game run: the staged locks again (run 16)
+## Runs 16 and 16b (2026-12-01): staging is what stalls
+
+- **Run 16** (the build without read-backs, ~1 minute): still very
+  stuttery, fell through the ground on the first drive. fps 72, 35.8,
+  **8.6**, 54.8, 39.9, 59.9 per interval; the render host was 5% busy in
+  the 8.6 one, the game never waited for it, and replaying took 2.35 ms a
+  frame. So the game itself was held up, not the proxy's work or the host.
+- **A plain run** (`-Normal`): streamed as usual (the user).
+- **Run 16b** (`-NoStageLocks`, otherwise the same): no stutter, no
+  falling, 59.4–60.2 fps in every interval after loading, with ~66 lock
+  round trips a frame to the game's DXVK.
+- So something about the staged locks holds GTA IV's streaming up, and it
+  isn't their cost. Two candidates: (1) the memory: heap memory, 8-byte
+  aligned on x86, where DXVK's mappings (and the dynamic-buffer staging,
+  which works) are page-aligned; unbuffered file reads straight into a
+  locked pointer would fail on it and be retried. (2) The game reads the old
+  contents through a lock (it would get the marker). Built since: staged
+  locks get their own pages (VirtualAlloc), and `-StageWatch` (a
+  diagnostic) catches reads before writes and touches after Unlock.
+
+## Next game runs: the staged locks again (runs 17 and 17b)
 
 Deploy the current build first (`.\tools\gta-mode.ps1 -Dev -Loopback
 -RenderHost -Present -NoGameDraws`), then drive fast through new areas, as
-in run 15:
-- **Streaming should be as smooth as run 14:** fps 58–60 outside loading,
-  nothing falling through the ground. If it still stutters, compare with
-  `-NoStageLocks` in the same place.
+in runs 15 and 16, at a 60 fps cap:
+- **Run 17: streaming should be as smooth as run 16b:** fps 58–60 outside
+  loading, nothing falling through the ground. If so, the alignment was it.
+- **Run 17b, if it still stutters:** the same with `-StageWatch` added. Its
+  `lock staging: watch:` lines say whether the game reads staged locks
+  before writing them or touches them after Unlock, and from where in
+  GTAIV.exe; the stats line counts them, and the locks never touched.
 - `lock staging:` lines: `partly unwritten: N texture and M buffer locks`
   (expect M close to the buffer lock count, as in run 15), `KB left as it
   was, the rest sent in K pieces` (K about one per partly-written lock).

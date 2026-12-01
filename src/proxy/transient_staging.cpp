@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "proxy.h"
@@ -40,8 +42,196 @@ void fillMarker(uint8_t* p, size_t n)
     for (size_t i = 8; i < n; i *= 2) std::memcpy(p + i, p, std::min(i, n - i));  // doubling copies keep the phase
 }
 
+// ---- the watch (StageWatch=1, a diagnostic) ----------------------------------------------
+// Each staged lock's memory stays unreachable until the game first touches
+// it; the fault says whether that was a read (the game wanting the old
+// contents, which it can't have here) and from where. After Unlock the
+// memory stays unreachable for a while, so a touch through a pointer kept
+// past Unlock is caught too. Each fault opens the whole block and the game
+// carries on.
+
+int g_watch = -1;  // -1: not read yet
+struct WatchEntry {
+    size_t n = 0;  // whole pages
+    bool touched = false, read = false, unlocked = false;
+    uintptr_t ip = 0;
+    size_t at = 0;
+};
+struct LateTouch {
+    uintptr_t ip;
+    size_t n, at;
+    bool read;
+};
+// Taken inside g_lock (a block freed by onDestroyTransient) and by the fault handler, which takes nothing else.
+SRWLOCK g_watchLock = SRWLOCK_INIT;
+std::map<uintptr_t, WatchEntry> g_watched;  // by base address
+std::deque<uintptr_t> g_quarantine;         // unlocked blocks, oldest first
+constexpr size_t kQuarantine = 256;
+LateTouch g_late[20];
+size_t g_lateLogged = 0, g_lateKept = 0;
+unsigned long long g_lateCount = 0;
+
+uintptr_t faultIp(const CONTEXT* c)
+{
+#ifdef _M_IX86
+    return c->Eip;
+#else
+    return c->Rip;
+#endif
+}
+
+LONG CALLBACK onStagedFault(EXCEPTION_POINTERS* e)
+{
+    const EXCEPTION_RECORD* r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    const uintptr_t addr = r->ExceptionInformation[1];
+    const bool read = r->ExceptionInformation[0] == 0;
+    bool mine = false;
+    AcquireSRWLockExclusive(&g_watchLock);
+    auto it = g_watched.upper_bound(addr);
+    if (it != g_watched.begin()) {
+        --it;
+        WatchEntry& w = it->second;
+        if (addr < it->first + w.n) {
+            mine = true;
+            if (w.unlocked) {
+                ++g_lateCount;
+                if (g_lateKept < _countof(g_late)) g_late[g_lateKept++] = {faultIp(e->ContextRecord), w.n, addr - it->first, read};
+            } else if (!w.touched) {
+                w.touched = true;
+                w.read = read;
+                w.ip = faultIp(e->ContextRecord);
+                w.at = addr - it->first;
+            }
+            DWORD old;
+            VirtualProtect(reinterpret_cast<void*>(it->first), w.n, PAGE_READWRITE, &old);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_watchLock);
+    return mine ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+
+bool watching()
+{
+    if (g_watch >= 0) return g_watch != 0;
+    wchar_t v[16] = L"";
+    if (!GetEnvironmentVariableW(L"D3D9PROXY_STAGE_WATCH", v, _countof(v)))
+        GetPrivateProfileStringW(L"Proxy", L"StageWatch", L"0", v, _countof(v),
+                                 (moduleDir() + L"D3D9Proxy.ini").c_str());
+    const bool on = _wtoi(v) != 0 && AddVectoredExceptionHandler(1, onStagedFault) != nullptr;
+    g_watch = on ? 1 : 0;
+    if (on)
+        log("lock staging: watch on (StageWatch=1): each staged lock's memory is unreachable until the game "
+            "touches it, and for a while after Unlock; reads before writes and touches after Unlock are logged");
+    return on;
+}
+
+// Where an instruction is: module+offset.
+std::string where(uintptr_t ip)
+{
+    HMODULE m = nullptr;
+    wchar_t path[MAX_PATH] = L"";
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(ip), &m) ||
+        !m || !GetModuleFileNameW(m, path, MAX_PATH)) {
+        char s[32];
+        snprintf(s, sizeof s, "0x%zX", static_cast<size_t>(ip));
+        return s;
+    }
+    const wchar_t* name = wcsrchr(path, L'\\');
+    char s[MAX_PATH + 32];
+    snprintf(s, sizeof s, "%ls+0x%zX", name ? name + 1 : path, static_cast<size_t>(ip - reinterpret_cast<uintptr_t>(m)));
+    return s;
+}
+
+struct Touch {
+    bool watched = false, touched = false, read = false;
+    uintptr_t ip = 0;
+    size_t at = 0;
+};
+
+// The memory a staged lock hands the game: its own pages (VirtualAlloc), so
+// page-aligned as DXVK's mappings are, not the heap's 8 bytes. A game may
+// count on more: SSE stores, or unbuffered file reads straight into the
+// locked pointer, which need sector alignment. Starts filled with the marker.
+class Block {
+public:
+    Block() = default;
+    explicit Block(size_t n)
+    {
+        void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!p) return;
+        p_ = static_cast<uint8_t*>(p);
+        fillMarker(p_, n);
+        if (watching()) {
+            const size_t pages = (n + 4095) & ~size_t{4095};
+            DWORD old;
+            AcquireSRWLockExclusive(&g_watchLock);
+            g_watched[reinterpret_cast<uintptr_t>(p_)] = WatchEntry{pages};
+            VirtualProtect(p_, pages, PAGE_NOACCESS, &old);
+            ReleaseSRWLockExclusive(&g_watchLock);
+        }
+    }
+    Block(Block&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+    Block& operator=(Block&& o) noexcept
+    {
+        if (this != &o) {
+            reset();
+            p_ = std::exchange(o.p_, nullptr);
+        }
+        return *this;
+    }
+    ~Block() { reset(); }
+    uint8_t* get() const { return p_; }
+    explicit operator bool() const { return p_ != nullptr; }
+
+    // Before the proxy reads the block at Unlock: what the watch saw, and the block opened.
+    Touch open()
+    {
+        Touch t;
+        if (!p_ || !watching()) return t;
+        AcquireSRWLockExclusive(&g_watchLock);
+        auto it = g_watched.find(reinterpret_cast<uintptr_t>(p_));
+        if (it != g_watched.end()) {
+            const WatchEntry& w = it->second;
+            t = {true, w.touched, w.read, w.ip, w.at};
+            DWORD old;
+            VirtualProtect(p_, w.n, PAGE_READWRITE, &old);
+        }
+        ReleaseSRWLockExclusive(&g_watchLock);
+        return t;
+    }
+
+private:
+    void reset()
+    {
+        if (!p_) return;
+        void* evict = p_;
+        if (g_watch > 0) {  // kept unreachable for a while, then freed
+            evict = nullptr;
+            DWORD old;
+            AcquireSRWLockExclusive(&g_watchLock);
+            auto it = g_watched.find(reinterpret_cast<uintptr_t>(p_));
+            if (it != g_watched.end()) {
+                it->second.unlocked = true;
+                VirtualProtect(p_, it->second.n, PAGE_NOACCESS, &old);
+            }
+            g_quarantine.push_back(reinterpret_cast<uintptr_t>(p_));
+            if (g_quarantine.size() > kQuarantine) {
+                evict = reinterpret_cast<void*>(g_quarantine.front());
+                g_watched.erase(g_quarantine.front());
+                g_quarantine.pop_front();
+            }
+            ReleaseSRWLockExclusive(&g_watchLock);
+        }
+        if (evict) VirtualFree(evict, 0, MEM_RELEASE);
+        p_ = nullptr;
+    }
+    uint8_t* p_ = nullptr;
+};
+
 struct OpenRect {
-    std::unique_ptr<uint8_t[]> data;
+    Block data;
     uint32_t pitch = 0;      // the game's row pitch
     uint32_t leftBytes = 0;  // where the rect's first row starts in data
     uint32_t rows = 0, rowBytes = 0;
@@ -53,7 +243,7 @@ struct OpenRect {
 };
 using Key = std::tuple<const WrapperCore*, UINT, UINT>;
 struct OpenBuffer {
-    std::unique_ptr<uint8_t[]> data;
+    Block data;
     UINT offset = 0, size = 0;
     DWORD flags = 0;
 };
@@ -66,7 +256,8 @@ std::map<const WrapperCore*, std::vector<OpenBuffer>> g_openBuffers;  // innermo
 
 struct Counters {
     unsigned long long locks = 0, lockedBytes = 0, partial = 0, unwrittenBytes = 0, pieces = 0;
-    unsigned logged = 0;  // partial locks logged
+    unsigned long long readFirst = 0, untouched = 0;  // the watch
+    unsigned logged = 0, readLogged = 0;              // partial locks and reads logged
     Counters since(const Counters& r) const
     {
         return {locks - r.locks,
@@ -74,6 +265,9 @@ struct Counters {
                 partial - r.partial,
                 unwrittenBytes - r.unwrittenBytes,
                 pieces - r.pieces,
+                readFirst - r.readFirst,
+                untouched - r.untouched,
+                0,
                 0};
     }
 };
@@ -99,6 +293,16 @@ bool enabled()
 }
 
 // Counts a lock the game left partly unwritten; true if it should be logged (the first 10 of each kind).
+// Counts what the watch saw; true if a read should be logged (the first 20 of each kind).
+bool noteTouch(Counters& c, const Touch& t)
+{
+    if (!t.watched) return false;
+    if (!t.touched) ++c.untouched;
+    if (!t.read) return false;
+    ++c.readFirst;
+    return c.readLogged < 20 && ++c.readLogged;
+}
+
 bool notePartial(Counters& c, unsigned long long unwritten, unsigned pieces, bool* last)
 {
     if (!unwritten) return false;
@@ -253,9 +457,8 @@ bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const 
     o.width = d.Width;
     o.height = d.Height;
     const size_t bytes = static_cast<size_t>(o.rows) * o.pitch;
-    o.data.reset(new (std::nothrow) uint8_t[bytes]);
+    o.data = Block(bytes);
     if (!o.data) return false;  // out of memory: DXVK answers it
-    fillMarker(o.data.get(), bytes);
 
     // Verify mode: once per format and width, DXVK's pitch against ours (a
     // note: the game is meant to use whatever pitch it's given).
@@ -307,6 +510,7 @@ bool unlockRect(WrapperCore& c, UINT face, UINT level)
     // DISCARD should. Rows with the same written parts go as one rect, so a
     // fully written lock is one upload as it always was.
     const lb::FormatLayout f = lb::formatLayout(o.format);
+    const Touch touch = o.data.open();
     uint8_t* first = o.data.get() + o.leftBytes;
     unsigned long long unwritten = 0;
     unsigned pieces = 0;
@@ -364,7 +568,13 @@ bool unlockRect(WrapperCore& c, UINT face, UINT level)
     AcquireSRWLockExclusive(&g_lock);
     bool last = false;
     const bool logIt = notePartial(g_tex, unwritten, pieces, &last);
+    const bool logRead = noteTouch(g_tex, touch);
     ReleaseSRWLockExclusive(&g_lock);
+    if (logRead)
+        log("lock staging: watch: the game read a staged lock before writing it (%s, format %d, level %u of %ux%u, "
+            "rect %ld,%ld-%ld,%ld, flags 0x%lX; byte %zu of the block, from %s)",
+            kindName(c.kind), o.format, level, o.width, o.height, o.rect.left, o.rect.top, o.rect.right,
+            o.rect.bottom, o.flags, touch.at, where(touch.ip).c_str());
     if (logIt)
         log("lock staging: the game left %llu of %llu locked bytes unwritten (%s, format %d, level %u of %ux%u, "
             "rect %ld,%ld-%ld,%ld%s, flags 0x%lX); sent the written parts only (%u piece%s)%s",
@@ -383,9 +593,8 @@ bool lockStatic(WrapperCore& c, UINT offset, UINT size, void** data, DWORD flags
     const UINT n = size ? size : total - offset;
     if (!n || n > total - offset) return false;  // out of range: let DXVK answer it
     OpenBuffer o;
-    o.data.reset(new (std::nothrow) uint8_t[n]);
+    o.data = Block(n);
     if (!o.data) return false;
-    fillMarker(o.data.get(), n);
     o.offset = offset;
     o.size = n;
     o.flags = flags & kReplayableFlags;
@@ -418,6 +627,7 @@ bool unlockStatic(WrapperCore& c)
     // or 4 bytes in a vertex buffer (every vertex declaration type is a
     // multiple of 4).
     const uint32_t unit = !vb && c.desc.indexBuffer.Format == D3DFMT_INDEX16 ? 2 : 4;
+    const Touch touch = o.data.open();
     unsigned long long unwritten = 0;
     unsigned pieces = 0;
     Spans spans;
@@ -437,7 +647,14 @@ bool unlockStatic(WrapperCore& c)
     AcquireSRWLockExclusive(&g_lock);
     bool last = false;
     const bool logIt = notePartial(g_buf, unwritten, pieces, &last);
+    const bool logRead = noteTouch(g_buf, touch);
     ReleaseSRWLockExclusive(&g_lock);
+    if (logRead) {
+        const UINT total = vb ? c.desc.vertexBuffer.Size : c.desc.indexBuffer.Size;
+        log("lock staging: watch: the game read a staged lock before writing it (%s of %u bytes, bytes %u-%u, "
+            "flags 0x%lX; byte %zu of the block, from %s)",
+            kindName(c.kind), total, o.offset, o.offset + o.size, o.flags, touch.at, where(touch.ip).c_str());
+    }
     if (logIt) {
         const D3DPOOL pool = vb ? c.desc.vertexBuffer.Pool : c.desc.indexBuffer.Pool;
         const DWORD usage = vb ? c.desc.vertexBuffer.Usage : c.desc.indexBuffer.Usage;
@@ -470,6 +687,20 @@ std::string transientStats(double frames)
     const size_t open = g_open.size() + g_openBuffers.size();
     ReleaseSRWLockExclusive(&g_lock);
     if (!tt.locks && !bt.locks) return {};
+    // Touches after Unlock the fault handler kept: logged here, outside it.
+    std::vector<LateTouch> late;
+    unsigned long long lateCount = 0;
+    if (g_watch > 0) {
+        AcquireSRWLockExclusive(&g_watchLock);
+        late.assign(g_late + g_lateLogged, g_late + g_lateKept);
+        g_lateLogged = g_lateKept;
+        lateCount = g_lateCount;
+        ReleaseSRWLockExclusive(&g_watchLock);
+    }
+    for (const LateTouch& t : late)
+        log("lock staging: watch: the game %s a staged lock's memory after Unlock (block of %zu bytes, byte %zu, "
+            "from %s)",
+            t.read ? "read" : "wrote", t.n, t.at, where(t.ip).c_str());
     if (frames <= 0) frames = 1;
     char line[640];
     snprintf(line, sizeof line,
@@ -480,7 +711,15 @@ std::string transientStats(double frames)
              td.locks / frames, bd.locks / frames, td.lockedBytes / frames / 1024.0, bd.lockedBytes / frames / 1024.0,
              open, td.partial, bd.partial, (td.unwrittenBytes + bd.unwrittenBytes) / 1024.0, td.pieces + bd.pieces,
              tt.partial, bt.partial, (tt.unwrittenBytes + bt.unwrittenBytes) / 1048576.0, tt.locks, bt.locks);
-    return line;
+    std::string out = line;
+    if (g_watch > 0) {
+        snprintf(line, sizeof line,
+                 "; watch: read before written %llu texture and %llu buffer locks this interval (%llu and %llu in "
+                 "total), never touched %llu and %llu in total, touched after Unlock %llu in total",
+                 td.readFirst, bd.readFirst, tt.readFirst, bt.readFirst, tt.untouched, bt.untouched, lateCount);
+        out += line;
+    }
+    return out;
 }
 
 }  // namespace proxy::staging

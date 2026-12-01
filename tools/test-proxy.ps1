@@ -11,6 +11,8 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
   passthrough   every call forwarded unchanged
   loopback      through the command buffer, shadow state, caches, refcounts
   verify        loopback with ShadowVerify: every answer checked against DXVK
+  watch         loopback with StageWatch: staged locks' memory watched; proxytest
+                reads one before writing it, which must be caught
   capture       loopback recording a capture, then replayed by the x64
                 replayer (Windows' D3D9, and x64 DXVK if -Dxvk64 exists) and
                 the x86 one (the game's DXVK)
@@ -53,7 +55,7 @@ GTAIV.exe is running.
 .\tools\test-proxy.ps1 -Modes loopback,capture -Seconds 5
 #>
 param(
-    [string[]]$Modes = @("passthrough", "loopback", "verify", "capture", "host", "host-wait", "host-present",
+    [string[]]$Modes = @("passthrough", "loopback", "verify", "watch", "capture", "host", "host-wait", "host-present",
                          "host-present-fallback", "host-present-nodraw", "host-present-fullscreen"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
@@ -120,6 +122,7 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"$(if ($isFallback) { ' --quit-after 30' })" } else { $null }
     $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
     $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw) { "0" } else { $null }
+    $env:D3D9PROXY_STAGE_WATCH = if ($mode -eq "watch") { "1" } else { $null }
     $env:D3D9PROXY_TEST_FULLSCREEN = if ($isFullscreen) { "30" } else { $null }
     # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
     # built in (its GTAIV.exe profile): the IDirect3D9 answers must agree.
@@ -129,7 +132,7 @@ foreach ($mode in $Modes) {
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note)" |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note|watch)" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -145,6 +148,15 @@ foreach ($mode in $Modes) {
         }
         if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(VertexBuffer.*sent the written parts only")) {
             "FAIL  lock staging didn't notice (or leave out) the unwritten buffer bytes"; $failures++
+        }
+    }
+    if ($mode -eq "watch") {
+        if (-not ($log | Select-String "lock staging: watch on")) { "FAIL  the watch didn't start"; $failures++ }
+        if (-not ($log | Select-String "lock staging: watch: the game read a staged lock before writing it \(VertexBuffer of 4096 bytes, bytes 3072-4096.*from proxytest\.exe\+0x")) {
+            "FAIL  the watch didn't catch proxytest's read before write"; $failures++
+        }
+        if ($log | Select-String "watch: the game read a staged lock before writing it \(Texture") {
+            "FAIL  the watch saw a texture read proxytest doesn't make"; $failures++
         }
     }
 
@@ -261,6 +273,7 @@ foreach ($mode in $Modes) {
     Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE, Env:D3D9PROXY_TEST_FULLSCREEN -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_STAGE_WATCH -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

@@ -54,8 +54,14 @@ std::string stats(double frames);     // one line for the periodic report, empty
 // reads old contents through a lock would see the marker instead; nothing
 // here can catch that, wrong textures or geometry would show it.
 //
+// The memory handed out is page-aligned (VirtualAlloc), as DXVK's is.
+//
 //   StageLocks=0          off: these locks take the sync path
 //                         (D3D9Proxy.ini [Proxy]; environment D3D9PROXY_STAGE_LOCKS)
+//   StageWatch=1          a diagnostic: each lock's memory is unreachable until
+//                         the game touches it, and for a while after Unlock; a
+//                         read before any write, or a touch after Unlock, is
+//                         logged with the code address (D3D9PROXY_STAGE_WATCH)
 
 // face: a cube face (0 for the rest); level: 0 for a surface. True if answered here.
 bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags);

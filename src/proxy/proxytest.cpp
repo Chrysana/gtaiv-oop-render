@@ -526,10 +526,21 @@ int wmain(int argc, wchar_t** argv)
         } else {
             ok = false;
         }
+        // A lock read before it's written (what the watch, StageWatch=1, is for;
+        // staged, the read sees the marker), and the pointer's alignment.
+        if (ok && SUCCEEDED(mvb->Lock(3072, 1024, &p, 0))) {
+            ok = (reinterpret_cast<uintptr_t>(p) & 15) == 0;
+            const volatile uint8_t old = *static_cast<volatile uint8_t*>(p);
+            (void)old;
+            std::memset(p, 0x33, 1024);
+            mvb->Unlock();
+        } else {
+            ok = false;
+        }
         if (ok && SUCCEEDED(mvb->Lock(0, 0, &p, D3DLOCK_READONLY))) {
             const auto* b = static_cast<const uint8_t*>(p);
             ok = b[0] == 0x11 && b[1023] == 0x11 && b[1024] == 0x77 && b[1279] == 0x77 && b[1280] == 0x11 &&
-                 b[2047] == 0x11 && b[4095] == 0x11;
+                 b[2047] == 0x11 && b[3071] == 0x11 && b[3072] == 0x33 && b[4095] == 0x33;
             mvb->Unlock();
         } else {
             ok = false;
