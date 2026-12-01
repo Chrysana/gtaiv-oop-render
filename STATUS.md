@@ -438,6 +438,21 @@ first (`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
   stutter while driving fast through new areas (streaming), against run 14.
   If anything looks off: `-NoStageLocks` turns it off for a comparison run.
 
+Optional, if there's time (each its own short session; open items from
+below that only the game can answer):
+- **The host on DXVK 3.2**: add `-HostDxvk
+  build	hird_party\dxvk\dxvk-3.2d\d3d9.dll` and compare the host's busy
+  time and the GPU log (`tools\gpu-log.ps1`) with a 3.1.1 session in the
+  same place. Some IDirect3D9 answers may differ from the game's 3.1.1:
+  that's expected now, not a failure (see "DXVK 3.2 for the host" below).
+- **Weaker CPUs**: the same session with GTAIV.exe and RenderHost.exe held
+  to 4 cores (Task Manager, Set affinity) or the power plan's maximum
+  processor state at 60%, against plain DXVK (`-Normal`) under the same limit.
+- **Above 60 fps**: FusionFix's frame-rate cap off (or 120), to see the
+  host's pacing and the round trips at twice the rate.
+- **Fullscreen without FusionFix's borderless**: the game set to
+  fullscreen, to see the borderless path once in the game itself.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
@@ -449,9 +464,16 @@ first (`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
    have real mirrors is unknown. A mirror is a bonus if one turns up. 4b
    (the device's own queries) is built and passes the bench; it goes into
    the next game run. Next: the game's DXVK not loaded at all.
-3. Milestone 4: resources out of the game. Dynamic buffer locks are
-   already staged on the game side (2a). Next would be texture locks and
-   the other buffers, so the game never holds the real resource data.
+3. Milestone 4: resources out of the game. Every lock is now answered on
+   the game side (2a for dynamic buffers; textures, surfaces and the other
+   buffers since 2026-12-01). What the next game run says about unwritten
+   parts decides whether 4c needs copies for some resources.
+4. Step 4c itself: the wrappers without real objects. Creates on the game
+   side (handles first, the object made by whoever runs the stream), then
+   every sync call left answered by the shadow, the caches or the host:
+   `Present`, `GetBackBuffer`, `GetSwapChain`, query `GetData`, shaders'
+   `GetFunction` (GTA IV calls it), `Reset`. Big: best started after the
+   run above.
 
 ## Open questions and loose ends
 
