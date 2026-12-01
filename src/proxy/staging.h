@@ -51,8 +51,8 @@ std::string stats(double frames);     // one line for the periodic report, empty
 // read back. GTA IV locks its streamed buffers whole (rounded up to 4 KB) and
 // writes only what it uses: reading the rest back from the game's DXVK, as
 // the first version did, stalled streaming (2026-12-01 run). A game that
-// reads old contents through a lock would see the marker instead; nothing
-// here can catch that, wrong textures or geometry would show it.
+// reads old contents through a lock would see the marker instead: wrong
+// textures or geometry would show it, and StageWatch=1 below catches it.
 //
 // The memory handed out is page-aligned (VirtualAlloc), as DXVK's is.
 //
