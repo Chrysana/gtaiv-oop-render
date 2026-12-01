@@ -441,7 +441,7 @@ first (`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
 Optional, if there's time (each its own short session; open items from
 below that only the game can answer):
 - **The host on DXVK 3.2**: add `-HostDxvk
-  build	hird_party\dxvk\dxvk-3.2d\d3d9.dll` and compare the host's busy
+  build\third_party\dxvk\dxvk-3.2\x64\d3d9.dll` and compare the host's busy
   time and the GPU log (`tools\gpu-log.ps1`) with a 3.1.1 session in the
   same place. Some IDirect3D9 answers may differ from the game's 3.1.1:
   that's expected now, not a failure (see "DXVK 3.2 for the host" below).
