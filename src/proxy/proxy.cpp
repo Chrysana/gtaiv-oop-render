@@ -596,6 +596,7 @@ void Device9Proxy::report(double seconds)
         log("  %s", lb::stats(frames).c_str());
         if (const std::string s = staging::stats(frames); !s.empty()) log("  %s", s.c_str());
         if (const std::string s = staging::transientStats(frames); !s.empty()) log("  %s", s.c_str());
+        if (const std::string s = creates::stats(frames); !s.empty()) log("  %s", s.c_str());
         log("  %s", lb::shadowStats(frames).c_str());
         log("  %s", cacheStats(frames).c_str());
         log("  %s", refcountStats().c_str());

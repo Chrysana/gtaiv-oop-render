@@ -69,6 +69,7 @@ struct WrapperCore {
     void* real = nullptr;               // the real object (same address for every interface in its chain)
     Device9Proxy* device = nullptr;     // the device wrapper that created it
     void (*destroy)(WrapperCore*) = nullptr;
+    void (*setReal)(WrapperCore*, void*) = nullptr;  // a deferred create's real object arrived
     // Texture surfaces/volumes: the texture wrapper whose count they share.
     WrapperCore* parent = nullptr;
     WrapperCore* firstChild = nullptr;
@@ -144,6 +145,10 @@ public:
         core_.real = real;
         core_.device = device;
         core_.destroy = [](WrapperCore* c) { delete static_cast<Derived*>(static_cast<Wrapper*>(objectOf(c))); };
+        core_.setReal = [](WrapperCore* c, void* r) {
+            static_cast<Wrapper*>(objectOf(c))->real_ = static_cast<Iface*>(r);
+            c->real = r;
+        };
     }
     WrapperCore core_;
     Iface* realObject() const { return real_; }
@@ -188,6 +193,36 @@ void wrapOut(IDirect3DStateBlock9** pp, Device9Proxy* device);
 void outDevice(IDirect3DDevice9** pp, Device9Proxy* device);
 // GetContainer: the container's wrapper, for whichever interface was asked for.
 void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
+
+// Deferred creates (deferred_creates.cpp, step 4c): a wrapper with no real
+// object yet, a handle and a count of 1 (null if the handle table is full).
+// It's in the identity map under its own address until bindDeferred.
+WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device);
+// The decoder made a deferred create's real object: binds it to the wrapper.
+// Returns false (and logs) if the description predicted from the create's
+// arguments differs from the real one, which then replaces it. Caller holds
+// the loopback lock.
+bool bindDeferred(WrapperCore* c, void* real);
+
+namespace creates {
+// Each true if answered on the game side (*pp is the new wrapper; the create
+// is queued for whoever runs the stream), false to take the sync path.
+bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
+             IDirect3DTexture9** pp, HANDLE* shared);
+bool cubeTexture(Device9Proxy& d, UINT edge, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
+                 IDirect3DCubeTexture9** pp, HANDLE* shared);
+bool vertexBuffer(Device9Proxy& d, UINT length, DWORD usage, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer9** pp,
+                  HANDLE* shared);
+bool indexBuffer(Device9Proxy& d, UINT length, DWORD usage, D3DFORMAT format, D3DPOOL pool,
+                 IDirect3DIndexBuffer9** pp, HANDLE* shared);
+bool vertexShader(Device9Proxy& d, const DWORD* function, IDirect3DVertexShader9** pp);
+bool pixelShader(Device9Proxy& d, const DWORD* function, IDirect3DPixelShader9** pp);
+bool vertexDeclaration(Device9Proxy& d, const D3DVERTEXELEMENT9* elements, IDirect3DVertexDeclaration9** pp);
+// The decoder ran one (loopback lock held): binds the wrapper, or (null) the
+// game released it before the create ran.
+void bound(WrapperCore* c, void* real);
+std::string stats(double frames);
+}  // namespace creates
 
 // Called when a device wrapper goes away: frees every wrapper it created.
 void purgeDevice(Device9Proxy* device);

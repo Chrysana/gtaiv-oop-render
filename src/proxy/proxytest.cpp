@@ -588,6 +588,36 @@ int wmain(int argc, wchar_t** argv)
         release(table);
         CHECK(ok, "float texture as a table: locks read back what was written, changes arrive");
     }
+    {
+        // Shaders (deferred creates, step 4c: answered on the game side), read
+        // back with GetFunction; and a buffer released before anything ran its
+        // create, then a sync call.
+        static const DWORD vs[] = {0xFFFE0200, 0x0200001F, 0x80000000, 0x900F0000,  // vs_2_0, dcl_position v0
+                                   0x02000001, 0xC00F0000, 0x90E40000, 0x0000FFFF};  // mov oPos, v0
+        static const DWORD ps[] = {0xFFFF0200, 0x02000001, 0x800F0800, 0xA0E40000, 0x0000FFFF};  // ps_2_0, mov oC0, c0
+        IDirect3DVertexShader9* v = nullptr;
+        IDirect3DPixelShader9* p = nullptr;
+        const HRESULT hv = dev->CreateVertexShader(vs, &v), hp = dev->CreatePixelShader(ps, &p);
+        CHECK(SUCCEEDED(hv) && SUCCEEDED(hp), "CreateVertexShader/CreatePixelShader");
+        UINT size = 0, psize = sizeof(DWORD) * 16;
+        DWORD back[16] = {};
+        const HRESULT gv = v ? v->GetFunction(nullptr, &size) : E_FAIL;
+        const HRESULT gp = p ? p->GetFunction(back, &psize) : E_FAIL;
+        if (FAILED(gv) || size != sizeof vs || FAILED(gp) || std::memcmp(back, ps, sizeof ps) != 0)
+            std::printf("  GetFunction: vs 0x%08lX size %u, ps 0x%08lX size %u, first word 0x%08lX\n",
+                        static_cast<unsigned long>(gv), size, static_cast<unsigned long>(gp), psize,
+                        static_cast<unsigned long>(back[0]));
+        CHECK(SUCCEEDED(gv) && size == sizeof vs && SUCCEEDED(gp) && std::memcmp(back, ps, sizeof ps) == 0,
+              "Shader::GetFunction gives the bytecode back");
+        release(v);
+        release(p);
+        IDirect3DVertexBuffer9* gone = nullptr;
+        ULONG left = 99;
+        if (SUCCEEDED(dev->CreateVertexBuffer(256, 0, 0, D3DPOOL_MANAGED, &gone, nullptr))) left = gone->Release();
+        D3DDEVICE_CREATION_PARAMETERS cp{};
+        CHECK(left == 0 && SUCCEEDED(dev->GetCreationParameters(&cp)),
+              "a buffer released before its create ran, then a sync call");
+    }
     D3DVERTEXBUFFER_DESC vbd{};
     D3DINDEXBUFFER_DESC ibd{};
     if (vb) vb->GetDesc(&vbd);

@@ -695,7 +695,35 @@ the main menu renders.
        `CreateDevice` arguments: the host's device has its own focus window
        and flags, and with `Host=present` the game's DXVK reported our
        hidden window as the focus window (a bug since step 3a, now fixed).
-     - Next: the game's DXVK not loaded at all.
+     - **4c, the game's DXVK not loaded at all.** What GTA IV still needs
+       it for (run 18's 111 methods): creates; the getters that hand out
+       objects (`GetSwapChain`, `GetBackBuffer`, shaders' `GetDevice` and
+       `GetFunction`); `Present`, query `GetData`, `Reset` and
+       `CreateDevice`; and the IDirect3D9 queries, which the host answers
+       but the game's DXVK is still asked too. Refcounts are already counted
+       on the game side (checked against DXVK), and so are the shadow
+       state, the caches and every lock. In steps, each with the game's
+       DXVK still there to check against:
+       1. **Creates on the game side** (built 2026-12-01,
+          `deferred_creates.cpp`): textures, cube textures, vertex and index
+          buffers, shaders and vertex declarations. The game gets a wrapper
+          at once, with a handle and a description worked out from the
+          arguments, and the create goes into the command stream as the
+          capture's record (`Cap_IDirect3DDevice9_Create*`), which the host
+          already replays. The loopback decoder makes the real object and
+          binds it to the waiting wrapper, checking the description against
+          DXVK's. A wrapper waits in the identity map under its own address
+          until then; anything that needs the real object is a sync call,
+          which flushes first. `DeferCreates=0` turns it off. Queries and
+          state blocks stay sync (few, and `CreateQuery` with no output is a
+          support check).
+       2. The getters that hand out objects, answered on the game side: the
+          implicit swap chain and back buffers made at `CreateDevice` and
+          `Reset`, `GetFunction` from the bytecode the create carried.
+       3. `Present`, `GetData`, `Reset`, `TestCooperativeLevel` and the
+          IDirect3D9 queries from the host alone.
+       4. The game's DXVK not loaded, the loopback decoder off: then measure
+          the address space (milestone 4's last step).
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and
@@ -721,7 +749,8 @@ Texture and buffer `Lock`/`Unlock` go through a staging ring in shared memory.
 The game never holds the real resource data. This is the milestone that
 actually frees address space.
 
-- [ ] **Locks on the game side** (built 2026-12-01, `transient_staging.cpp`).
+- [x] **Locks on the game side** (`transient_staging.cpp`; tested in game,
+      run 18, 2026-12-01: smooth, 58.5–60 fps).
       Dynamic default-pool buffers already were (2a, with a lasting
       write-watched copy, 2.6 MB in all). Now texture levels, cube faces,
       lockable surfaces and every other buffer are too, but with a buffer
@@ -740,7 +769,12 @@ actually frees address space.
       buffers whole (rounded up to 4 KB) and writes only what it uses. The
       first version read those parts back from the game's DXVK, and that
       stalled streaming badly (2026-12-01 run). A lock that reads old data
-      back can't be seen this way: it would show as wrong textures. Render targets, depth surfaces,
+      back can't be seen by the marker: `StageWatch=1` catches it (the
+      memory is unreachable until the first touch, which says whether it
+      was a read). It found GTA IV reading 128x128 `R32F` tables through
+      ordinary locks; textures in float formats now keep a copy of the
+      whole level on the game side (18 levels, 1.1 MB in run 18). Render
+      targets, depth surfaces,
       default-pool surfaces that aren't dynamic, and read-only locks still
       go to the game's DXVK.
 

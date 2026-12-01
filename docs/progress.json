@@ -142,7 +142,7 @@
       "name": "Resources out of the game",
       "weight": 20,
       "works": "The render host answers every IDirect3D9 and device query the game makes the same as the game's own DXVK (4,051 of 4,051).",
-      "next": "The game's DXVK not loaded at all (step 4c): creates, Present and the remaining sync calls on the game side or the host.",
+      "next": "The game's DXVK not loaded at all (step 4c): creates on the game side are built; then the object getters, Present and the rest from the host.",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",

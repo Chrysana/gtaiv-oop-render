@@ -33,6 +33,7 @@ Last updated: 2026-12-01. For the plan and the detailed findings, see
 | 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Tested in game** (run 14, 2026-11-28): **4,032 answers, 0 differ**. The host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. One fix found on the bench: the driver DLL's name is per bitness |
 | 4b: the host answers the device's queries (`device_queries.cpp`) | **Tested in game** (run 15, 2026-12-01): 4,051 answers, 0 differ, the game's own focus window, no `device mismatch`. `TestCooperativeLevel`, `GetAvailableTextureMem`, `GetDeviceCaps`, `GetDisplayMode` and `GetNumberOfSwapChains` are recorded, the host runs them on its device, and the game checks the answers (bench: 0 differ). `GetCreationParameters` is answered on the game side from what the game passed to `CreateDevice`: with `Host=present` the game's DXVK used to report our hidden window as the focus window |
 | 4: texture and static buffer locks on the game side (`transient_staging.cpp`) | **Built** (2026-12-01): `LockRect` of textures, cube faces and lockable surfaces, and `Lock` of buffers outside the dynamic default pool, get a buffer of the proxy's for that lock; Unlock sends `UploadRect`/`UploadBuffer` commands, which the game's DXVK (loopback decoder) and the host both apply. Nothing is kept after Unlock. Parts the game leaves unwritten (found by a marker pattern) are left out of the upload, so they keep their old contents on both sides. Run 15 (2026-12-01) found GTA IV leaves parts of nearly every streamed buffer lock unwritten; the first version read them back from the game's DXVK and **stalled streaming badly**. Reworked to send only the written parts (no read-back), passes the bench; **Tested in game** (run 18, 2026-12-01): smooth, 58.5–60 fps, after keeping a game-side copy of float textures, which GTA IV reads back through ordinary locks (found with `StageWatch=1`, runs 16–17b). `StageLocks=0` (`gta-mode.ps1 -NoStageLocks`) turns it off |
+| 4c, step 1: creates on the game side (`deferred_creates.cpp`) | **Built** (2026-12-01): textures, cube textures, buffers, shaders and vertex declarations get a wrapper at once (handle, description from the arguments); the create goes into the stream as the capture's record, the loopback decoder makes the real object and binds it, checking the description (bench: 0 differ). `DeferCreates=0` (`gta-mode.ps1 -NoDeferCreates`) turns it off |
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4 (the rest: no DXVK in the game, measuring), 5–6 | Not started |
@@ -507,6 +508,22 @@ through the ground.**
   limit there), 159–315 fps in light ones. 0 ring waits, pacing waited
   0.00 ms a frame; the host's `GetData` answers waited 0.14–2.15 ms a frame.
 - 4,051 IDirect3D9 and device answers, 0 differ; host 0 errors over 226 s.
+
+## Next game run: creates on the game side (run 19)
+
+Deploy the current build first (`.\tools\gta-mode.ps1 -Dev -Loopback
+-RenderHost -Present -NoGameDraws`), then play as in run 18, driving
+through new areas, at the 60 fps cap:
+- **As smooth as run 18**, with no missing or wrong textures or models.
+- `deferred creates: N/frame (textures, buffers, shaders, declarations)`
+  lines; **`descriptions differed` stays 0**, no `deferred create: the
+  description the game was given differs`, and no `loopback: deferred
+  IDirect3DDevice9_Create...` failures or stale handles.
+- The `sync calls per frame` line loses `CreateTexture`,
+  `CreateVertexBuffer`, `CreateIndexBuffer`, the shader creates and
+  `CreateVertexDeclaration`; what's left is `Present`, `GetBackBuffer`,
+  `GetData` and a few startup calls.
+- If anything looks off: `-NoDeferCreates` for a comparison run.
 
 Optional, if there's time (each its own short session; open items from
 below that only the game can answer):

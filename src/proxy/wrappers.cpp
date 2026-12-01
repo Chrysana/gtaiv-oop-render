@@ -1,5 +1,6 @@
 // The object-identity map and the lifetime rules for wrapped D3D9 objects.
 
+#include <cstring>
 #include <set>
 #include <string>
 #include <tuple>
@@ -97,6 +98,10 @@ void fillCaches(WrapperCore&, I*)
 {
 }
 
+// A wrapper's key in g_map: its real object, or (a deferred create not run
+// yet) its own core.
+void* mapKey(WrapperCore* c) { return c->real ? c->real : c; }
+
 WrapperCore* findLocked(void* real)
 {
     auto it = g_map.find(real);
@@ -130,8 +135,9 @@ void destroyTreeLocked(WrapperCore* c, Freed& freed)
         destroyTreeLocked(child, freed);
     }
     unlinkFromParent(c);
-    auto it = g_map.find(c->real);
+    auto it = g_map.find(mapKey(c));
     if (it != g_map.end() && it->second == c) g_map.erase(it);
+    if (lb::g_enabled && !c->real && c->handle != lb::kNoHandle) lb::forgetPending(c->handle);
     if (lb::g_enabled && c->device) c->device->shadow().forget(c);
     cap::onDestroy(c);
     staging::onDestroy(c);
@@ -232,6 +238,25 @@ I* getOrWrap(I* real, Device9Proxy* device)
     }
     ReleaseSRWLockExclusive(&g_lock);
     return static_cast<I*>(w);
+}
+
+// A deferred create's wrapper: no real object yet (see proxy.h).
+template <class W>
+WrapperCore* newDeferred(Device9Proxy* device)
+{
+    auto* w = new W(nullptr, device);
+    const uint32_t h = lb::allocHandle(nullptr);
+    if (h == lb::kNoHandle) {
+        delete w;
+        return nullptr;
+    }
+    w->core_.handle = h;
+    w->core_.refs = 1;
+    AcquireSRWLockExclusive(&g_lock);
+    g_map[&w->core_] = &w->core_;
+    countCreated(W::kKind);
+    ReleaseSRWLockExclusive(&g_lock);
+    return &w->core_;
 }
 
 template <class W, class I>
@@ -382,6 +407,55 @@ std::string refcountStats()
     return line;
 }
 
+WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device)
+{
+    switch (k) {
+    case Kind::Texture: return newDeferred<TextureProxy>(device);
+    case Kind::CubeTexture: return newDeferred<CubeTextureProxy>(device);
+    case Kind::VertexBuffer: return newDeferred<VertexBufferProxy>(device);
+    case Kind::IndexBuffer: return newDeferred<IndexBufferProxy>(device);
+    case Kind::VertexShader: return newDeferred<VertexShaderProxy>(device);
+    case Kind::PixelShader: return newDeferred<PixelShaderProxy>(device);
+    case Kind::VertexDeclaration: return newDeferred<VertexDeclarationProxy>(device);
+    default: return nullptr;
+    }
+}
+
+bool bindDeferred(WrapperCore* c, void* real)
+{
+    // What DXVK says, against what the game was told from the arguments.
+    WrapperCore probe;
+    switch (c->kind) {
+    case Kind::Texture: fillCaches(probe, static_cast<IDirect3DTexture9*>(real)); break;
+    case Kind::CubeTexture: fillCaches(probe, static_cast<IDirect3DCubeTexture9*>(real)); break;
+    case Kind::VertexBuffer: fillCaches(probe, static_cast<IDirect3DVertexBuffer9*>(real)); break;
+    case Kind::IndexBuffer: fillCaches(probe, static_cast<IDirect3DIndexBuffer9*>(real)); break;
+    default: break;
+    }
+    const bool same = !probe.descKnown || (probe.levelSlots == c->levelSlots &&
+                                           std::memcmp(&probe.desc, &c->desc, sizeof c->desc) == 0);
+    AcquireSRWLockExclusive(&g_lock);
+    auto it = g_map.find(c);
+    if (it != g_map.end() && it->second == c) g_map.erase(it);
+    g_map[real] = c;
+    c->setReal(c, real);
+    if (!same) {
+        c->desc = probe.desc;
+        if (!c->levels) c->levelSlots = probe.levelSlots;  // (no level wrapper can exist before the bind)
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!same) {
+        static unsigned logged = 0;
+        if (logged++ < 20) {
+            const D3DSURFACE_DESC& p = c->desc.surface;  // now DXVK's
+            log("deferred create: the description the game was given differs from DXVK's (%s; DXVK: format %d, "
+                "usage 0x%lX, pool %d, %ux%u, %u level slots); DXVK's is used from here",
+                kindName(c->kind), p.Format, p.Usage, p.Pool, p.Width, p.Height, probe.levelSlots);
+        }
+    }
+    return same;
+}
+
 void wrapOut(IDirect3DSwapChain9** pp, Device9Proxy* d) { wrapOutAs<SwapChainProxy>(pp, d); }
 void wrapOut(IDirect3DTexture9** pp, Device9Proxy* d) { wrapOutAs<TextureProxy>(pp, d); }
 void wrapOut(IDirect3DCubeTexture9** pp, Device9Proxy* d) { wrapOutAs<CubeTextureProxy>(pp, d); }
@@ -439,7 +513,8 @@ void purgeDevice(Device9Proxy* device)
     for (const auto& [real, core] : g_map)
         if (core->device == device) mine.push_back(core);
     for (WrapperCore* c : mine) {
-        g_map.erase(c->real);
+        g_map.erase(mapKey(c));
+        if (lb::g_enabled && !c->real && c->handle != lb::kNoHandle) lb::forgetPending(c->handle);
         if (lb::g_enabled) device->shadow().forget(c);
         cap::onDestroy(c);
         staging::onDestroy(c);

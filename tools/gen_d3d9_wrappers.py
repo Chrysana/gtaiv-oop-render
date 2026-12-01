@@ -224,6 +224,25 @@ FAST_PATHS = {
     ("IDirect3DCubeTexture9", "UnlockRect"): _STAGE_UNRECT.format(face="FaceType", level="Level"),
     ("IDirect3DSurface9", "LockRect"): _STAGE_RECT.format(face="0", level="0"),
     ("IDirect3DSurface9", "UnlockRect"): _STAGE_UNRECT.format(face="0", level="0"),
+    # Creates answered on the game side (deferred_creates.cpp, step 4c).
+    ("IDirect3DDevice9", "CreateTexture"):
+        "if (proxy::creates::texture(*this, Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle)) "
+        "return D3D_OK;",
+    ("IDirect3DDevice9", "CreateCubeTexture"):
+        "if (proxy::creates::cubeTexture(*this, EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, "
+        "pSharedHandle)) return D3D_OK;",
+    ("IDirect3DDevice9", "CreateVertexBuffer"):
+        "if (proxy::creates::vertexBuffer(*this, Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle)) "
+        "return D3D_OK;",
+    ("IDirect3DDevice9", "CreateIndexBuffer"):
+        "if (proxy::creates::indexBuffer(*this, Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle)) "
+        "return D3D_OK;",
+    ("IDirect3DDevice9", "CreateVertexShader"):
+        "if (proxy::creates::vertexShader(*this, pFunction, ppShader)) return D3D_OK;",
+    ("IDirect3DDevice9", "CreatePixelShader"):
+        "if (proxy::creates::pixelShader(*this, pFunction, ppShader)) return D3D_OK;",
+    ("IDirect3DDevice9", "CreateVertexDeclaration"):
+        "if (proxy::creates::vertexDeclaration(*this, pVertexElements, ppDecl)) return D3D_OK;",
 }
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",

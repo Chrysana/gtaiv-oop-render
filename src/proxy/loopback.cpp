@@ -24,6 +24,7 @@ constexpr uint32_t kMaxHandles = 1u << 18;
 void* g_handles[kMaxHandles];
 SRWLOCK g_handleLock = SRWLOCK_INIT;  // leaf lock: nothing is acquired while holding it
 std::vector<uint32_t> g_freeHandles;
+WrapperCore* g_pending[kMaxHandles];  // deferred creates not run yet (under g_handleLock)
 uint32_t g_nextHandle = 1;  // 0 is null
 bool g_tableFullLogged = false;
 
@@ -137,11 +138,109 @@ void failed(Op op, HRESULT hr)
             static_cast<unsigned long>(hr));
 }
 
+// A deferred create ran (step 4c): the handle gets its object, and the
+// wrapper waiting for it (if the game hasn't released it already) is bound.
+void created(Op op, uint32_t out, HRESULT hr, void* obj)
+{
+    AcquireSRWLockExclusive(&g_handleLock);
+    WrapperCore* c = nullptr;
+    if (out && out < kMaxHandles) {
+        c = g_pending[out];
+        g_pending[out] = nullptr;
+        if (SUCCEEDED(hr) && obj) g_handles[out] = obj;
+    }
+    ReleaseSRWLockExclusive(&g_handleLock);
+    if (FAILED(hr) || !obj) {
+        failed(op, FAILED(hr) ? hr : E_POINTER);
+        return;
+    }
+    creates::bound(c, obj);
+}
+
 void execute(Op op, Reader& r)
 {
     HRESULT hr = D3D_OK;
     switch (op) {
 #include "generated/decode.inc"
+    // Deferred creates (deferred_creates.cpp): the capture's record layout.
+    case Op::Cap_IDirect3DDevice9_CreateTexture: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto width = r.get<UINT>(), height = r.get<UINT>(), levels = r.get<UINT>();
+        const auto usage = r.get<DWORD>();
+        const auto format = r.get<D3DFORMAT>();
+        const auto pool = r.get<D3DPOOL>();
+        r.get<uint32_t>();  // shared handle: never deferred
+        r.get<uint32_t>();  // the result the game was told
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DTexture9* t = nullptr;
+        hr = dev->CreateTexture(width, height, levels, usage, format, pool, &t, nullptr);
+        return created(op, out, hr, t);
+    }
+    case Op::Cap_IDirect3DDevice9_CreateCubeTexture: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto edge = r.get<UINT>(), levels = r.get<UINT>();
+        const auto usage = r.get<DWORD>();
+        const auto format = r.get<D3DFORMAT>();
+        const auto pool = r.get<D3DPOOL>();
+        r.get<uint32_t>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DCubeTexture9* t = nullptr;
+        hr = dev->CreateCubeTexture(edge, levels, usage, format, pool, &t, nullptr);
+        return created(op, out, hr, t);
+    }
+    case Op::Cap_IDirect3DDevice9_CreateVertexBuffer: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto length = r.get<UINT>();
+        const auto usage = r.get<DWORD>(), fvf = r.get<DWORD>();
+        const auto pool = r.get<D3DPOOL>();
+        r.get<uint32_t>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DVertexBuffer9* b = nullptr;
+        hr = dev->CreateVertexBuffer(length, usage, fvf, pool, &b, nullptr);
+        return created(op, out, hr, b);
+    }
+    case Op::Cap_IDirect3DDevice9_CreateIndexBuffer: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto length = r.get<UINT>();
+        const auto usage = r.get<DWORD>();
+        const auto format = r.get<D3DFORMAT>();
+        const auto pool = r.get<D3DPOOL>();
+        r.get<uint32_t>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DIndexBuffer9* b = nullptr;
+        hr = dev->CreateIndexBuffer(length, usage, format, pool, &b, nullptr);
+        return created(op, out, hr, b);
+    }
+    case Op::Cap_IDirect3DDevice9_CreateVertexShader:
+    case Op::Cap_IDirect3DDevice9_CreatePixelShader: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const DWORD* function = r.blob<DWORD>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || !function || r.bad()) return staleHandle(op);
+        void* s = nullptr;
+        hr = op == Op::Cap_IDirect3DDevice9_CreateVertexShader
+                 ? dev->CreateVertexShader(function, reinterpret_cast<IDirect3DVertexShader9**>(&s))
+                 : dev->CreatePixelShader(function, reinterpret_cast<IDirect3DPixelShader9**>(&s));
+        return created(op, out, hr, s);
+    }
+    case Op::Cap_IDirect3DDevice9_CreateVertexDeclaration: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto* elements = r.blob<D3DVERTEXELEMENT9>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || !elements || r.bad()) return staleHandle(op);
+        IDirect3DVertexDeclaration9* d = nullptr;
+        hr = dev->CreateVertexDeclaration(elements, &d);
+        return created(op, out, hr, d);
+    }
     // Hand-written commands (wrappers.cpp encodes them).
     case Op::Ref_AddRef:
     case Op::Ref_Release: {
@@ -297,6 +396,19 @@ uint32_t allocHandle(void* real)
     ReleaseSRWLockExclusive(&g_handleLock);
     if (full) log("loopback warning: handle table full (%u); new objects take the sync path", kMaxHandles);
     return h;
+}
+
+void setPending(uint32_t h, WrapperCore* c)
+{
+    if (h == 0 || h >= kMaxHandles) return;
+    AcquireSRWLockExclusive(&g_handleLock);
+    g_pending[h] = c;
+    ReleaseSRWLockExclusive(&g_handleLock);
+}
+
+void forgetPending(uint32_t h)
+{
+    setPending(h, nullptr);
 }
 
 void freeHandle(uint32_t h)

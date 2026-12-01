@@ -38,6 +38,10 @@
 
 #include "protocol.h"
 
+namespace proxy {
+struct WrapperCore;
+}
+
 namespace proxy::lb {
 
 extern bool g_enabled;  // set once by init(), before any device exists
@@ -73,6 +77,11 @@ UINT vertexCount(D3DPRIMITIVETYPE type, UINT primitives);
 
 void lock();
 void unlock();
+// Deferred creates (step 4c): the wrapper waiting for handle h's real object,
+// which the decoder binds when it runs the create. forgetPending: the wrapper
+// went first.
+void setPending(uint32_t h, WrapperCore* c);
+void forgetPending(uint32_t h);
 void flushLocked();  // execute everything queued; caller holds the lock
 
 // Encodes one deferred command. Holds the lock from construction to destruction.
