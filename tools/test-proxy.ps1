@@ -132,7 +132,7 @@ foreach ($mode in $Modes) {
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note|watch)" |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note|watch|keeping)" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -148,6 +148,9 @@ foreach ($mode in $Modes) {
         }
         if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(VertexBuffer.*sent the written parts only")) {
             "FAIL  lock staging didn't notice (or leave out) the unwritten buffer bytes"; $failures++
+        }
+        if (-not ($log | Select-String "lock staging: keeping copies of format 114 textures")) {
+            "FAIL  lock staging kept no copy of proxytest's R32F table"; $failures++
         }
     }
     if ($mode -eq "watch") {

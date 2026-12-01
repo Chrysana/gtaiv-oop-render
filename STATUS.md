@@ -468,25 +468,39 @@ instead of FusionFix's borderless, to see the borderless path once in game.
   locks get their own pages (VirtualAlloc), and `-StageWatch` (a
   diagnostic) catches reads before writes and touches after Unlock.
 
-## Next game runs: the staged locks again (runs 17 and 17b)
+## Runs 17 and 17b (2026-12-01): GTA IV reads R32F tables through locks
+
+- **Run 17** (page-aligned staging): just as stuttery, fell through the
+  ground on getting into a car (fps 43.6, 50.2, **6.6**, 59.9, 54.3, ...).
+  Alignment wasn't it.
+- **Run 17b** (`-StageWatch`): **46 texture locks were read before being
+  written, all 128x128 `R32F` (format 114), all from `GTAIV.exe+0x635D3C`**,
+  at scattered offsets; the locks have flags 0 (not `READONLY`) and write
+  nothing. 0 buffer locks read, 0 touches after Unlock. The intervals with
+  the most of these reads were the slowest (24.3 fps with 18). 16 of these
+  textures are locked at startup and not touched at all. Nothing else
+  (`UpdateSurface`, `GetRenderTargetData`, ...) fills them: they're tables
+  the game fills and reads back through its own locks, likely heights.
+  Staged, those reads got the marker (about -5.6e22 as a float).
+- **The fix** (built since, passes the bench): textures in float formats
+  (`R16F` to `A32B32G32R32F`) get a copy of the whole level kept on the
+  game side, made at the first lock from the game's DXVK (one read-back per
+  level; with no DXVK in the game, step 4c, it starts as zeros). Each lock
+  starts with the old contents; Unlock sends what changed and updates the
+  copy. A 128x128 `R32F` level is 64 KB.
+
+## Next game run: the staged locks again (run 18)
 
 Deploy the current build first (`.\tools\gta-mode.ps1 -Dev -Loopback
--RenderHost -Present -NoGameDraws`), then drive fast through new areas, as
-in runs 15 and 16, at a 60 fps cap:
-- **Run 17: streaming should be as smooth as run 16b:** fps 58–60 outside
-  loading, nothing falling through the ground. If so, the alignment was it.
-- **Run 17b, if it still stutters:** the same with `-StageWatch` added. Its
-  `lock staging: watch:` lines say whether the game reads staged locks
-  before writing them or touches them after Unlock, and from where in
-  GTAIV.exe; the stats line counts them, and the locks never touched.
-- `lock staging:` lines: `partly unwritten: N texture and M buffer locks`
-  (expect M close to the buffer lock count, as in run 15), `KB left as it
-  was, the rest sent in K pieces` (K about one per partly-written lock).
-  The `the game left ...; sent the written parts only` lines replace the old
-  `filled in from the game's DXVK`.
-- **Look for wrong geometry or textures**: holes, stretched triangles, a
-  texture that's partly garbage. That would mean the game reads old
-  contents back through a lock, which the marker can't see.
+-RenderHost -Present -NoGameDraws`), then drive as in runs 15–17, at a 60
+fps cap:
+- **As smooth as run 16b:** fps 58–60 outside loading, nothing falling
+  through the ground.
+- `lock staging: keeping copies of format 114 textures` once, and `kept
+  copies: N texture levels (X KB), Y locks/frame started from them` on the
+  stats line.
+- If it still stutters: the same with `-StageWatch` again; the copied
+  textures' reads no longer show, so anything it logs is new.
 
 Optional, if there's time (each its own short session; open items from
 below that only the game can answer):

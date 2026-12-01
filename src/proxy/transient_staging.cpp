@@ -157,12 +157,14 @@ struct Touch {
 class Block {
 public:
     Block() = default;
-    explicit Block(size_t n)
+    // Starts as `init` if given (a kept copy's old contents), else the marker.
+    explicit Block(size_t n, const uint8_t* init = nullptr)
     {
         void* p = VirtualAlloc(nullptr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (!p) return;
         p_ = static_cast<uint8_t*>(p);
-        fillMarker(p_, n);
+        if (init) std::memcpy(p_, init, n);
+        else fillMarker(p_, n);
         if (watching()) {
             const size_t pages = (n + 4095) & ~size_t{4095};
             DWORD old;
@@ -230,8 +232,11 @@ private:
     uint8_t* p_ = nullptr;
 };
 
+using Copy = std::shared_ptr<std::vector<uint8_t>>;
 struct OpenRect {
     Block data;
+    Copy copy;              // a kept copy of the whole level (keepsCopy), or none
+    uint32_t topRow = 0;    // the rect's first row of blocks in the level
     uint32_t pitch = 0;      // the game's row pitch
     uint32_t leftBytes = 0;  // where the rect's first row starts in data
     uint32_t rows = 0, rowBytes = 0;
@@ -273,6 +278,9 @@ struct Counters {
 };
 Counters g_tex, g_texReported, g_buf, g_bufReported;  // under g_lock
 std::set<std::pair<DWORD, uint32_t>> g_pitchChecked;  // verify mode: (format, width) whose pitch was compared
+std::map<Key, Copy> g_copies;                          // kept copies by level
+std::set<DWORD> g_copyFormats;                         // formats whose first copy was logged
+unsigned long long g_copyBytes = 0, g_copyLocks = 0, g_copyLocksReported = 0;
 
 int g_enabled = -1;  // -1: not read yet
 
@@ -430,6 +438,62 @@ void writtenSpans(const uint8_t* row, size_t base, uint32_t n, uint32_t unit, ui
     if (at < n) out.push_back({at, n});
 }
 
+// Textures in float formats hold data, not pictures: GTA IV keeps 128x128
+// R32F tables it fills and later reads back through ordinary locks (flags 0,
+// from GTAIV.exe+0x635D3C; found with StageWatch=1, 2026-12-01). A lock that
+// starts as the marker gives it garbage (about -5.6e22 as a float), and the
+// game stutters and drops the player through the ground. So for these the
+// game side keeps a copy of the whole level: each lock starts with the old
+// contents, Unlock sends what changed and updates the copy. They're small.
+bool keepsCopy(D3DFORMAT f)
+{
+    switch (f) {
+    case D3DFMT_R16F:
+    case D3DFMT_G16R16F:
+    case D3DFMT_A16B16G16R16F:
+    case D3DFMT_R32F:
+    case D3DFMT_G32R32F:
+    case D3DFMT_A32B32G32R32F: return true;
+    default: return false;
+    }
+}
+
+// The kept copy of a level, made at its first lock from the game's DXVK (one
+// read-back per level; with no DXVK in the game, step 4c, it starts as zeros,
+// as a new resource does there).
+Copy copyOf(const WrapperCore& c, UINT face, UINT level, D3DFORMAT format, uint32_t pitch, uint32_t levelRows,
+            uint32_t width, uint32_t height)
+{
+    const Key key{&c, face, level};
+    AcquireSRWLockShared(&g_lock);
+    auto found = g_copies.find(key);
+    Copy have = found != g_copies.end() ? found->second : nullptr;
+    ReleaseSRWLockShared(&g_lock);
+    if (have) return have;
+    auto v = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(levelRows) * pitch);
+    {
+        lb::SyncScope sync;
+        D3DLOCKED_RECT lr{};
+        if (FAILED(realLock(c, face, level, &lr, nullptr, D3DLOCK_READONLY))) return nullptr;
+        const uint32_t n = std::min(pitch, static_cast<uint32_t>(lr.Pitch));
+        for (uint32_t y = 0; y < levelRows; ++y)
+            std::memcpy(v->data() + static_cast<size_t>(y) * pitch,
+                        static_cast<const uint8_t*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch, n);
+        realUnlock(c, face, level);
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    auto [it, fresh] = g_copies.try_emplace(key, v);
+    if (fresh) g_copyBytes += v->size();
+    const bool first = fresh && g_copyFormats.insert(static_cast<DWORD>(format)).second;
+    Copy result = it->second;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (first)
+        log("lock staging: keeping copies of format %d textures on the game side (data the game reads back "
+            "through its locks; first: %ux%u, level %u)",
+            format, width, height, level);
+    return result;
+}
+
 }  // namespace
 
 bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags)
@@ -457,7 +521,13 @@ bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const 
     o.width = d.Width;
     o.height = d.Height;
     const size_t bytes = static_cast<size_t>(o.rows) * o.pitch;
-    o.data = Block(bytes);
+    o.topRow = static_cast<uint32_t>(r.top) / f.blockH;
+    if (keepsCopy(d.Format)) {
+        const uint32_t levelRows = (d.Height + f.blockH - 1) / f.blockH;
+        o.copy = copyOf(c, face, level, d.Format, o.pitch, levelRows, d.Width, d.Height);
+        if (!o.copy) return false;  // DXVK answers it
+    }
+    o.data = Block(bytes, o.copy ? o.copy->data() + static_cast<size_t>(o.topRow) * o.pitch : nullptr);
     if (!o.data) return false;  // out of memory: DXVK answers it
 
     // Verify mode: once per format and width, DXVK's pitch against ours (a
@@ -485,6 +555,7 @@ bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const 
     if (fresh) {
         ++g_tex.locks;
         g_tex.lockedBytes += static_cast<unsigned long long>(it->second.rows) * it->second.rowBytes;
+        if (it->second.copy) ++g_copyLocks;
     }
     ReleaseSRWLockExclusive(&g_lock);
     if (!fresh) return false;  // already locked: let DXVK say so
@@ -546,6 +617,10 @@ bool unlockRect(WrapperCore& c, UINT face, UINT level)
     lb::lock();
     if (o.flags & D3DLOCK_DISCARD) {  // nothing old to keep
         send(0, o.rows, 0, o.rowBytes);
+        if (o.copy)
+            for (uint32_t y = 0; y < o.rows; ++y)
+                std::memcpy(o.copy->data() + static_cast<size_t>(o.topRow + y) * o.pitch + o.leftBytes,
+                            first + static_cast<size_t>(y) * o.pitch, o.rowBytes);
     } else {
         Spans spans, group;
         uint32_t groupStart = 0;
@@ -553,8 +628,24 @@ bool unlockRect(WrapperCore& c, UINT face, UINT level)
             for (const auto& [b0, b1] : group) send(groupStart, end, b0, b1);
         };
         for (uint32_t y = 0; y < o.rows; ++y) {
-            writtenSpans(first + static_cast<size_t>(y) * o.pitch, o.leftBytes + static_cast<size_t>(y) * o.pitch,
-                         o.rowBytes, f.bytesPerBlock, 0, spans, unwritten);
+            uint8_t* row = first + static_cast<size_t>(y) * o.pitch;
+            if (o.copy) {
+                // What changed against the copy, in whole blocks; the copy takes it.
+                uint8_t* old = o.copy->data() + static_cast<size_t>(o.topRow + y) * o.pitch + o.leftBytes;
+                spans.clear();
+                uint32_t a = 0, b = o.rowBytes;
+                while (a < b && row[a] == old[a]) ++a;
+                while (b > a && row[b - 1] == old[b - 1]) --b;
+                if (a < b) {
+                    a = a / f.bytesPerBlock * f.bytesPerBlock;
+                    b = std::min(o.rowBytes, (b + f.bytesPerBlock - 1) / f.bytesPerBlock * f.bytesPerBlock);
+                    spans.push_back({a, b});
+                    std::memcpy(old + a, row + a, b - a);
+                }
+            } else {
+                writtenSpans(row, o.leftBytes + static_cast<size_t>(y) * o.pitch, o.rowBytes, f.bytesPerBlock, 0,
+                             spans, unwritten);
+            }
             if (y == 0 || spans != group) {
                 if (y) flushGroup(y);
                 group.swap(spans);
@@ -568,7 +659,7 @@ bool unlockRect(WrapperCore& c, UINT face, UINT level)
     AcquireSRWLockExclusive(&g_lock);
     bool last = false;
     const bool logIt = notePartial(g_tex, unwritten, pieces, &last);
-    const bool logRead = noteTouch(g_tex, touch);
+    const bool logRead = !o.copy && noteTouch(g_tex, touch);  // a copy's lock has the old contents to read
     ReleaseSRWLockExclusive(&g_lock);
     if (logRead)
         log("lock staging: watch: the game read a staged lock before writing it (%s, format %d, level %u of %ux%u, "
@@ -673,6 +764,10 @@ void onDestroyTransient(const WrapperCore* c)
     AcquireSRWLockExclusive(&g_lock);
     for (auto it = g_open.lower_bound({c, 0, 0}); it != g_open.end() && std::get<0>(it->first) == c;)
         it = g_open.erase(it);
+    for (auto it = g_copies.lower_bound({c, 0, 0}); it != g_copies.end() && std::get<0>(it->first) == c;) {
+        g_copyBytes -= it->second->size();
+        it = g_copies.erase(it);
+    }
     g_openBuffers.erase(c);
     ReleaseSRWLockExclusive(&g_lock);
 }
@@ -685,6 +780,9 @@ std::string transientStats(double frames)
     g_texReported = g_tex;
     g_bufReported = g_buf;
     const size_t open = g_open.size() + g_openBuffers.size();
+    const size_t copies = g_copies.size();
+    const unsigned long long copyBytes = g_copyBytes, copyLocks = g_copyLocks - g_copyLocksReported;
+    g_copyLocksReported = g_copyLocks;
     ReleaseSRWLockExclusive(&g_lock);
     if (!tt.locks && !bt.locks) return {};
     // Touches after Unlock the fault handler kept: logged here, outside it.
@@ -712,6 +810,11 @@ std::string transientStats(double frames)
              open, td.partial, bd.partial, (td.unwrittenBytes + bd.unwrittenBytes) / 1024.0, td.pieces + bd.pieces,
              tt.partial, bt.partial, (tt.unwrittenBytes + bt.unwrittenBytes) / 1048576.0, tt.locks, bt.locks);
     std::string out = line;
+    if (copies || copyLocks) {
+        snprintf(line, sizeof line, "; kept copies: %zu texture levels (%.0f KB), %.1f locks/frame started from them",
+                 copies, copyBytes / 1024.0, copyLocks / frames);
+        out += line;
+    }
     if (g_watch > 0) {
         snprintf(line, sizeof line,
                  "; watch: read before written %llu texture and %llu buffer locks this interval (%llu and %llu in "

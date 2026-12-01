@@ -548,6 +548,46 @@ int wmain(int argc, wchar_t** argv)
         release(mvb);
         CHECK(ok, "managed buffer locks: writes arrive, unwritten bytes keep their value");
     }
+    {
+        // A float texture used as a table, as GTA IV does with R32F: filled,
+        // then read back through an ordinary lock (flags 0), then one texel
+        // changed. Staged, the proxy keeps a copy so the read sees the data.
+        IDirect3DTexture9* table = nullptr;
+        bool ok = SUCCEEDED(dev->CreateTexture(16, 16, 1, 0, D3DFMT_R32F, D3DPOOL_MANAGED, &table, nullptr));
+        D3DLOCKED_RECT tr{};
+        const auto at = [&](int x, int y) {
+            return reinterpret_cast<float*>(static_cast<uint8_t*>(tr.pBits) + y * tr.Pitch) + x;
+        };
+        if (ok && SUCCEEDED(table->LockRect(0, &tr, nullptr, 0))) {
+            for (int y = 0; y < 16; ++y)
+                for (int x = 0; x < 16; ++x) *at(x, y) = static_cast<float>(y * 16 + x) * 1.5f;
+            table->UnlockRect(0);
+        } else {
+            ok = false;
+        }
+        if (ok && SUCCEEDED(table->LockRect(0, &tr, nullptr, 0))) {
+            ok = *at(5, 7) == 117 * 1.5f && *at(15, 15) == 255 * 1.5f;  // read back, nothing written
+            table->UnlockRect(0);
+        } else {
+            ok = false;
+        }
+        RECT one{2, 2, 3, 3};
+        if (ok && SUCCEEDED(table->LockRect(0, &tr, &one, 0))) {
+            ok = *static_cast<float*>(tr.pBits) == 34 * 1.5f;
+            *static_cast<float*>(tr.pBits) = 99.0f;
+            table->UnlockRect(0);
+        } else {
+            ok = false;
+        }
+        if (ok && SUCCEEDED(table->LockRect(0, &tr, nullptr, D3DLOCK_READONLY))) {
+            ok = *at(2, 2) == 99.0f && *at(3, 2) == 35 * 1.5f && *at(5, 7) == 117 * 1.5f;
+            table->UnlockRect(0);
+        } else {
+            ok = false;
+        }
+        release(table);
+        CHECK(ok, "float texture as a table: locks read back what was written, changes arrive");
+    }
     D3DVERTEXBUFFER_DESC vbd{};
     D3DINDEXBUFFER_DESC ibd{};
     if (vb) vb->GetDesc(&vbd);
