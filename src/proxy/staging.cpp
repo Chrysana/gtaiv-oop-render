@@ -129,7 +129,8 @@ bool lock(WrapperCore& c, UINT offset, UINT size, void** data, DWORD flags)
     const DWORD usage = vb ? c.desc.vertexBuffer.Usage : c.desc.indexBuffer.Usage;
     const D3DPOOL pool = vb ? c.desc.vertexBuffer.Pool : c.desc.indexBuffer.Pool;
     const UINT total = vb ? c.desc.vertexBuffer.Size : c.desc.indexBuffer.Size;
-    if (!(usage & D3DUSAGE_DYNAMIC) || pool != D3DPOOL_DEFAULT || offset >= total) return false;
+    if (offset >= total) return false;
+    if (!(usage & D3DUSAGE_DYNAMIC) || pool != D3DPOOL_DEFAULT) return lockStatic(c, offset, size, data, flags);
     const UINT n = size ? size : total - offset;
     if (n > total - offset) return false;  // out of range: let DXVK answer it
     AcquireSRWLockExclusive(&g_lock);
@@ -178,12 +179,13 @@ bool unlock(WrapperCore& c)
     }
     ReleaseSRWLockExclusive(&g_lock);
     lb::unlock();
-    return mine;
+    return mine || unlockStatic(c);
 }
 
 void onDestroy(const WrapperCore* c)
 {
     if (!lb::g_enabled) return;
+    onDestroyTransient(c);
     AcquireSRWLockExclusive(&g_lock);
     if (auto it = g_staged.find(c); it != g_staged.end()) {
         g_bytes -= it->second.copy.size();

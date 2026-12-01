@@ -195,6 +195,58 @@ void execute(Op op, Reader& r)
         }
         break;
     }
+    case Op::UploadRect: {  // a staged texture or surface lock (transient_staging.cpp): the same, row by row
+        const uint32_t h = r.get<uint32_t>();
+        const auto target = r.get<UploadTarget>();
+        const auto face = r.get<UINT>();
+        const auto level = r.get<UINT>();
+        const auto hasRect = r.get<uint32_t>();
+        RECT rect{};
+        rect.left = r.get<LONG>();
+        rect.top = r.get<LONG>();
+        rect.right = r.get<LONG>();
+        rect.bottom = r.get<LONG>();
+        const auto flags = r.get<DWORD>();
+        const auto rows = r.get<uint32_t>();
+        const auto rowBytes = r.get<uint32_t>();
+        uint32_t n = 0;
+        const uint8_t* data = r.bytes(&n);
+        void* self = h && h < kMaxHandles ? g_handles[h] : nullptr;
+        if (!self || !data || r.bad() || n < rows * rowBytes) {
+            staleHandle(op);
+            return;
+        }
+        const RECT* area = hasRect ? &rect : nullptr;
+        D3DLOCKED_RECT lr{};
+        const auto copy = [&] {
+            for (uint32_t y = 0; y < rows; ++y)
+                std::memcpy(static_cast<uint8_t*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch,
+                            data + static_cast<size_t>(y) * rowBytes, rowBytes);
+        };
+        if (target == UploadTarget::Texture) {
+            auto* t = static_cast<IDirect3DTexture9*>(self);
+            hr = t->LockRect(level, &lr, area, flags);
+            if (SUCCEEDED(hr)) {
+                copy();
+                t->UnlockRect(level);
+            }
+        } else if (target == UploadTarget::CubeTexture) {
+            auto* t = static_cast<IDirect3DCubeTexture9*>(self);
+            hr = t->LockRect(static_cast<D3DCUBEMAP_FACES>(face), level, &lr, area, flags);
+            if (SUCCEEDED(hr)) {
+                copy();
+                t->UnlockRect(static_cast<D3DCUBEMAP_FACES>(face), level);
+            }
+        } else {
+            auto* s = static_cast<IDirect3DSurface9*>(self);
+            hr = s->LockRect(&lr, area, flags);
+            if (SUCCEEDED(hr)) {
+                copy();
+                s->UnlockRect();
+            }
+        }
+        break;
+    }
     default:
         staleHandle(op);
         return;

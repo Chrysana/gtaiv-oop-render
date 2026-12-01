@@ -357,6 +357,58 @@ int wmain(int argc, wchar_t** argv)
     hr = lvl1->LockRect(&lr, nullptr, D3DLOCK_READONLY);
     if (SUCCEEDED(hr)) lvl1->UnlockRect();
     CHECK(SUCCEEDED(hr), "Surface::LockRect (mip 1)");
+    {
+        // Texture locks staged on the game side (milestone 4): a rect written
+        // in part (one row of it left alone), a lock that writes nothing,
+        // then a level-surface lock and a cube face. A read-only lock sees
+        // every write, and the texels the game didn't touch keep their value.
+        RECT part{8, 8, 24, 16};  // 16x8
+        hr = tex->LockRect(0, &lr, &part, 0);
+        if (SUCCEEDED(hr)) {
+            for (int y = 0; y < 8; ++y)
+                if (y != 3) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x40, 16 * 4);
+            tex->UnlockRect(0);
+        }
+        HRESULT h2 = tex->LockRect(0, &lr, nullptr, 0);  // writes nothing
+        if (SUCCEEDED(h2)) tex->UnlockRect(0);
+        IDirect3DSurface9* s1 = nullptr;
+        tex->GetSurfaceLevel(1, &s1);
+        HRESULT h3 = s1 ? s1->LockRect(&lr, nullptr, 0) : E_FAIL;
+        if (SUCCEEDED(h3)) {
+            for (int y = 0; y < 32; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x22, 32 * 4);
+            s1->UnlockRect();
+        }
+        bool ok = SUCCEEDED(hr) && SUCCEEDED(h2) && SUCCEEDED(h3);
+        if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, D3DLOCK_READONLY))) {
+            const auto px = [&](int x, int y) { return static_cast<const uint8_t*>(lr.pBits)[y * lr.Pitch + x * 4]; };
+            ok = ok && px(8, 8) == 0x40 && px(23, 15) == 0x40 && px(8, 11) == 0x80 && px(23, 11) == 0x80 &&
+                 px(0, 0) == 0x80 && px(63, 63) == 0x80;
+            tex->UnlockRect(0);
+        } else {
+            ok = false;
+        }
+        if (s1 && SUCCEEDED(s1->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+            ok = ok && static_cast<const uint8_t*>(lr.pBits)[31 * lr.Pitch + 31 * 4] == 0x22;
+            s1->UnlockRect();
+        } else {
+            ok = false;
+        }
+        release(s1);
+        CHECK(ok, "texture locks: written rows arrive, unwritten texels keep their value");
+        IDirect3DCubeTexture9* cube = nullptr;
+        bool cubeOk = SUCCEEDED(dev->CreateCubeTexture(16, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &cube, nullptr));
+        if (cubeOk && SUCCEEDED(cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, nullptr, 0))) {
+            for (int y = 0; y < 4; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x5A, 4 * 8);
+            cube->UnlockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0);
+            cubeOk = SUCCEEDED(cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, nullptr, D3DLOCK_READONLY)) &&
+                     static_cast<const uint8_t*>(lr.pBits)[3 * lr.Pitch + 31] == 0x5A;
+            if (cubeOk) cube->UnlockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0);
+        } else {
+            cubeOk = false;
+        }
+        release(cube);
+        CHECK(cubeOk, "cube texture lock (DXT1): the rows arrive");
+    }
     dev->SetTexture(0, tex);
     IDirect3DBaseTexture9* bound = nullptr;
     dev->GetTexture(0, &bound);
@@ -448,6 +500,36 @@ int wmain(int argc, wchar_t** argv)
         ib->Unlock();
     }
     CHECK(SUCCEEDED(hr), "IndexBuffer::Lock/Unlock");
+    {
+        // A managed buffer's locks, staged on the game side (milestone 4):
+        // filled, then a range written in part. A read-only lock sees the
+        // writes, and the bytes the game didn't touch keep their value.
+        IDirect3DVertexBuffer9* mvb = nullptr;
+        bool ok = SUCCEEDED(dev->CreateVertexBuffer(4096, 0, 0, D3DPOOL_MANAGED, &mvb, nullptr));
+        void* p = nullptr;
+        if (ok && SUCCEEDED(mvb->Lock(0, 0, &p, 0))) {
+            std::memset(p, 0x11, 4096);
+            mvb->Unlock();
+        } else {
+            ok = false;
+        }
+        if (ok && SUCCEEDED(mvb->Lock(1024, 1024, &p, 0))) {
+            std::memset(p, 0x77, 256);  // bytes 1024-1279; 1280-2047 left alone
+            mvb->Unlock();
+        } else {
+            ok = false;
+        }
+        if (ok && SUCCEEDED(mvb->Lock(0, 0, &p, D3DLOCK_READONLY))) {
+            const auto* b = static_cast<const uint8_t*>(p);
+            ok = b[0] == 0x11 && b[1023] == 0x11 && b[1024] == 0x77 && b[1279] == 0x77 && b[1280] == 0x11 &&
+                 b[2047] == 0x11 && b[4095] == 0x11;
+            mvb->Unlock();
+        } else {
+            ok = false;
+        }
+        release(mvb);
+        CHECK(ok, "managed buffer locks: writes arrive, unwritten bytes keep their value");
+    }
     D3DVERTEXBUFFER_DESC vbd{};
     D3DINDEXBUFFER_DESC ibd{};
     if (vb) vb->GetDesc(&vbd);

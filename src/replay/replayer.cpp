@@ -734,6 +734,7 @@ void executeOp(Op op, uint32_t handle, Reader& r)
         return;
     case Op::FreeHandle: r.get<uint32_t>(); destroy(handle); return;
     case Op::UploadBuffer: r.get<uint32_t>(); uploadBuffer(handle, r); return;  // a staged lock: same layout
+    case Op::UploadRect: r.get<uint32_t>(); uploadRect(handle, r); return;      // a staged texture lock: same layout
     case Op::Cap_UploadBuffer: r.get<uint32_t>(); uploadBuffer(handle, r); return;
     case Op::Cap_UploadRect: r.get<uint32_t>(); uploadRect(handle, r); return;
     case Op::Cap_UploadBox: r.get<uint32_t>(); uploadBox(handle, r); return;

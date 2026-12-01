@@ -129,10 +129,23 @@ foreach ($mode in $Modes) {
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: " |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note)" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
+    if ($mode -ne "passthrough") {
+        # Texture and static buffer locks answered on the game side (milestone 4): proxytest leaves part of
+        # a texture lock and of a buffer lock unwritten, which the proxy fills in from its own DXVK.
+        $staged = ($log | Select-String "lock staging: .*; (\d+) texture and (\d+) static buffer locks in all").Matches
+        if (-not ($staged | Where-Object { [double]$_.Groups[1].Value -gt 0 })) { "FAIL  no texture locks were staged"; $failures++ }
+        if (-not ($staged | Where-Object { [double]$_.Groups[2].Value -gt 0 })) { "FAIL  no static buffer locks were staged"; $failures++ }
+        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(Texture.*filled in from the game's DXVK")) {
+            "FAIL  lock staging didn't notice (or fill in) the unwritten texels"; $failures++
+        }
+        if (-not ($log | Select-String "lock staging: the game left \d+ of \d+ locked bytes unwritten \(VertexBuffer.*filled in from the game's DXVK")) {
+            "FAIL  lock staging didn't notice (or fill in) the unwritten buffer bytes"; $failures++
+        }
+    }
 
     if ($isPresent -and -not ($log | Select-String "present: the game's DXVK renders to a hidden window")) {
         "FAIL  the proxy didn't put its device on a hidden window"; $failures++

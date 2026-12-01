@@ -205,16 +205,25 @@ CAPTURE_PRE_HOOKS = {  # before the real call
 #                            was told (the decoder checks it against the real one)
 #   FreeHandle               the game side destroyed the wrapper: the handle is free
 #   UploadBuffer             bytes the game wrote into a staged buffer lock (staging.h)
-PROTOCOL_OPS = ["Ref_AddRef", "Ref_Release", "FreeHandle", "UploadBuffer"]
+#   UploadRect               the rows of a staged texture or surface lock (staging.h; Cap_UploadRect's layout)
+PROTOCOL_OPS = ["Ref_AddRef", "Ref_Release", "FreeHandle", "UploadBuffer", "UploadRect"]
 # Sync calls that may be answered on the game side first (loopback mode): the
 # statement runs before the flush and returns if it handled the call.
 _STAGE_LOCK = "if (proxy::staging::lock(core_, OffsetToLock, SizeToLock, ppbData, Flags)) return D3D_OK;"
 _STAGE_UNLOCK = "if (proxy::staging::unlock(core_)) return D3D_OK;"
+_STAGE_RECT = "if (proxy::staging::lockRect(core_, {face}, {level}, pLockedRect, pRect, Flags)) return D3D_OK;"
+_STAGE_UNRECT = "if (proxy::staging::unlockRect(core_, {face}, {level})) return D3D_OK;"
 FAST_PATHS = {
     ("IDirect3DVertexBuffer9", "Lock"): _STAGE_LOCK,
     ("IDirect3DIndexBuffer9", "Lock"): _STAGE_LOCK,
     ("IDirect3DVertexBuffer9", "Unlock"): _STAGE_UNLOCK,
     ("IDirect3DIndexBuffer9", "Unlock"): _STAGE_UNLOCK,
+    ("IDirect3DTexture9", "LockRect"): _STAGE_RECT.format(face="0", level="Level"),
+    ("IDirect3DTexture9", "UnlockRect"): _STAGE_UNRECT.format(face="0", level="Level"),
+    ("IDirect3DCubeTexture9", "LockRect"): _STAGE_RECT.format(face="FaceType", level="Level"),
+    ("IDirect3DCubeTexture9", "UnlockRect"): _STAGE_UNRECT.format(face="FaceType", level="Level"),
+    ("IDirect3DSurface9", "LockRect"): _STAGE_RECT.format(face="0", level="0"),
+    ("IDirect3DSurface9", "UnlockRect"): _STAGE_UNRECT.format(face="0", level="0"),
 }
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",

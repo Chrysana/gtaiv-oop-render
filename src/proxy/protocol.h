@@ -72,7 +72,8 @@ struct CaptureHeader {
 // 4: records may ask for a reply (kFlagReply); query GetData is recorded
 // 5: IDirect3D9's queries (Cap_IDirect3D9_*) and failed CreateDevice calls (handle 0) are recorded
 // 6: the device's queries (Cap_IDirect3DDevice9_TestCooperativeLevel and co.) are recorded
-constexpr uint32_t kCaptureVersion = 6;
+// 7: texture and surface locks are UploadRect commands in the stream (staging.h)
+constexpr uint32_t kCaptureVersion = 7;
 static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
 
 // ---- replies (the render host's answers, host.h) -------------------------------------

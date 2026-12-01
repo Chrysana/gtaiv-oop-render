@@ -14,6 +14,9 @@
 //             directly. Counted per method, because in the out-of-process
 //             version every one of them is a round trip.
 //
+//   Lock/Unlock  of buffers, textures and lockable surfaces: answered on the
+//             game side (staging.h); Unlock is an UploadBuffer or UploadRect
+//             command.
 //   AddRef/Release  answered from the game-side count; the real calls are
 //             commands too (Ref_AddRef/Ref_Release, wrappers.cpp). A wrapper
 //             is destroyed when the game-side count reaches zero, and its
@@ -95,6 +98,16 @@ public:
         const uint32_t padded = (n + 3) & ~3u;
         std::memset(p_ + n, 0, padded - n);
         p_ += padded;
+    }
+    // A blob the caller fills in: writes the count, returns where the bytes go.
+    uint8_t* reserve(uint32_t n)
+    {
+        put(n);
+        uint8_t* data = p_;
+        const uint32_t padded = (n + 3) & ~3u;
+        std::memset(p_ + n, 0, padded - n);
+        p_ += padded;
+        return data;
     }
 
 private:

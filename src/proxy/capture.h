@@ -14,6 +14,9 @@
 //                      an UploadBuffer command, part of the deferred calls.
 //                      (Their memory is also ~250x slower to read than to
 //                      write: DXVK maps them where the GPU reads them.)
+//                      Texture, lockable-surface and static buffer locks
+//                      are staged too (UploadRect and UploadBuffer commands),
+//                      unless StageLocks=0.
 //   wrapper destroyed  a FreeHandle command, part of the deferred calls: the
 //                      handle is gone (it may be reused)
 //   device destroyed   Cap_Destroy with the device's handle

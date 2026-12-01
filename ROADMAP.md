@@ -721,6 +721,27 @@ Texture and buffer `Lock`/`Unlock` go through a staging ring in shared memory.
 The game never holds the real resource data. This is the milestone that
 actually frees address space.
 
+- [ ] **Locks on the game side** (built 2026-12-01, `transient_staging.cpp`).
+      Dynamic default-pool buffers already were (2a, with a lasting
+      write-watched copy, 2.6 MB in all). Now texture levels, cube faces,
+      lockable surfaces and every other buffer are too, but with a buffer
+      for that one lock, freed at Unlock: their data is what this milestone
+      moves out. Unlock sends the locked rows (`UploadRect`, the layout of
+      `Cap_UploadRect`) or range (`UploadBuffer`) through the stream, which
+      both the loopback decoder and the host apply. The game's pitch is
+      DXVK's (whole blocks, 4-byte aligned; checked in verify mode).
+      The catch: the game can't see what a resource held before. A lock
+      that writes only part of what it locked would lose the rest. So the
+      buffer starts filled with an 8-byte marker pattern (laid by offset,
+      so a solid colour can't look like it), and at Unlock runs of it that
+      are still there are counted, logged, and for now filled in from the
+      game's DXVK. If GTA IV never leaves any, 4c needs nothing more here;
+      if it does, those resources need a copy somewhere (or a round trip to
+      the host). A lock that reads old data back can't be seen this way:
+      it would show as wrong textures. Render targets, depth surfaces,
+      default-pool surfaces that aren't dynamic, and read-only locks still
+      go to the game's DXVK.
+
 ### 5. Sync points and lifecycle
 Queries, `GetRenderTargetData`, `Reset`, device loss, alt-tab, resolution
 changes. Every call that has to wait for the host stalls the pipeline, so keep

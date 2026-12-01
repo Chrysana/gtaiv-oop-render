@@ -13,6 +13,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost   # milestone 3: RenderHost.exe mirrors the game live (-HostArgs "--show")
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present   # step 3a: what you see is the render host's frame
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws   # step 3b: only the host draws
+.\tools\gta-mode.ps1 -Dev -Loopback -NoStageLocks   # texture and static buffer locks go to the game's DXVK again
 .\tools\gta-mode.ps1 -Dev -Dxvk build\third_party\dxvk\dxvk-3.2\x32\d3d9.dll   # the proxy over another DXVK
 .\tools\gta-mode.ps1             # show the current state
 
@@ -35,6 +36,9 @@ HostFramesAhead=, default 2; -NoGameDraws sets GameDraws=0, so the game's
 own DXVK stops drawing). -HostReplies wait|off sets HostReplies=
 (default check: the host's replies are checked as they come in). The folder
 stays after -Normal, where nothing loads it.
+-NoStageLocks sets StageLocks=0: texture, surface and static buffer locks go
+to the game's DXVK instead of being answered on the game side (milestone 4;
+on by default in loopback mode).
 -Dxvk <x86 d3d9.dll> copies that DXVK in as dxvk_custom_d3d9.dll and points
 the proxy at it (Real= in D3D9Proxy.ini), leaving FusionFix's DXVK alone.
 Without -Dxvk (and with -Normal) the custom copy and the Real= line go.
@@ -58,6 +62,7 @@ param(
     [ValidateRange(1, 8)]
     [int]$FramesAhead = 2,  # -Present: how far the game may run ahead of the host's Present
     [switch]$NoGameDraws,   # -Present: step 3b, the game's own DXVK stops drawing (GameDraws=0)
+    [switch]$NoStageLocks,  # loopback: texture and static buffer locks go to the game's DXVK (StageLocks=0)
     [ValidateSet("check", "wait", "off")]
     [string]$HostReplies = "check",  # the host's replies: checked as they come, waited for, or none
     [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
@@ -168,6 +173,7 @@ if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
 if ($Present -and -not $RenderHost) { throw "-Present goes with -RenderHost" }
 if ($PSBoundParameters.ContainsKey("FramesAhead") -and -not $Present) { throw "-FramesAhead goes with -Present" }
 if ($NoGameDraws -and -not $Present) { throw "-NoGameDraws goes with -Present" }
+if ($NoStageLocks -and -not $Loopback) { throw "-NoStageLocks goes with -Loopback" }
 if ($PSBoundParameters.ContainsKey("HostReplies") -and -not $RenderHost) { throw "-HostReplies goes with -RenderHost" }
 if ($RenderHost) {
     if (-not (Test-Path $builtHost)) { throw "No RenderHost.exe at $builtHost; build the x64 preset first." }
@@ -218,6 +224,8 @@ elseif ($Dev) {
     Set-ProxySetting "ShadowVerify" $(if ($Verify) { "1" } else { $null })
     Set-ProxySetting "Interop" $(if ($Interop -ne "log") { $Interop } else { $null })
     "DXVK interop: $Interop (D3D9Proxy.ini)"
+    Set-ProxySetting "StageLocks" $(if ($NoStageLocks) { "0" } else { $null })
+    if ($Loopback) { "lock staging: $(if ($NoStageLocks) { 'off (StageLocks=0)' } else { 'on' })" }
     if ($RenderHost) {
         New-Item -ItemType Directory -Force $hostDir | Out-Null
         Copy-Item $builtHost (Join-Path $hostDir "RenderHost.exe") -Force

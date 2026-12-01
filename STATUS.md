@@ -32,9 +32,10 @@ Last updated: 2026-12-01. For the plan and the detailed findings, see
 | **Milestone 3** | **Complete** (2026-11-28): every frame on screen is drawn by `RenderHost.exe` (x64 DXVK); the game's DXVK draws nothing and uses ~0.5% of the GPU |
 | 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Tested in game** (run 14, 2026-11-28): **4,032 answers, 0 differ**. The host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. One fix found on the bench: the driver DLL's name is per bitness |
 | 4b: the host answers the device's queries (`device_queries.cpp`) | **Built** (2026-12-01): `TestCooperativeLevel`, `GetAvailableTextureMem`, `GetDeviceCaps`, `GetDisplayMode` and `GetNumberOfSwapChains` are recorded, the host runs them on its device, and the game checks the answers (bench: 0 differ). `GetCreationParameters` is answered on the game side from what the game passed to `CreateDevice`: with `Host=present` the game's DXVK used to report our hidden window as the focus window |
+| 4: texture and static buffer locks on the game side (`transient_staging.cpp`) | **Built** (2026-12-01): `LockRect` of textures, cube faces and lockable surfaces, and `Lock` of buffers outside the dynamic default pool, get a buffer of the proxy's for that lock; Unlock sends `UploadRect`/`UploadBuffer` commands, which the game's DXVK (loopback decoder) and the host both apply. Nothing is kept after Unlock. Parts the game leaves unwritten (found by a marker pattern) are filled in from the game's DXVK for now, and logged: that tells whether step 4c needs more. `StageLocks=0` (`gta-mode.ps1 -NoStageLocks`) turns it off |
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
-| 4–6 | Not started |
+| 4 (the rest: no DXVK in the game, measuring), 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
 -NoGameDraws` (since run 13). Run `.\tools\gta-mode.ps1 -Normal` before
@@ -426,6 +427,16 @@ first (`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
   window` is logged, and no `device mismatch`. Since step 3a the game was
   told our hidden window was its focus window; now it gets its own. Watch
   for anything different about the window: alt-tab, the mouse, focus.
+- **Staged texture and static buffer locks** (on by default in loopback).
+  The `sync calls per frame` line no longer lists `IDirect3DTexture9::LockRect`,
+  `UnlockRect` or the managed buffers' `Lock`/`Unlock`; `lock staging:`
+  lines show how many went through the game side. The key number:
+  `partly unwritten`. If it stays 0, GTA IV writes every byte it locks and
+  4c needs nothing more for locks; if not, the `the game left N of M locked
+  bytes unwritten` lines say which kind. Watch for wrong textures (it would
+  mean the game reads old texels back, which the marker can't see), and for
+  stutter while driving fast through new areas (streaming), against run 14.
+  If anything looks off: `-NoStageLocks` turns it off for a comparison run.
 
 ## Next work (no game needed)
 

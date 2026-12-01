@@ -14,6 +14,7 @@
 #pragma once
 
 #include <windows.h>
+#include <d3d9.h>
 
 #include <string>
 
@@ -30,5 +31,35 @@ bool lock(WrapperCore& c, UINT offset, UINT size, void** data, DWORD flags);
 bool unlock(WrapperCore& c);
 void onDestroy(const WrapperCore* c);  // the wrapper is going away: drops its copy
 std::string stats(double frames);     // one line for the periodic report, empty if unused
+
+// ---- locks without a lasting copy (milestone 4, transient_staging.cpp) -----------------
+//
+// LockRect of a texture level, a cube face's level, or a lockable surface
+// (not a render target or depth stencil), and Lock of a vertex or index
+// buffer outside the dynamic default pool (lock() hands those on), are
+// answered on the game side too, with a buffer of its own for that lock.
+// Unlock encodes an UploadRect command with the locked rows (the layout of
+// Cap_UploadRect, protocol.h) or an UploadBuffer with the locked range, which
+// the loopback decoder and the render host both execute. Unlike the dynamic
+// buffers above, nothing is kept after Unlock: resource data is what
+// milestone 4 moves out of the game.
+//
+// So the game never sees what a resource held before. The buffer starts
+// filled with a marker pattern; at Unlock, runs of it the game didn't
+// overwrite are counted and, while the game's DXVK is still there, filled in
+// from the real resource before the upload goes out. The log says how often
+// that was needed, which tells whether step 4 (no DXVK in the game) needs more.
+//
+//   StageLocks=0          off: these locks take the sync path
+//                         (D3D9Proxy.ini [Proxy]; environment D3D9PROXY_STAGE_LOCKS)
+
+// face: a cube face (0 for the rest); level: 0 for a surface. True if answered here.
+bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags);
+bool unlockRect(WrapperCore& c, UINT face, UINT level);
+// A vertex or index buffer that isn't dynamic in the default pool (lock() checked the rest).
+bool lockStatic(WrapperCore& c, UINT offset, UINT size, void** data, DWORD flags);
+bool unlockStatic(WrapperCore& c);
+void onDestroyTransient(const WrapperCore* c);
+std::string transientStats(double frames);  // empty if unused
 
 }  // namespace proxy::staging
