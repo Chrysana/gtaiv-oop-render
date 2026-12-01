@@ -44,8 +44,9 @@
 //
 // Step 4, no DXVK in the game, starts with IDirect3D9: the host starts at the
 // first Direct3DCreate9 (not at the first device), and IDirect3D9's queries
-// and failed CreateDevice calls go to it too (adapter.cpp). For now the game
-// checks those answers against its own DXVK's, like the replies in step 2b.
+// and failed CreateDevice calls go to it too (adapter.cpp), and so do the
+// device's own queries (device_queries.cpp, step 4b). For now the game checks
+// those answers against its own DXVK's, like the replies in step 2b.
 //
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a

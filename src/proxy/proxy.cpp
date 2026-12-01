@@ -289,6 +289,7 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     if (SUCCEEDED(hr) && device) {
         auto* wrapped = new Device9Proxy(device, this);
         *out = wrapped;
+        wrapped->setCreationParameters({adapter, type, focus, flags});
         if (hidden) {
             wrapped->setOffscreen(hidden, gameWindow, *pp);
             wrapped->showBorderless(!pp->Windowed);

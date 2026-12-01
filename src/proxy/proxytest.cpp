@@ -255,6 +255,28 @@ int wmain(int argc, wchar_t** argv)
               "a second device on its own IDirect3D9, created and released");
     }
 
+    // --- the device's own queries (step 4b: the render host answers them too)
+    {
+        const HRESULT coop = dev->TestCooperativeLevel();
+        CHECK(coop == D3D_OK, "TestCooperativeLevel");
+        CHECK(dev->GetAvailableTextureMem() > 0, "GetAvailableTextureMem");
+        D3DCAPS9 devCaps{}, adapterCaps{};
+        d3d->GetDeviceCaps(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, &adapterCaps);
+        CHECK(SUCCEEDED(dev->GetDeviceCaps(&devCaps)) && devCaps.MaxTextureWidth == adapterCaps.MaxTextureWidth &&
+                  devCaps.PixelShaderVersion == adapterCaps.PixelShaderVersion,
+              "Device::GetDeviceCaps agrees with IDirect3D9's");
+        D3DDISPLAYMODE mode{};
+        CHECK(SUCCEEDED(dev->GetDisplayMode(0, &mode)) && mode.Width && mode.Height, "Device::GetDisplayMode");
+        CHECK(dev->GetNumberOfSwapChains() == 1, "GetNumberOfSwapChains");
+        // With Host=present the real device's focus window is the proxy's
+        // hidden one: the program still gets back what it passed.
+        D3DDEVICE_CREATION_PARAMETERS cp{};
+        CHECK(SUCCEEDED(dev->GetCreationParameters(&cp)) && cp.hFocusWindow == window &&
+                  cp.AdapterOrdinal == D3DADAPTER_DEFAULT && cp.DeviceType == D3DDEVTYPE_HAL &&
+                  cp.BehaviorFlags == (D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED),
+              "GetCreationParameters: what CreateDevice was given");
+    }
+
     // --- top-level identity
     IDirect3D9* parent = nullptr;
     dev->GetDirect3D(&parent);

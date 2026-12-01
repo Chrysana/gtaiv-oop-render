@@ -682,9 +682,20 @@ the main menu renders.
        display modes) and its failed CreateDevice: 0 differ. proxytest's
        DXVK gets the host's `dxvk.conf` there, since the game's DXVK has
        those settings built in.
-     - Next: the device's own queries that no shadow or cache answers yet
-       (`GetDeviceCaps`, `GetDisplayMode`, `GetAvailableTextureMem`,
-       `TestCooperativeLevel`, ...), then the game's DXVK not loaded at all.
+     - **4b, the device's own queries** (built 2026-12-01,
+       `device_queries.cpp`). GTA IV asks for three, all at startup:
+       `GetDeviceCaps`, `GetDisplayMode` and `GetCreationParameters`; it
+       never calls `TestCooperativeLevel` or `GetAvailableTextureMem` with
+       FusionFix (the plain game may). `TestCooperativeLevel`,
+       `GetAvailableTextureMem`, `GetDeviceCaps`, `GetDisplayMode` and
+       `GetNumberOfSwapChains` are recorded as `Cap_IDirect3DDevice9_*` and
+       checked like 4a. `GetAvailableTextureMem` depends on what each side
+       has allocated, so a different answer is logged, not counted.
+       `GetCreationParameters` is answered on the game side from the
+       `CreateDevice` arguments: the host's device has its own focus window
+       and flags, and with `Host=present` the game's DXVK reported our
+       hidden window as the focus window (a bug since step 3a, now fixed).
+     - Next: the game's DXVK not loaded at all.
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and

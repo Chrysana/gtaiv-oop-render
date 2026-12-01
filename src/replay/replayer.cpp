@@ -433,6 +433,61 @@ void direct3DQuery(Op op, Reader& r)
     g_last.hr = hr;
 }
 
+// The device's own queries (step 4b): run on the device the record's handle names.
+void deviceQuery(Op op, uint32_t handle, Reader& r)
+{
+    auto* dev = reinterpret_cast<IDirect3DDevice9*>(lookup(handle));
+    HRESULT hr = D3D_OK;
+    switch (op) {
+    case Op::Cap_IDirect3DDevice9_TestCooperativeLevel: {
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        if (!dev) return staleHandle(op);
+        hr = dev->TestCooperativeLevel();
+        break;
+    }
+    case Op::Cap_IDirect3DDevice9_GetAvailableTextureMem: {
+        r.get<UINT>();
+        if (r.bad()) return malformed(op);
+        if (!dev) return staleHandle(op);
+        const UINT n = dev->GetAvailableTextureMem();
+        output(&n, sizeof n);
+        break;
+    }
+    case Op::Cap_IDirect3DDevice9_GetDeviceCaps: {
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        if (!dev) return staleHandle(op);
+        D3DCAPS9 caps{};
+        hr = dev->GetDeviceCaps(hasOut ? &caps : nullptr);
+        if (hr == S_OK && hasOut) output(&caps, sizeof caps);
+        break;
+    }
+    case Op::Cap_IDirect3DDevice9_GetDisplayMode: {
+        const auto swapChain = r.get<UINT>();
+        const auto hasOut = r.get<uint32_t>();
+        r.get<uint32_t>();
+        if (r.bad()) return malformed(op);
+        if (!dev) return staleHandle(op);
+        D3DDISPLAYMODE m{};
+        hr = dev->GetDisplayMode(swapChain, hasOut ? &m : nullptr);
+        if (hr == S_OK && hasOut) output(&m, sizeof m);
+        break;
+    }
+    case Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains: {
+        r.get<UINT>();
+        if (r.bad()) return malformed(op);
+        if (!dev) return staleHandle(op);
+        const UINT n = dev->GetNumberOfSwapChains();
+        output(&n, sizeof n);
+        break;
+    }
+    default: return malformed(op);
+    }
+    g_last.hr = hr;
+}
+
 void uploadFailed(const char* what, HRESULT hr)
 {
     ++g_err.uploadFailed;
@@ -660,6 +715,11 @@ void executeOp(Op op, uint32_t handle, Reader& r)
     case Op::Cap_IDirect3D9_CheckDeviceFormatConversion:
     case Op::Cap_IDirect3D9_GetDeviceCaps:
     case Op::Cap_IDirect3D9_GetAdapterMonitor: r.get<uint32_t>(); direct3DQuery(op, r); return;
+    case Op::Cap_IDirect3DDevice9_TestCooperativeLevel:
+    case Op::Cap_IDirect3DDevice9_GetAvailableTextureMem:
+    case Op::Cap_IDirect3DDevice9_GetDeviceCaps:
+    case Op::Cap_IDirect3DDevice9_GetDisplayMode:
+    case Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains: r.get<uint32_t>(); deviceQuery(op, handle, r); return;
     case Op::Cap_Destroy: r.get<uint32_t>(); destroy(handle); return;
     // The game's AddRef/Release: the replayer holds its own reference per
     // handle until FreeHandle, so these only check that the handle is bound.

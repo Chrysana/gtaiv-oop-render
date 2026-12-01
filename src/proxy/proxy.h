@@ -245,6 +245,9 @@ public:
     // window). Back to windowed, or the device going, puts the window's style
     // and place back.
     void showBorderless(bool fullscreen);
+    // What the game passed to CreateDevice, for GetCreationParameters
+    // (device_queries.cpp): the real device may be on our hidden window.
+    void setCreationParameters(const D3DDEVICE_CREATION_PARAMETERS& p) { created_ = p; }
 
 #include "generated/IDirect3DDevice9.inc"
 
@@ -256,6 +259,7 @@ private:
     void findAutoDepthStencil();
 
     IDirect3DDevice9* real_;
+    D3DDEVICE_CREATION_PARAMETERS created_{};
     const void* autoDepth_ = nullptr;
     uint32_t handle_ = lb::kNoHandle;  // loopback mode
     Shadow shadow_;

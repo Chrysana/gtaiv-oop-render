@@ -259,10 +259,8 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObj) override;  // manual
     ULONG STDMETHODCALLTYPE AddRef() override;  // manual
     ULONG STDMETHODCALLTYPE Release() override;  // manual
-    HRESULT STDMETHODCALLTYPE TestCooperativeLevel() override
-    { countCall(3); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); return real_->TestCooperativeLevel(); }
-    UINT STDMETHODCALLTYPE GetAvailableTextureMem() override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); return real_->GetAvailableTextureMem(); }
+    HRESULT STDMETHODCALLTYPE TestCooperativeLevel() override;  // manual
+    UINT STDMETHODCALLTYPE GetAvailableTextureMem() override;  // manual
     HRESULT STDMETHODCALLTYPE EvictManagedResources() override  // deferred in loopback mode
     {
         countCall(5);
@@ -279,12 +277,9 @@ public:
         return real_->EvictManagedResources();
     }
     HRESULT STDMETHODCALLTYPE GetDirect3D(IDirect3D9** ppD3D9) override;  // manual
-    HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS9* pCaps) override
-    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); return real_->GetDeviceCaps(pCaps); }
-    HRESULT STDMETHODCALLTYPE GetDisplayMode(UINT iSwapChain, D3DDISPLAYMODE* pMode) override
-    { countCall(8); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); return real_->GetDisplayMode(iSwapChain, pMode); }
-    HRESULT STDMETHODCALLTYPE GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS * pParameters) override
-    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); return real_->GetCreationParameters(pParameters); }
+    HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS9* pCaps) override;  // manual
+    HRESULT STDMETHODCALLTYPE GetDisplayMode(UINT iSwapChain, D3DDISPLAYMODE* pMode) override;  // manual
+    HRESULT STDMETHODCALLTYPE GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS * pParameters) override;  // manual
     HRESULT STDMETHODCALLTYPE SetCursorProperties(UINT XHotSpot, UINT YHotSpot, IDirect3DSurface9* pCursorBitmap) override  // deferred in loopback mode
     {
         countCall(10);
@@ -360,8 +355,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain) override
     { countCall(14); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(14); const HRESULT r_ = real_->GetSwapChain(iSwapChain, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetSwapChain(proxyHandle(), iSwapChain, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
-    UINT STDMETHODCALLTYPE GetNumberOfSwapChains() override
-    { countCall(15); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(15); return real_->GetNumberOfSwapChains(); }
+    UINT STDMETHODCALLTYPE GetNumberOfSwapChains() override;  // manual
     static void capture_Reset(uint32_t h_, D3DPRESENT_PARAMETERS* pPresentationParameters, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {

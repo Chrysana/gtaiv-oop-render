@@ -1,6 +1,6 @@
 # Status and next steps
 
-Last updated: 2026-11-28. For the plan and the detailed findings, see
+Last updated: 2026-12-01. For the plan and the detailed findings, see
 [ROADMAP.md](ROADMAP.md). For how to build and use each tool, see
 [README.md](README.md).
 
@@ -31,6 +31,7 @@ Last updated: 2026-11-28. For the plan and the detailed findings, see
 | 3: the host's DXVK config (`src/host/dxvk.conf`) | **Tested in game** (run 13, 2026-11-28): the game's DXVK profile (3 of its 4 settings) for `RenderHost.exe`; its DXVK applies them, and `test-proxy.ps1` checks that. Plus `tools\gpu-log.ps1`: GPU and CPU use per process during a run |
 | **Milestone 3** | **Complete** (2026-11-28): every frame on screen is drawn by `RenderHost.exe` (x64 DXVK); the game's DXVK draws nothing and uses ~0.5% of the GPU |
 | 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Tested in game** (run 14, 2026-11-28): **4,032 answers, 0 differ**. The host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. One fix found on the bench: the driver DLL's name is per bitness |
+| 4b: the host answers the device's queries (`device_queries.cpp`) | **Built** (2026-12-01): `TestCooperativeLevel`, `GetAvailableTextureMem`, `GetDeviceCaps`, `GetDisplayMode` and `GetNumberOfSwapChains` are recorded, the host runs them on its device, and the game checks the answers (bench: 0 differ). `GetCreationParameters` is answered on the game side from what the game passed to `CreateDevice`: with `Host=present` the game's DXVK used to report our hidden window as the focus window |
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4–6 | Not started |
@@ -414,6 +415,18 @@ fullscreen shown borderless. What to look for in the results:
 Optional first, on this PC: the same mode with the game set to fullscreen
 instead of FusionFix's borderless, to see the borderless path once in game.
 
+## Next game runs (batched, 2026-12-01)
+
+Work built since run 14 that needs the game. Deploy the current build
+first (`.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
+-NoGameDraws`, as since run 13), then one session covers all of these:
+- **4b, the device's queries.** The last `IDirect3D9 answers from the host`
+  line lists `device GetDeviceCaps` and `device GetDisplayMode` with 0
+  differ. `device: GetCreationParameters: the game gets its own focus
+  window` is logged, and no `device mismatch`. Since step 3a the game was
+  told our hidden window was its focus window; now it gets its own. Watch
+  for anything different about the window: alt-tab, the mouse, focus.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it (run 10b).
@@ -422,9 +435,9 @@ instead of FusionFix's borderless, to see the borderless path once in game.
    host answers IDirect3D9, checked against the game's DXVK) is tested in
    game (run 14, 0 of 4,032 differ). No mirror needed: the user's game is
    past Hove Beach (that safehouse has burned down), and which other places
-   have real mirrors is unknown. A mirror is a bonus if one turns up. Next:
-   the device's own queries that nothing answers on the game side yet, then
-   the game's DXVK not loaded at all.
+   have real mirrors is unknown. A mirror is a bonus if one turns up. 4b
+   (the device's own queries) is built and passes the bench; it goes into
+   the next game run. Next: the game's DXVK not loaded at all.
 3. Milestone 4: resources out of the game. Dynamic buffer locks are
    already staged on the game side (2a). Next would be texture locks and
    the other buffers, so the game never holds the real resource data.

@@ -2,6 +2,8 @@
 # handled in loopback mode (other manual methods and AddRef/Release not listed).
 # shadow = answered from the shadow state (shadow.cpp) when the state is known.
 # cached = answered from a per-object cache (cache.cpp) once known.
+# query = the device's queries, hand-written (device_queries.cpp): the render
+#         host answers them too (step 4b), checked against the game's DXVK.
 
 deferred: IDirect3DDevice9::EvictManagedResources
 deferred: IDirect3DDevice9::SetCursorProperties
@@ -96,15 +98,15 @@ cached: IDirect3DVertexBuffer9::GetDesc
 cached: IDirect3DIndexBuffer9::GetDesc
 cached: IDirect3DSurface9::GetDesc
 cached: IDirect3DVolume9::GetDesc
-sync: IDirect3DDevice9::TestCooperativeLevel
-sync: IDirect3DDevice9::GetAvailableTextureMem
-sync: IDirect3DDevice9::GetDeviceCaps
-sync: IDirect3DDevice9::GetDisplayMode
-sync: IDirect3DDevice9::GetCreationParameters
+query: IDirect3DDevice9::TestCooperativeLevel
+query: IDirect3DDevice9::GetAvailableTextureMem
+query: IDirect3DDevice9::GetDeviceCaps
+query: IDirect3DDevice9::GetDisplayMode
+query: IDirect3DDevice9::GetCreationParameters
+query: IDirect3DDevice9::GetNumberOfSwapChains
 sync: IDirect3DDevice9::ShowCursor
 sync: IDirect3DDevice9::CreateAdditionalSwapChain
 sync: IDirect3DDevice9::GetSwapChain
-sync: IDirect3DDevice9::GetNumberOfSwapChains
 sync: IDirect3DDevice9::GetBackBuffer
 sync: IDirect3DDevice9::GetRasterStatus
 sync: IDirect3DDevice9::GetGammaRamp

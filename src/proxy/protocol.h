@@ -71,7 +71,8 @@ struct CaptureHeader {
 // 3: dynamic buffer locks are UploadBuffer commands in the stream (staging.h)
 // 4: records may ask for a reply (kFlagReply); query GetData is recorded
 // 5: IDirect3D9's queries (Cap_IDirect3D9_*) and failed CreateDevice calls (handle 0) are recorded
-constexpr uint32_t kCaptureVersion = 5;
+// 6: the device's queries (Cap_IDirect3DDevice9_TestCooperativeLevel and co.) are recorded
+constexpr uint32_t kCaptureVersion = 6;
 static_assert(sizeof(CaptureHeader) == 24, "capture header layout");
 
 // ---- replies (the render host's answers, host.h) -------------------------------------
@@ -110,6 +111,15 @@ static_assert(sizeof(Reply) == 24, "the reply layout must be the same on x86 and
 inline bool isDirect3D9Query(Op op)
 {
     return op >= Op::Cap_IDirect3D9_GetAdapterCount && op <= Op::Cap_IDirect3D9_GetAdapterMonitor;
+}
+// The device's own queries (step 4b, device_queries.cpp): the same, on the
+// device the record's handle names. Records: the inputs, the output word (for
+// calls that have one), then the game's result. GetAvailableTextureMem's
+// answer depends on what each side has allocated, so a different one is
+// logged, not counted as a difference.
+inline bool isDeviceQuery(Op op)
+{
+    return op >= Op::Cap_IDirect3DDevice9_TestCooperativeLevel && op <= Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains;
 }
 // These go through the protocol as raw bytes. d3d9types.h packs to 4 on x86
 // only, but their fields have the same offsets on x64; the adapter

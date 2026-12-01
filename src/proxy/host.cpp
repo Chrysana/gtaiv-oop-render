@@ -116,14 +116,21 @@ unsigned g_logged = 0;  // mismatch lines logged so far
 std::set<std::string> g_notes;  // note lines logged so far: each one once
 constexpr size_t kMaxNotes = 100;
 
-// IDirect3D9's answers (and CreateDevice's), per op: given by the host, and differing from the game's.
+// IDirect3D9's answers (and CreateDevice's) and the device's queries, per op: given by the host, differing
+// from the game's, and (GetAvailableTextureMem) different but not expected to be the same.
 struct Direct3DTally {
-    unsigned answers = 0, differ = 0;
+    unsigned answers = 0, differ = 0, vary = 0;
 };
 std::map<lb::Op, Direct3DTally> g_d3dTally;
 unsigned g_d3dReported = 0;  // answers in the last direct3DStats(true) line
 
-bool isDirect3DOp(lb::Op op) { return lb::isDirect3D9Query(op) || op == lb::Op::Cap_CreateDevice; }
+bool isDirect3DOp(lb::Op op)
+{
+    return lb::isDirect3D9Query(op) || lb::isDeviceQuery(op) || op == lb::Op::Cap_CreateDevice;
+}
+// Answers that depend on what each side has allocated: logged when they differ, not counted.
+bool varies(lb::Op op) { return op == lb::Op::Cap_IDirect3DDevice9_GetAvailableTextureMem; }
+unsigned g_variesLogged = 0;
 
 const char* shortName(lb::Op op)
 {
@@ -183,14 +190,19 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
         std::memcpy(g_answer.data, data, g_answer.n);
     }
     const char* what = nullptr;  // set: a mismatch to log
+    bool varied = false;
     if (r.status != static_cast<uint16_t>(lb::ReplyStatus::Ran)) {
         bothStats([](ReplyStats& s) { ++s.notRun; });
         what = "the host couldn't run it";
     } else if (host == game) {
         if (host == S_OK && n && !p.data.empty() &&
             std::memcmp(data, p.data.data(), std::min<size_t>(n, p.data.size())) != 0) {
-            bothStats([](ReplyStats& s) { ++s.dataMismatches; });
-            what = "the output differs";
+            if (varies(p.op)) {
+                varied = true;
+            } else {
+                bothStats([](ReplyStats& s) { ++s.dataMismatches; });
+                what = "the output differs";
+            }
         }
     } else if (SUCCEEDED(host) && SUCCEEDED(game) && !isDirect3DOp(p.op)) {
         bothStats([](ReplyStats& s) { ++s.otherSuccess; });  // e.g. a query done on one side only: timing
@@ -204,6 +216,15 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
         Direct3DTally& t = g_d3dTally[p.op];
         ++t.answers;
         if (what) ++t.differ;
+        if (varied) ++t.vary;
+    }
+    if (varied && g_variesLogged < 5) {
+        ++g_variesLogged;
+        uint32_t g0 = 0, h0 = 0;
+        std::memcpy(&g0, p.data.data(), std::min<size_t>(4, p.data.size()));
+        std::memcpy(&h0, data, std::min<size_t>(4, n));
+        log("host answer: %s: game %u, host %u (allowed to differ: each side counts its own allocations)%s",
+            shortName(p.op), g0, h0, g_variesLogged == 5 ? " (no more of these are logged)" : "");
     }
     if (what && g_logged < 20) {
         ++g_logged;
@@ -577,10 +598,12 @@ std::string direct3DStats(bool onlyIfNew)
                        std::to_string(differ) + " differ (";
     bool first = true;
     for (const auto& [op, t] : g_d3dTally) {
-        const char* name = shortName(op);
-        if (std::strncmp(name, "IDirect3D9_", 11) == 0) name += 11;
-        line += (first ? "" : ", ") + std::string(name) + " " + std::to_string(t.answers);
+        std::string name = shortName(op);
+        if (name.rfind("IDirect3D9_", 0) == 0) name.erase(0, 11);
+        else if (name.rfind("IDirect3DDevice9_", 0) == 0) name = "device " + name.substr(17);
+        line += (first ? "" : ", ") + name + " " + std::to_string(t.answers);
         if (t.differ) line += " (" + std::to_string(t.differ) + " differ)";
+        if (t.vary) line += " (" + std::to_string(t.vary) + " vary)";
         first = false;
     }
     return line + ")";

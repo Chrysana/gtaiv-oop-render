@@ -129,7 +129,7 @@ foreach ($mode in $Modes) {
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can't|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers" |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: " |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -173,6 +173,13 @@ foreach ($mode in $Modes) {
             if ([int]$d3d.Groups[1].Value -lt 12) { "FAIL  only $($d3d.Groups[1].Value) IDirect3D9 answers checked"; $failures++ }
             if ([int]$d3d.Groups[2].Value -gt 0) { "FAIL  $($d3d.Groups[2].Value) IDirect3D9 answers differ from the game's"; $failures++ }
             if ($d3d.Groups[3].Value -notmatch "CreateDevice [2-9]") { "FAIL  the failed CreateDevice wasn't answered"; $failures++ }
+            # The device's own queries (step 4b), each answered at least once.
+            foreach ($q in "TestCooperativeLevel", "GetAvailableTextureMem", "GetDeviceCaps", "GetDisplayMode", "GetNumberOfSwapChains") {
+                if ($d3d.Groups[3].Value -notmatch "device $q [1-9]") { "FAIL  the host didn't answer the device's $q"; $failures++ }
+            }
+        }
+        if ($isPresent -and -not ($log | Select-String "device: GetCreationParameters: the game gets its own focus window")) {
+            "FAIL  GetCreationParameters: no sign the game got its own focus window back"; $failures++
         }
         if (-not ($log | Select-String "host answer: IDirect3D9_CheckDeviceFormat \(DF24")) { "FAIL  no DF24 answer logged"; $failures++ }
         # The host finishes the stream after proxytest exits: wait for that process, then read its log
