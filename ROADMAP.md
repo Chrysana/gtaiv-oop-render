@@ -704,8 +704,9 @@ the main menu renders.
        on the game side (checked against DXVK), and so are the shadow
        state, the caches and every lock. In steps, each with the game's
        DXVK still there to check against:
-       1. **Creates on the game side** (built 2026-12-01,
-          `deferred_creates.cpp`): textures, cube textures, vertex and index
+       1. **Creates on the game side** (`deferred_creates.cpp`; **tested in
+          game**, run 19, 2026-12-01: 72,650 creates, 0 descriptions
+          differed): textures, cube textures, vertex and index
           buffers, shaders and vertex declarations. The game gets a wrapper
           at once, with a handle and a description worked out from the
           arguments, and the create goes into the command stream as the
