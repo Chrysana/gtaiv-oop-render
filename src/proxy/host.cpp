@@ -20,6 +20,7 @@ enum class Replies { Off, Check, Wait };
 bool g_configured = false;
 bool g_present = false;  // Host=present: the host shows the frames (step 3a)
 bool g_gameDraws = true;  // GameDraws=0: the game's DXVK stops drawing (step 3b)
+bool g_hostAnswers = true;  // HostAnswers (step 4c part 3): the game takes the host's answers
 unsigned g_framesAhead = 2;
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
@@ -78,6 +79,7 @@ struct Pending {
     std::vector<uint8_t> data;  // the game's output, if any
     LONG64 sent;
     std::string note;  // logged with both answers
+    bool check = true;  // false: the game has no answer of its own to compare (GetData from the host alone)
 };
 std::deque<Pending> g_pending;
 uint32_t g_nextSeq = 1;
@@ -104,7 +106,8 @@ bool g_checking = false;  // replies are being taken in (off after a protocol er
 
 struct ReplyStats {
     unsigned long long asked = 0, received = 0, mismatches = 0, dataMismatches = 0, otherSuccess = 0,
-                       deviceLost = 0, notRun = 0, waits = 0, paces = 0, answers = 0;
+                       deviceLost = 0, notRun = 0, waits = 0, paces = 0, answers = 0, noAnswer = 0,
+                       unchecked = 0;  // unchecked: replies the game had nothing to compare with
     double waitSeconds = 0, paceSeconds = 0;  // paces: Present waiting for the host to catch up
     double answerSeconds = 0;                 // answers: the game using the host's answer (GetData, no-draw)
     std::vector<float> ms;                    // round trips
@@ -191,6 +194,10 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
     }
     const char* what = nullptr;  // set: a mismatch to log
     bool varied = false;
+    if (!p.check) {
+        bothStats([](ReplyStats& s) { ++s.unchecked; });
+        return;
+    }
     if (r.status != static_cast<uint16_t>(lb::ReplyStatus::Ran)) {
         bothStats([](ReplyStats& s) { ++s.notRun; });
         what = "the host couldn't run it";
@@ -382,10 +389,13 @@ bool configure()
         log("host: GameDraws=0 goes with Host=present (someone has to draw); the game draws");
         g_gameDraws = true;
     }
-    char ahead[96] = "";
+    g_hostAnswers = g_present && setting(L"D3D9PROXY_HOST_ANSWERS", L"HostAnswers", L"1") != L"0";
+    char ahead[192] = "";
     if (g_present)
-        snprintf(ahead, sizeof ahead, ", the game at most %u frames ahead%s", g_framesAhead,
-                 g_gameDraws ? "" : ", the game's DXVK not drawing (GameDraws=0)");
+        snprintf(ahead, sizeof ahead, ", the game at most %u frames ahead%s%s", g_framesAhead,
+                 g_gameDraws ? "" : ", the game's DXVK not drawing (GameDraws=0)",
+                 g_hostAnswers ? ", the game takes the host's answers (HostAnswers=0 turns it off)"
+                               : ", the game takes its own DXVK's answers (HostAnswers=0)");
     log("host: %s configured: %s%s%s, %u MB ring, replies %s%s", g_present ? "present" : "mirror",
         narrow(g_path).c_str(), g_args.empty() ? "" : " ", narrow(g_args).c_str(), mb,
         g_replies == Replies::Off ? "off" : g_replies == Replies::Wait ? "waited for" : "checked", ahead);
@@ -477,9 +487,11 @@ bool streaming() { return g_streaming; }
 
 bool replies() { return g_streaming && g_checking; }
 
+bool answers() { return g_hostAnswers && replies(); }
+
 long long sendTime() { return now(); }
 
-void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note)
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note, bool check)
 {
     if (!replies()) return;
     if (g_pending.size() >= kMaxPending) {
@@ -492,7 +504,7 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
         g_wantNext = false;
         g_wanted = seq;
     }
-    Pending p{seq, op, game, {}, sentAt, note ? note : ""};
+    Pending p{seq, op, game, {}, sentAt, note ? note : "", check};
     if (data && n) p.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + n);
     g_pending.push_back(std::move(p));
     if (isPresentOp(op)) ++g_presentsOut;
@@ -526,18 +538,26 @@ void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentA
 
 void wantAnswer() { g_wantNext = replies(); }
 
+void dropAnswer()
+{
+    g_wantNext = false;
+    g_wanted = 0;
+}
+
 bool answer(HRESULT* hr, void* data, uint32_t size)
 {
     g_wantNext = false;
     const uint32_t seq = g_wanted;  // stays set while waiting: check() keeps that reply
     if (!seq) return false;
     const LONG64 t0 = now();
-    const ULONGLONG limit = GetTickCount64() + kReplyWaitLimitMs;
+    // Until the first reply, the host may still be starting (DXVK, its IDirect3D9).
+    const ULONGLONG wait = g_rTotal.received ? kReplyWaitLimitMs : kFirstReplyWaitLimitMs;
+    const ULONGLONG limit = GetTickCount64() + wait;
     poll();
     while (g_checking && g_answer.seq != seq) {
         if (hostGone()) break;
         if (GetTickCount64() > limit) {
-            log("host replies: no answer from the host in %llu s; the game uses its own", kReplyWaitLimitMs / 1000);
+            log("host replies: no answer from the host in %llu s; the game uses its own", wait / 1000);
             break;
         }
         WaitForSingleObject(g_replyDataEvent, 50);
@@ -549,7 +569,10 @@ bool answer(HRESULT* hr, void* data, uint32_t size)
         ++st.answers;
         st.answerSeconds += s;
     });
-    if (g_answer.seq != seq || !g_answer.ran) return false;
+    if (g_answer.seq != seq || !g_answer.ran) {
+        bothStats([](ReplyStats& st) { ++st.noAnswer; });
+        return false;
+    }
     *hr = g_answer.hr;
     if (data && size && g_answer.hr == S_OK) std::memcpy(data, g_answer.data, std::min(size, g_answer.n));
     return true;
@@ -573,8 +596,9 @@ void close()
             g_rTotal.mismatches, g_rTotal.dataMismatches, g_rTotal.notRun, g_rTotal.otherSuccess,
             g_rTotal.deviceLost, g_rTotal.waitSeconds, g_rTotal.paceSeconds);
         if (g_rTotal.answers)
-            log("host replies: the host's answers: %llu used instead of the game's, waited %.2f s for them", g_rTotal.answers,
-                g_rTotal.answerSeconds);
+            log("host replies: the host's answers: %llu used instead of the game's (%llu of them with no answer of the "
+                "game's to check), waited %.2f s for them; %llu times the host had no answer and the game used its own",
+                g_rTotal.answers - g_rTotal.noAnswer, g_rTotal.unchecked, g_rTotal.answerSeconds, g_rTotal.noAnswer);
     }
     if (const std::string d = direct3DStats(false); !d.empty()) log("host replies: %s", d.c_str());
     g_checking = false;
@@ -649,8 +673,12 @@ std::string replyStats(double frames)
         n += snprintf(line + n, sizeof line - n, "; paced: waited for the host %.2f ms/frame%s",
                       s.paceSeconds * 1000.0 / frames, g_pacing ? "" : " (pacing off)");
     if (s.answers && n > 0 && n < static_cast<int>(sizeof line))
-        snprintf(line + n, sizeof line - n, "; the host's answers: %.1f/frame, waited %.2f ms/frame", s.answers / frames,
-                 s.answerSeconds * 1000.0 / frames);
+        n += snprintf(line + n, sizeof line - n, "; the host's answers: %.1f/frame, waited %.2f ms/frame",
+                      s.answers / frames, s.answerSeconds * 1000.0 / frames);
+    if (s.unchecked && n > 0 && n < static_cast<int>(sizeof line))
+        n += snprintf(line + n, sizeof line - n, " (%.1f/frame with nothing of the game's to check)", s.unchecked / frames);
+    if (s.noAnswer && n > 0 && n < static_cast<int>(sizeof line))
+        snprintf(line + n, sizeof line - n, "; %llu times no answer from the host (the game used its own)", s.noAnswer);
     g_rInterval = {};
     return line;
 }

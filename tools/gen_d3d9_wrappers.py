@@ -739,7 +739,8 @@ def main():
                                 "# shadow = answered from the shadow state (shadow.cpp) when the state is known.\n"
                                 "# cached = answered from a per-object cache (cache.cpp) once known.\n"
                                 "# query = the device's queries, hand-written (device_queries.cpp): the render\n"
-                                "#         host answers them too (step 4b), checked against the game's DXVK.\n"
+                                "#         host answers them too (step 4b), checked against the game's DXVK;\n"
+                                "#         with Host=present the game takes the host's answer (4c part 3).\n"
                                 "# game = always answered on the game side (GetDevice: the device wrapper).\n\n"
                                 + "".join(f"{k}: {m}\n" for k in ("deferred", "shadow", "cached", "query", "game", "sync")
                                           for m in tiers[k]))

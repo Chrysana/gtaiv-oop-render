@@ -35,7 +35,9 @@ dxvk-3.1.1\x64\d3d9.dll) into renderhost\ and sets Host=mirror (and
 HostArgs=). -Present makes that Host=present: the host presents into the
 game's window and the game's DXVK renders to a hidden one (-FramesAhead sets
 HostFramesAhead=, default 2; -NoGameDraws sets GameDraws=0, so the game's
-own DXVK stops drawing). -HostReplies wait|off sets HostReplies=
+own DXVK stops drawing; -NoHostAnswers sets HostAnswers=0, so the game
+takes its own DXVK's answers to Present, GetData, Reset and the queries
+instead of the host's, step 4c part 3). -HostReplies wait|off sets HostReplies=
 (default check: the host's replies are checked as they come in). The folder
 stays after -Normal, where nothing loads it.
 -NoStageLocks sets StageLocks=0: texture, surface and static buffer locks go
@@ -70,6 +72,7 @@ param(
     [ValidateRange(1, 8)]
     [int]$FramesAhead = 2,  # -Present: how far the game may run ahead of the host's Present
     [switch]$NoGameDraws,   # -Present: step 3b, the game's own DXVK stops drawing (GameDraws=0)
+    [switch]$NoHostAnswers, # -Present: the game takes its own DXVK's answers, not the host's (HostAnswers=0)
     [switch]$NoStageLocks,  # loopback: texture and static buffer locks go to the game's DXVK (StageLocks=0)
     [switch]$StageWatch,    # loopback: staged locks watched for reads before writes (StageWatch=1)
     [switch]$NoDeferCreates,  # loopback: creates are sync calls again (DeferCreates=0)
@@ -183,6 +186,7 @@ if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
 if ($Present -and -not $RenderHost) { throw "-Present goes with -RenderHost" }
 if ($PSBoundParameters.ContainsKey("FramesAhead") -and -not $Present) { throw "-FramesAhead goes with -Present" }
 if ($NoGameDraws -and -not $Present) { throw "-NoGameDraws goes with -Present" }
+if ($NoHostAnswers -and -not $Present) { throw "-NoHostAnswers goes with -Present" }
 if ($NoStageLocks -and -not $Loopback) { throw "-NoStageLocks goes with -Loopback" }
 if ($StageWatch -and ($NoStageLocks -or -not $Loopback)) { throw "-StageWatch goes with -Loopback, without -NoStageLocks" }
 if ($NoDeferCreates -and -not $Loopback) { throw "-NoDeferCreates goes with -Loopback" }
@@ -252,7 +256,8 @@ elseif ($Dev) {
         Set-ProxySetting "HostReplies" $(if ($HostReplies -ne "check") { $HostReplies } else { $null })
         Set-ProxySetting "HostFramesAhead" $(if ($Present -and $FramesAhead -ne 2) { $FramesAhead } else { $null })
         Set-ProxySetting "GameDraws" $(if ($NoGameDraws) { "0" } else { $null })
-        $ahead = if ($Present) { ", frames ahead: $FramesAhead$(if ($NoGameDraws) { ", the game's DXVK not drawing" })" } else { "" }
+        Set-ProxySetting "HostAnswers" $(if ($NoHostAnswers) { "0" } else { $null })
+        $ahead = if ($Present) { ", frames ahead: $FramesAhead$(if ($NoGameDraws) { ", the game's DXVK not drawing" }), $(if ($NoHostAnswers) { "the game's own answers" } else { "the host's answers" })" } else { "" }
         "render host: $hostMode, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies$ahead"
     } else {
         Set-ProxySetting "Host" $null
@@ -260,6 +265,7 @@ elseif ($Dev) {
         Set-ProxySetting "HostReplies" $null
         Set-ProxySetting "HostFramesAhead" $null
         Set-ProxySetting "GameDraws" $null
+        Set-ProxySetting "HostAnswers" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null

@@ -110,6 +110,8 @@ public:
     // nothing): the record goes out when it's done, and the host's answer is
     // checked against the game's (`game`, and `n` bytes of output at `data`).
     void reply(HRESULT game, const void* data = nullptr, uint32_t n = 0);
+    // The same, when the game has no answer of its own to compare (the host's is the only one).
+    void replyUnchecked();
     // Logged with both answers when the reply comes back (a few, chosen calls).
     void note(std::string text) { note_ = std::move(text); }
 
@@ -119,6 +121,7 @@ private:
     uint32_t header_;  // the record's offset in the buffer
     lb::Op op_;
     bool reply_ = false;
+    bool check_ = true;
     HRESULT game_ = S_OK;
     const void* data_ = nullptr;
     uint32_t dataBytes_ = 0;
@@ -158,5 +161,10 @@ void onUnlock(WrapperCore& c, UINT face, UINT level);
 // Returns the result to give the game: in no-draw mode the host's answer (its
 // output copied to `data`), otherwise `hr`.
 HRESULT onGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT hr);
+// Step 4c part 3 (host::answers()): GetData from the host alone, without asking
+// the game's DXVK (whether a query is done is only timing, so there's nothing
+// to compare). True with the host's result in `hr` and its output in `data`;
+// false if there's no answer, and the game asks its own DXVK (onGetData).
+bool hostGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT* hr);
 
 }  // namespace proxy::cap

@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "host.h"
 #include "proxy.h"
 
 namespace proxy {
@@ -617,14 +618,14 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::Present(CONST RECT* src, CONST RECT* d
 {
     countCall(kIdx_Present);
     lb::SyncScope sync;
-    if (sync.active()) countSync(kIdx_Present);
+    if (sync.active() && !host::answers()) countSync(kIdx_Present);  // as Device9Proxy::Present
     proxyDevice()->onFrame();
     const HRESULT hr = real_->Present(src, dst, proxyDevice()->presentWindow(window), dirty, flags);
     if (cap::g_on && sync.active()) {
         capture_Present(proxyHandle(), src, dst, window, dirty, flags, static_cast<uint32_t>(hr));
         cap::onPresent();
     }
-    return hr;
+    return sync.active() && host::answers() ? D3D_OK : hr;
 }
 
 // Host=present: the real swap chain is on a hidden window, windowed; the game
@@ -640,13 +641,16 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::GetPresentParameters(D3DPRESENT_PARAME
 }
 
 // Recorded for the render host's reply. In no-draw mode (3b) the game's own
-// DXVK hasn't drawn, so the game gets the host's answer.
+// DXVK hasn't drawn, so the game gets the host's answer. With the host's
+// answers (4c part 3) the game's DXVK isn't asked at all.
 HRESULT STDMETHODCALLTYPE QueryProxy::GetData(void* data, DWORD size, DWORD flags)
 {
     countCall(kIdx_GetData);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetData);
-    HRESULT hr = real_->GetData(data, size, flags);
+    HRESULT hr;
+    if (cap::g_hooks && sync.active() && cap::hostGetData(core_, data, size, flags, &hr)) return hr;
+    hr = real_->GetData(data, size, flags);
     if (cap::g_hooks && sync.active()) hr = cap::onGetData(core_, data, size, flags, hr);
     return hr;
 }

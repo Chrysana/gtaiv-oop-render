@@ -488,26 +488,33 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
         showBorderless(!pp->Windowed);
     }
     if (SUCCEEDED(hr)) findAutoDepthStencil();
-    if (cap::g_on && sync.active()) capture_Reset(handle_, use != pp ? &recorded : pp, static_cast<uint32_t>(hr));
+    HRESULT result = hr;  // with the host's answers (4c part 3), the host's; its DXVK's is checked
+    if (cap::g_on && sync.active()) {
+        host::HostAnswer answer;
+        capture_Reset(handle_, use != pp ? &recorded : pp, static_cast<uint32_t>(hr));
+        if (answer.take(&result)) log("  the host's answer: 0x%08lX", result);
+    }
     if (lb::g_enabled) {
         shadow_.invalidate();  // Reset puts every state back to its default
         shadow_.endRecording();
     }
-    return hr;
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::Present(CONST RECT* src, CONST RECT* dst, HWND window, CONST RGNDATA* dirty)
 {
     countCall(kIdx_Present);
     lb::SyncScope sync;
-    if (sync.active()) countSync(kIdx_Present);
+    // With the host's answers (4c part 3) Present isn't a round trip: the game
+    // is told D3D_OK, and the host's reply is checked (and paces the game).
+    if (sync.active() && !host::answers()) countSync(kIdx_Present);
     onFrame();
     const HRESULT hr = real_->Present(src, dst, presentWindow(window), dirty);
     if (cap::g_on && sync.active()) {
         capture_Present(handle_, src, dst, window, dirty, static_cast<uint32_t>(hr));
         cap::onPresent();
     }
-    return hr;
+    return sync.active() && host::answers() ? D3D_OK : hr;
 }
 
 void Device9Proxy::onFrame()

@@ -1,9 +1,10 @@
 // IDirect3D9's queries (step 4, no DXVK in the game): adapters, display
-// modes, caps and format checks. Each one still goes to the game's own DXVK,
-// and the game gets that answer. When streaming to the render host, each
-// is also recorded (Cap_IDirect3D9_*, protocol.h), the host runs it on its own
-// IDirect3D9, and the game checks the host's answer against its own (host.h).
-// Once the answers agree in the game, the host's can replace the game's DXVK.
+// modes, caps and format checks. Each one still goes to the game's own DXVK.
+// When streaming to the render host, each is also recorded (Cap_IDirect3D9_*,
+// protocol.h), the host runs it on its own IDirect3D9, and the game checks the
+// host's answer against its own (host.h). With the host's answers (4c part 3,
+// host::answers()) the game waits for the host's reply and gets its answer;
+// without one (the host is gone), the game's DXVK's.
 //
 // Outputs go through a zeroed struct on our side, so whatever the call
 // doesn't write is zero on both sides and compares equal; the game's struct
@@ -96,34 +97,44 @@ UINT STDMETHODCALLTYPE Direct3D9Proxy::GetAdapterCount()
 {
     countCall(kIdx_GetAdapterCount);
     const UINT n = real_->GetAdapterCount();
+    UINT result = n;
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterCount, 0, 4);
-        r.put(n);
-        r.reply(D3D_OK, &n, sizeof n);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterCount, 0, 4);
+            r.put(n);
+            r.reply(D3D_OK, &n, sizeof n);
+        }
+        HRESULT hr = D3D_OK;
+        answer.take(&hr, &result, sizeof result);
     }
-    return n;
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE Direct3D9Proxy::GetAdapterIdentifier(UINT adapter, DWORD flags, D3DADAPTER_IDENTIFIER9* out)
 {
     countCall(kIdx_GetAdapterIdentifier);
     D3DADAPTER_IDENTIFIER9 id{};
-    const HRESULT hr = real_->GetAdapterIdentifier(adapter, flags, out ? &id : nullptr);
-    if (out && SUCCEEDED(hr)) *out = id;
+    HRESULT hr = real_->GetAdapterIdentifier(adapter, flags, out ? &id : nullptr);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterIdentifier, 0, 16);
-        r.put(adapter);
-        r.put(flags);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &id : nullptr, lb::kAdapterIdentifierBytes);
-        if (SUCCEEDED(hr) && out) {
-            char note[160];
-            snprintf(note, sizeof note, "(adapter %u: \"%.64s\", vendor %04lX, device %04lX)", adapter, id.Description,
-                     id.VendorId, id.DeviceId);
-            r.note(note);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterIdentifier, 0, 16);
+            r.put(adapter);
+            r.put(flags);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &id : nullptr, lb::kAdapterIdentifierBytes);
+            if (SUCCEEDED(hr) && out) {
+                char note[160];
+                snprintf(note, sizeof note, "(adapter %u: \"%.64s\", vendor %04lX, device %04lX)", adapter, id.Description,
+                         id.VendorId, id.DeviceId);
+                r.note(note);
+            }
         }
+        answer.take(&hr, out ? &id : nullptr, lb::kAdapterIdentifierBytes);
     }
+    if (out && SUCCEEDED(hr)) *out = id;
     return hr;
 }
 
@@ -131,17 +142,23 @@ UINT STDMETHODCALLTYPE Direct3D9Proxy::GetAdapterModeCount(UINT adapter, D3DFORM
 {
     countCall(kIdx_GetAdapterModeCount);
     const UINT n = real_->GetAdapterModeCount(adapter, format);
+    UINT result = n;
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterModeCount, 0, 12);
-        r.put(adapter);
-        r.put(format);
-        r.put(n);
-        r.reply(D3D_OK, &n, sizeof n);
-        char note[64];
-        snprintf(note, sizeof note, "(adapter %u, format %d: %u modes)", adapter, format, n);
-        r.note(note);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterModeCount, 0, 12);
+            r.put(adapter);
+            r.put(format);
+            r.put(n);
+            r.reply(D3D_OK, &n, sizeof n);
+            char note[64];
+            snprintf(note, sizeof note, "(adapter %u, format %d: %u modes)", adapter, format, n);
+            r.note(note);
+        }
+        HRESULT hr = D3D_OK;
+        answer.take(&hr, &result, sizeof result);
     }
-    return n;
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE Direct3D9Proxy::EnumAdapterModes(UINT adapter, D3DFORMAT format, UINT mode,
@@ -149,17 +166,21 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::EnumAdapterModes(UINT adapter, D3DFORM
 {
     countCall(kIdx_EnumAdapterModes);
     D3DDISPLAYMODE m{};
-    const HRESULT hr = real_->EnumAdapterModes(adapter, format, mode, out ? &m : nullptr);
-    if (out && SUCCEEDED(hr)) *out = m;
+    HRESULT hr = real_->EnumAdapterModes(adapter, format, mode, out ? &m : nullptr);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_EnumAdapterModes, 0, 20);
-        r.put(adapter);
-        r.put(format);
-        r.put(mode);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &m : nullptr, sizeof m);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_EnumAdapterModes, 0, 20);
+            r.put(adapter);
+            r.put(format);
+            r.put(mode);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &m : nullptr, sizeof m);
+        }
+        answer.take(&hr, out ? &m : nullptr, sizeof m);
     }
+    if (out && SUCCEEDED(hr)) *out = m;
     return hr;
 }
 
@@ -167,21 +188,25 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::GetAdapterDisplayMode(UINT adapter, D3
 {
     countCall(kIdx_GetAdapterDisplayMode);
     D3DDISPLAYMODE m{};
-    const HRESULT hr = real_->GetAdapterDisplayMode(adapter, out ? &m : nullptr);
-    if (out && SUCCEEDED(hr)) *out = m;
+    HRESULT hr = real_->GetAdapterDisplayMode(adapter, out ? &m : nullptr);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterDisplayMode, 0, 12);
-        r.put(adapter);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &m : nullptr, sizeof m);
-        if (SUCCEEDED(hr) && out) {
-            char note[96];
-            snprintf(note, sizeof note, "(adapter %u: %ux%u@%u, format %d)", adapter, m.Width, m.Height,
-                     m.RefreshRate, m.Format);
-            r.note(note);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterDisplayMode, 0, 12);
+            r.put(adapter);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &m : nullptr, sizeof m);
+            if (SUCCEEDED(hr) && out) {
+                char note[96];
+                snprintf(note, sizeof note, "(adapter %u: %ux%u@%u, format %d)", adapter, m.Width, m.Height,
+                         m.RefreshRate, m.Format);
+                r.note(note);
+            }
         }
+        answer.take(&hr, out ? &m : nullptr, sizeof m);
     }
+    if (out && SUCCEEDED(hr)) *out = m;
     return hr;
 }
 
@@ -189,16 +214,20 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CheckDeviceType(UINT adapter, D3DDEVTY
                                                           D3DFORMAT backBufferFormat, BOOL windowed)
 {
     countCall(kIdx_CheckDeviceType);
-    const HRESULT hr = real_->CheckDeviceType(adapter, type, adapterFormat, backBufferFormat, windowed);
+    HRESULT hr = real_->CheckDeviceType(adapter, type, adapterFormat, backBufferFormat, windowed);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceType, 0, 24);
-        r.put(adapter);
-        r.put(type);
-        r.put(adapterFormat);
-        r.put(backBufferFormat);
-        r.put(windowed);
-        r.put(hr);
-        r.reply(hr);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceType, 0, 24);
+            r.put(adapter);
+            r.put(type);
+            r.put(adapterFormat);
+            r.put(backBufferFormat);
+            r.put(windowed);
+            r.put(hr);
+            r.reply(hr);
+        }
+        answer.take(&hr);
     }
     return hr;
 }
@@ -207,23 +236,27 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CheckDeviceFormat(UINT adapter, D3DDEV
                                                             DWORD usage, D3DRESOURCETYPE resource, D3DFORMAT format)
 {
     countCall(kIdx_CheckDeviceFormat);
-    const HRESULT hr = real_->CheckDeviceFormat(adapter, type, adapterFormat, usage, resource, format);
+    HRESULT hr = real_->CheckDeviceFormat(adapter, type, adapterFormat, usage, resource, format);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceFormat, 0, 28);
-        r.put(adapter);
-        r.put(type);
-        r.put(adapterFormat);
-        r.put(usage);
-        r.put(resource);
-        r.put(format);
-        r.put(hr);
-        r.reply(hr);
-        if (vendorFormat(format)) {
-            char note[128];
-            snprintf(note, sizeof note, "(%s, usage 0x%lX, %s)", fourcc(format).c_str(), usage,
-                     resourceName(resource));
-            r.note(note);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceFormat, 0, 28);
+            r.put(adapter);
+            r.put(type);
+            r.put(adapterFormat);
+            r.put(usage);
+            r.put(resource);
+            r.put(format);
+            r.put(hr);
+            r.reply(hr);
+            if (vendorFormat(format)) {
+                char note[128];
+                snprintf(note, sizeof note, "(%s, usage 0x%lX, %s)", fourcc(format).c_str(), usage,
+                         resourceName(resource));
+                r.note(note);
+            }
         }
+        answer.take(&hr);
     }
     return hr;
 }
@@ -234,20 +267,24 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CheckDeviceMultiSampleType(UINT adapte
 {
     countCall(kIdx_CheckDeviceMultiSampleType);
     DWORD q = 0;
-    const HRESULT hr =
+    HRESULT hr =
         real_->CheckDeviceMultiSampleType(adapter, type, surfaceFormat, windowed, samples, qualityLevels ? &q : nullptr);
-    if (qualityLevels && SUCCEEDED(hr)) *qualityLevels = q;
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceMultiSampleType, 0, 28);
-        r.put(adapter);
-        r.put(type);
-        r.put(surfaceFormat);
-        r.put(windowed);
-        r.put(samples);
-        r.put(word(qualityLevels));
-        r.put(hr);
-        r.reply(hr, qualityLevels ? &q : nullptr, sizeof q);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceMultiSampleType, 0, 28);
+            r.put(adapter);
+            r.put(type);
+            r.put(surfaceFormat);
+            r.put(windowed);
+            r.put(samples);
+            r.put(word(qualityLevels));
+            r.put(hr);
+            r.reply(hr, qualityLevels ? &q : nullptr, sizeof q);
+        }
+        answer.take(&hr, qualityLevels ? &q : nullptr, sizeof q);
     }
+    if (qualityLevels && SUCCEEDED(hr)) *qualityLevels = q;
     return hr;
 }
 
@@ -256,17 +293,21 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CheckDepthStencilMatch(UINT adapter, D
                                                                  D3DFORMAT depthStencilFormat)
 {
     countCall(kIdx_CheckDepthStencilMatch);
-    const HRESULT hr =
+    HRESULT hr =
         real_->CheckDepthStencilMatch(adapter, type, adapterFormat, renderTargetFormat, depthStencilFormat);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_CheckDepthStencilMatch, 0, 24);
-        r.put(adapter);
-        r.put(type);
-        r.put(adapterFormat);
-        r.put(renderTargetFormat);
-        r.put(depthStencilFormat);
-        r.put(hr);
-        r.reply(hr);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_CheckDepthStencilMatch, 0, 24);
+            r.put(adapter);
+            r.put(type);
+            r.put(adapterFormat);
+            r.put(renderTargetFormat);
+            r.put(depthStencilFormat);
+            r.put(hr);
+            r.reply(hr);
+        }
+        answer.take(&hr);
     }
     return hr;
 }
@@ -275,15 +316,19 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CheckDeviceFormatConversion(UINT adapt
                                                                       D3DFORMAT sourceFormat, D3DFORMAT targetFormat)
 {
     countCall(kIdx_CheckDeviceFormatConversion);
-    const HRESULT hr = real_->CheckDeviceFormatConversion(adapter, type, sourceFormat, targetFormat);
+    HRESULT hr = real_->CheckDeviceFormatConversion(adapter, type, sourceFormat, targetFormat);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceFormatConversion, 0, 20);
-        r.put(adapter);
-        r.put(type);
-        r.put(sourceFormat);
-        r.put(targetFormat);
-        r.put(hr);
-        r.reply(hr);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_CheckDeviceFormatConversion, 0, 20);
+            r.put(adapter);
+            r.put(type);
+            r.put(sourceFormat);
+            r.put(targetFormat);
+            r.put(hr);
+            r.reply(hr);
+        }
+        answer.take(&hr);
     }
     return hr;
 }
@@ -292,30 +337,40 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::GetDeviceCaps(UINT adapter, D3DDEVTYPE
 {
     countCall(kIdx_GetDeviceCaps);
     D3DCAPS9 caps{};
-    const HRESULT hr = real_->GetDeviceCaps(adapter, type, out ? &caps : nullptr);
-    if (out && SUCCEEDED(hr)) *out = caps;
+    HRESULT hr = real_->GetDeviceCaps(adapter, type, out ? &caps : nullptr);
     if (Recording rec; rec) {
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetDeviceCaps, 0, 16);
-        r.put(adapter);
-        r.put(type);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &caps : nullptr, sizeof caps);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetDeviceCaps, 0, 16);
+            r.put(adapter);
+            r.put(type);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &caps : nullptr, sizeof caps);
+        }
+        answer.take(&hr, out ? &caps : nullptr, sizeof caps);
     }
+    if (out && SUCCEEDED(hr)) *out = caps;
     return hr;
 }
 
 HMONITOR STDMETHODCALLTYPE Direct3D9Proxy::GetAdapterMonitor(UINT adapter)
 {
     countCall(kIdx_GetAdapterMonitor);
-    const HMONITOR m = real_->GetAdapterMonitor(adapter);
+    HMONITOR m = real_->GetAdapterMonitor(adapter);
     if (Recording rec; rec) {
         // Monitor handles are the same in every process: the 32-bit value is compared.
         const auto v = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(m));
-        cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterMonitor, 0, 8);
-        r.put(adapter);
-        r.put(v);
-        r.reply(D3D_OK, &v, sizeof v);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3D9_GetAdapterMonitor, 0, 8);
+            r.put(adapter);
+            r.put(v);
+            r.reply(D3D_OK, &v, sizeof v);
+        }
+        HRESULT hr = D3D_OK;
+        uint32_t host = v;
+        if (answer.take(&hr, &host, sizeof host)) m = reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(host));
     }
     return m;
 }

@@ -48,6 +48,16 @@
 // device's own queries (device_queries.cpp, step 4b). For now the game checks
 // those answers against its own DXVK's, like the replies in step 2b.
 //
+// Step 4c part 3, the host's answers (Host=present, HostAnswers=1, the
+// default): those queries, Reset and TestCooperativeLevel wait for the host's
+// reply, and the game gets the host's answer; its own DXVK is still asked, to
+// check against. Present tells the game D3D_OK (the host's reply is checked,
+// and still paces the game). Query GetData doesn't ask the game's DXVK at all
+// (whether a query is done is only timing): the host's answer is the only one.
+// If the host has no answer, the game falls back to its own DXVK's.
+//   HostAnswers=0          off: the game takes its own DXVK's answers, and the
+//                          host's are only checked (D3D9PROXY_HOST_ANSWERS)
+//
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a
 // reply that takes over 5 s ends the waiting (checking carries on).
@@ -75,20 +85,53 @@ bool write(const uint8_t* data, size_t bytes);
 void close();  // no more data: waits briefly for the last replies, then the host finishes and exits
 
 bool replies();  // records should ask for replies (streaming, and HostReplies isn't off)
+bool answers();  // step 4c part 3: the game takes the host's answers (Host=present, HostAnswers=1, replies on)
 // A record that asked for a reply has gone into the ring: `game` is the
 // game's own result, with `n` bytes of output at `data` to compare, and
 // `sentAt` is sendTime() from just before it went in (the round trip starts
 // there). Takes in the replies that have arrived; in wait mode, waits for this one.
-// A `note` is logged with both answers when the reply comes back.
+// A `note` is logged with both answers when the reply comes back. check=false:
+// the game has no answer of its own (`game` is ignored), so there's nothing to compare.
 long long sendTime();
-void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note = nullptr);
+void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note = nullptr,
+          bool check = true);
 
 // The host's answer instead of the game's: call wantAnswer() before the
 // record that asks for a reply is sent, then answer() waits for that reply
-// (up to 5 s) and copies the host's output (at most `size` bytes) to `data`.
+// (up to 5 s; 30 s before the host's first reply, while it starts) and copies
+// the host's output (at most `size` bytes) to `data` if its result is S_OK.
 // False if there's no answer (the host is gone, or it couldn't run the call).
 void wantAnswer();
 bool answer(HRESULT* hr, void* data, uint32_t size);
+void dropAnswer();  // wantAnswer() without answer(): forget it
+
+// The host's answer replaces the game's, when answers() is on: construct it
+// before the record that asks for a reply, call take() once that record has
+// gone out. take() leaves `hr` and `data` alone if there's no answer.
+class HostAnswer {
+public:
+    HostAnswer() : on_(answers())
+    {
+        if (on_) wantAnswer();
+    }
+    ~HostAnswer()
+    {
+        if (on_ && !taken_) dropAnswer();
+    }
+    HostAnswer(const HostAnswer&) = delete;
+    HostAnswer& operator=(const HostAnswer&) = delete;
+    explicit operator bool() const { return on_; }
+    bool take(HRESULT* hr, void* data = nullptr, uint32_t size = 0)
+    {
+        if (!on_ || taken_) return false;
+        taken_ = true;
+        return answer(hr, data, size);
+    }
+
+private:
+    bool on_;
+    bool taken_ = false;
+};
 
 // IDirect3D9's answers (step 4): how many the host gave and how many differ
 // from the game's, per method. Empty if none, or (onlyIfNew) none since the last call.

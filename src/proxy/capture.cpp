@@ -394,8 +394,14 @@ Record::~Record()
     if (reply_) {
         const long long at = host::sendTime();
         writeOut();  // the host can't answer what it hasn't got
-        if (g_on) host::sent(op_, game_, data_, dataBytes_, at, note_.empty() ? nullptr : note_.c_str());
+        if (g_on) host::sent(op_, game_, data_, dataBytes_, at, note_.empty() ? nullptr : note_.c_str(), check_);
     }
+}
+
+void Record::replyUnchecked()
+{
+    reply(S_OK);
+    check_ = false;
 }
 
 void Record::reply(HRESULT game, const void* data, uint32_t n)
@@ -597,6 +603,21 @@ HRESULT onGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT h
     HRESULT host = hr;
     if (ask && host::answer(&host, data, size)) return host;
     return hr;
+}
+
+bool hostGetData(WrapperCore& c, void* data, DWORD size, DWORD flags, HRESULT* hr)
+{
+    if (!g_on || c.handle == lb::kNoHandle) return false;
+    host::HostAnswer answer;
+    if (!answer) return false;
+    {
+        Record r(lb::Op::Cap_IDirect3DQuery9_GetData, c.handle, 12);
+        r.put(static_cast<uint32_t>(size));
+        r.put(flags);
+        r.put(static_cast<uint32_t>(S_FALSE));  // the game has no result of its own
+        r.replyUnchecked();
+    }  // sent to the host here
+    return answer.take(hr, data, size);
 }
 
 }  // namespace proxy::cap

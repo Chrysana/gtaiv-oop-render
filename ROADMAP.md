@@ -735,8 +735,19 @@ the main menu renders.
           buffer wrappers will have to be made at `CreateDevice` and `Reset`
           instead, with a deferred record of each so that the host binds the
           same handles.
-       3. `Present`, `GetData`, `Reset`, `TestCooperativeLevel` and the
-          IDirect3D9 queries from the host alone.
+       3. **The host's answers** (`HostAnswers`, host.h; **built**,
+          2026-12-02, bench: 0 differ). IDirect3D9's queries, the device's
+          queries (`TestCooperativeLevel` among them) and `Reset` wait for
+          the host's reply and the game gets the host's answer; the game's
+          DXVK is still asked, only to check against. `Present` tells the
+          game `D3D_OK` (the host's reply is checked and still paces it), so
+          it isn't a round trip any more. Query `GetData` asks only the host:
+          whether a query is done is timing, so there's nothing to compare.
+          Without an answer from the host, the game falls back to its own
+          DXVK's. `GetFVF` with a declaration set comes from the FVF worked
+          out at the deferred create with DXVK's rule (each element maps to
+          FVF bits; any element without one makes it 0), not learned from
+          DXVK. That leaves `GetData` as the one round trip a frame.
        4. The game's DXVK not loaded, the loopback decoder off: then measure
           the address space (milestone 4's last step).
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is

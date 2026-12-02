@@ -101,7 +101,9 @@ struct WrapperCore {
     } desc{};
     bool descKnown = false;
     // Vertex declarations: the FVF the device reports while this declaration
-    // is set (fixed per declaration), learned from the first GetFVF (shadow.cpp).
+    // is set (fixed per declaration): worked out from the elements at a
+    // deferred create (deferred_creates.cpp), else learned from the first
+    // GetFVF (shadow.cpp).
     bool declFvfKnown = false;
     DWORD declFvf = 0;
     // Textures: the wrapper of each level (cube textures: face * levels +

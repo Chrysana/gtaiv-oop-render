@@ -673,6 +673,38 @@ int wmain(int argc, wchar_t** argv)
     dev->GetVertexDeclaration(&gotDecl);
     CHECK(decl && gotDecl == decl, "SetVertexDeclaration then GetVertexDeclaration returns the same wrapper");
     release(gotDecl);
+    // GetFVF while a declaration is set: the FVF DXVK works out from its
+    // elements (4c part 3 answers it on the game side; verify mode compares).
+    {
+        DWORD fvf = 1;
+        dev->GetFVF(&fvf);
+        CHECK(fvf == (D3DFVF_XYZRHW | D3DFVF_DIFFUSE), "GetFVF with a declaration (XYZRHW, DIFFUSE)");
+        const D3DVERTEXELEMENT9 texElems[] = {
+            {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+            {0, 12, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
+            {0, 24, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+            {0, 32, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
+            D3DDECL_END()};
+        const D3DVERTEXELEMENT9 noFvfElems[] = {
+            {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+            {0, 12, D3DDECLTYPE_SHORT2N, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},  // no FVF equivalent
+            D3DDECL_END()};
+        IDirect3DVertexDeclaration9 *texDecl = nullptr, *noFvfDecl = nullptr;
+        dev->CreateVertexDeclaration(texElems, &texDecl);
+        dev->CreateVertexDeclaration(noFvfElems, &noFvfDecl);
+        dev->SetVertexDeclaration(texDecl);
+        fvf = 1;
+        dev->GetFVF(&fvf);
+        CHECK(fvf == (D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE3(2)),
+              "GetFVF with a declaration (XYZ, NORMAL, texcoords 0 and 2)");
+        dev->SetVertexDeclaration(noFvfDecl);
+        fvf = 1;
+        dev->GetFVF(&fvf);
+        CHECK(fvf == 0, "GetFVF with a declaration that has no FVF equivalent is 0");
+        dev->SetVertexDeclaration(decl);
+        release(texDecl);
+        release(noFvfDecl);
+    }
 
     // --- query and state block
     IDirect3DQuery9* query = nullptr;

@@ -1,9 +1,10 @@
 // The device's own queries (step 4b, no DXVK in the game): caps, display
 // mode, cooperative level, texture memory, swap-chain count and creation
 // parameters. Like IDirect3D9's (adapter.cpp), each still goes to the game's
-// own DXVK and the game gets that answer; when streaming to the render host
-// it's also recorded (Cap_IDirect3DDevice9_*, protocol.h), the host runs it on
-// its device, and the game checks the host's answer against its own (host.h).
+// own DXVK; when streaming to the render host it's also recorded
+// (Cap_IDirect3DDevice9_*, protocol.h), the host runs it on its device, and
+// the game checks the host's answer against its own (host.h). With the host's
+// answers (4c part 3, host::answers()), the game gets the host's answer.
 //
 // GetCreationParameters is answered on the game side, from what the game
 // passed to CreateDevice: with Host=present the real device sits on our
@@ -32,12 +33,17 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::TestCooperativeLevel()
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_TestCooperativeLevel);
     const HRESULT hr = real_->TestCooperativeLevel();
+    HRESULT result = hr;
     if (sync.active() && cap::queriesToHost()) {
-        cap::Record r(lb::Op::Cap_IDirect3DDevice9_TestCooperativeLevel, handle_, 4);
-        r.put(hr);
-        r.reply(hr);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3DDevice9_TestCooperativeLevel, handle_, 4);
+            r.put(hr);
+            r.reply(hr);
+        }
+        answer.take(&result);
     }
-    return hr;
+    return result;
 }
 
 UINT STDMETHODCALLTYPE Device9Proxy::GetAvailableTextureMem()
@@ -46,12 +52,18 @@ UINT STDMETHODCALLTYPE Device9Proxy::GetAvailableTextureMem()
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetAvailableTextureMem);
     const UINT n = real_->GetAvailableTextureMem();
+    UINT result = n;
     if (sync.active() && cap::queriesToHost()) {
-        cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetAvailableTextureMem, handle_, 4);
-        r.put(n);
-        r.reply(D3D_OK, &n, sizeof n);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetAvailableTextureMem, handle_, 4);
+            r.put(n);
+            r.reply(D3D_OK, &n, sizeof n);
+        }
+        HRESULT hr = D3D_OK;
+        answer.take(&hr, &result, sizeof result);
     }
-    return n;
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetDeviceCaps(D3DCAPS9* out)
@@ -60,14 +72,18 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDeviceCaps(D3DCAPS9* out)
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetDeviceCaps);
     D3DCAPS9 caps{};
-    const HRESULT hr = real_->GetDeviceCaps(out ? &caps : nullptr);
-    if (out && SUCCEEDED(hr)) *out = caps;
+    HRESULT hr = real_->GetDeviceCaps(out ? &caps : nullptr);
     if (sync.active() && cap::queriesToHost()) {
-        cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetDeviceCaps, handle_, 8);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &caps : nullptr, sizeof caps);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetDeviceCaps, handle_, 8);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &caps : nullptr, sizeof caps);
+        }
+        answer.take(&hr, out ? &caps : nullptr, sizeof caps);
     }
+    if (out && SUCCEEDED(hr)) *out = caps;
     return hr;
 }
 
@@ -77,21 +93,25 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDisplayMode(UINT swapChain, D3DDISPLA
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetDisplayMode);
     D3DDISPLAYMODE m{};
-    const HRESULT hr = real_->GetDisplayMode(swapChain, out ? &m : nullptr);
-    if (out && SUCCEEDED(hr)) *out = m;
+    HRESULT hr = real_->GetDisplayMode(swapChain, out ? &m : nullptr);
     if (sync.active() && cap::queriesToHost()) {
-        cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetDisplayMode, handle_, 12);
-        r.put(swapChain);
-        r.put(word(out));
-        r.put(hr);
-        r.reply(hr, out ? &m : nullptr, sizeof m);
-        if (SUCCEEDED(hr) && out) {
-            char note[96];
-            snprintf(note, sizeof note, "(swap chain %u: %ux%u@%u, format %d)", swapChain, m.Width, m.Height,
-                     m.RefreshRate, m.Format);
-            r.note(note);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetDisplayMode, handle_, 12);
+            r.put(swapChain);
+            r.put(word(out));
+            r.put(hr);
+            r.reply(hr, out ? &m : nullptr, sizeof m);
+            if (SUCCEEDED(hr) && out) {
+                char note[96];
+                snprintf(note, sizeof note, "(swap chain %u: %ux%u@%u, format %d)", swapChain, m.Width, m.Height,
+                         m.RefreshRate, m.Format);
+                r.note(note);
+            }
         }
+        answer.take(&hr, out ? &m : nullptr, sizeof m);
     }
+    if (out && SUCCEEDED(hr)) *out = m;
     return hr;
 }
 
@@ -101,12 +121,18 @@ UINT STDMETHODCALLTYPE Device9Proxy::GetNumberOfSwapChains()
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetNumberOfSwapChains);
     const UINT n = real_->GetNumberOfSwapChains();
+    UINT result = n;
     if (sync.active() && cap::queriesToHost()) {
-        cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains, handle_, 4);
-        r.put(n);
-        r.reply(D3D_OK, &n, sizeof n);
+        host::HostAnswer answer;
+        {
+            cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains, handle_, 4);
+            r.put(n);
+            r.reply(D3D_OK, &n, sizeof n);
+        }
+        HRESULT hr = D3D_OK;
+        answer.take(&hr, &result, sizeof result);
     }
-    return n;
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* out)

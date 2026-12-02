@@ -222,12 +222,67 @@ bool pixelShader(Device9Proxy& d, const DWORD* function, IDirect3DPixelShader9**
     return shader(d, Kind::PixelShader, lb::Op::Cap_IDirect3DDevice9_CreatePixelShader, function, pp);
 }
 
+// The FVF the device reports (GetFVF) while this declaration is set, as DXVK
+// works it out when the declaration is made (D3D9VertexDecl::
+// MapD3D9VertexElementsToFvf): each element maps to FVF bits, any element
+// without an FVF equivalent makes it 0, and the texture coordinate count is the
+// highest texcoord index + 1. Verify mode checks it against DXVK (shadow.cpp).
+static DWORD declarationFvf(const D3DVERTEXELEMENT9* elements)
+{
+    DWORD fvf = 0, texCount = 0;
+    for (const D3DVERTEXELEMENT9* e = elements; e->Stream != 0xFF; ++e) {
+        DWORD bits = 0;
+        const BYTE usage = e->Usage, type = e->Type, index = e->UsageIndex;
+        if (usage == D3DDECLUSAGE_POSITION && type == D3DDECLTYPE_FLOAT3 && index == 0) {
+            bits = D3DFVF_XYZ;
+        } else if (usage == D3DDECLUSAGE_POSITIONT && type == D3DDECLTYPE_FLOAT4 && index == 0) {
+            bits = D3DFVF_XYZRHW;
+        } else if (usage == D3DDECLUSAGE_BLENDWEIGHT && index == 0) {
+            switch (type) {
+            case D3DDECLTYPE_FLOAT1: bits = D3DFVF_XYZB1; break;
+            case D3DDECLTYPE_FLOAT2: bits = D3DFVF_XYZB2; break;
+            case D3DDECLTYPE_FLOAT3: bits = D3DFVF_XYZB3; break;
+            case D3DDECLTYPE_FLOAT4: bits = D3DFVF_XYZB4; break;
+            default: return 0;
+            }
+        } else if (usage == D3DDECLUSAGE_BLENDINDICES && type == D3DDECLTYPE_UBYTE4 && index == 0) {
+            bits = D3DFVF_XYZB1;
+        } else if (usage == D3DDECLUSAGE_NORMAL && type == D3DDECLTYPE_FLOAT3 && index == 0) {
+            bits = D3DFVF_NORMAL;
+        } else if (usage == D3DDECLUSAGE_PSIZE && type == D3DDECLTYPE_FLOAT1 && index == 0) {
+            bits = D3DFVF_PSIZE;
+        } else if (usage == D3DDECLUSAGE_COLOR && type == D3DDECLTYPE_D3DCOLOR) {
+            if (index > 1) return 0;
+            bits = index == 0 ? D3DFVF_DIFFUSE : D3DFVF_SPECULAR;
+        } else if (usage == D3DDECLUSAGE_TEXCOORD && index < 8) {
+            // The size bits of this index already set by an earlier element: no FVF.
+            // (FLOAT2's size bits are 0, so a repeated FLOAT2 isn't caught: as DXVK.)
+            if (D3DFVF_TEXCOORDSIZE1(index) & fvf) return 0;
+            texCount = std::max<DWORD>(texCount, index + 1u);
+            switch (type) {
+            case D3DDECLTYPE_FLOAT1: bits = D3DFVF_TEXCOORDSIZE1(index); break;
+            case D3DDECLTYPE_FLOAT2: bits = D3DFVF_TEXCOORDSIZE2(index); break;
+            case D3DDECLTYPE_FLOAT3: bits = D3DFVF_TEXCOORDSIZE3(index); break;
+            case D3DDECLTYPE_FLOAT4: bits = D3DFVF_TEXCOORDSIZE4(index); break;
+            default: return 0;
+            }
+        } else {
+            return 0;
+        }
+        fvf |= bits;
+    }
+    return fvf | (texCount << 8);
+}
+
 bool vertexDeclaration(Device9Proxy& d, const D3DVERTEXELEMENT9* elements, IDirect3DVertexDeclaration9** pp)
 {
     if (!pp || !elements || !enabled()) return false;
     const auto n = static_cast<uint32_t>(cap::declBytes(elements));
     WrapperCore* c = start(d, Kind::VertexDeclaration);
     if (!c) return false;
+    // 4c part 3: GetFVF is answered from this, not learned from DXVK.
+    c->declFvf = declarationFvf(elements);
+    c->declFvfKnown = true;
     {
         lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_CreateVertexDeclaration, d.handle(), 8 + lb::blobBytes(n));
         e.blob(elements, n);

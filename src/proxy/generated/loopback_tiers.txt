@@ -3,7 +3,8 @@
 # shadow = answered from the shadow state (shadow.cpp) when the state is known.
 # cached = answered from a per-object cache (cache.cpp) once known.
 # query = the device's queries, hand-written (device_queries.cpp): the render
-#         host answers them too (step 4b), checked against the game's DXVK.
+#         host answers them too (step 4b), checked against the game's DXVK;
+#         with Host=present the game takes the host's answer (4c part 3).
 # game = always answered on the game side (GetDevice: the device wrapper).
 
 deferred: IDirect3DDevice9::EvictManagedResources
