@@ -836,6 +836,29 @@ install, and does it need FusionFix?
     itself. No ASI loader is needed for the proxy (only AddrSpaceDiag, a dev
     tool, uses one).
   An install script or installer detects FusionFix and picks the name.
+- **Install script (plan, 2026-12-02).** A plain `install.bat` next to the
+  release files (it needs no PowerShell execution-policy changes and works
+  for anyone who unzips into the game folder):
+  - **Detect:** FusionFix's ASI in `plugins\` and its `d3d9.dll` mean
+    FusionFix is installed. Show what was found and let the user override
+    the choice ("install for FusionFix / without FusionFix / cancel").
+  - **With FusionFix:** copy the proxy as `vulkan.dll`. FusionFix only loads
+    it when its Vulkan option is on, so the script says so (or sets it, once
+    we know exactly where FusionFix keeps that setting). A `vulkan.dll` that
+    isn't ours (FusionFix's own DXVK) gets backed up, not overwritten.
+  - **Without FusionFix:** copy the proxy as `d3d9.dll`. If a `d3d9.dll`
+    that isn't ours is already there (ReShade, ENB, another wrapper), stop
+    and explain rather than overwrite it.
+  - **Always:** copy RenderHost.exe, the bundled DXVK (in its own subfolder,
+    so its `d3d9.dll` can't clash), `dxvk.conf` and `D3D9Proxy.ini`. Write a
+    small install record so `uninstall.bat` removes exactly what was added
+    and restores the backups.
+  - **Later:** if FusionFix is installed after us, its `d3d9.dll` replaces
+    our proxy silently. The proxy can't detect that, so the readme says to
+    rerun the installer after installing FusionFix. A FOMOD installer (for
+    mod managers) can offer the same choice if there's demand.
+  - **Testing:** only ever against a copy of the game folder (the real one
+    is read-only for development).
 - **Either way, the game process loads no DXVK.** The host renders with the
   DXVK we bundle. With FusionFix, its Vulkan option is only how we get
   loaded.
