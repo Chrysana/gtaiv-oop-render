@@ -38,8 +38,10 @@ both presets build with no warnings.
 `GetData`, `Reset`, `TestCooperativeLevel` and the IDirect3D9 queries from
 the host alone, and `GetFVF` per declaration worked out on the game side
 instead of learned from DXVK once. Then part 4: no DXVK loaded and the
-decoder off, then measuring the address space. Part 3's game run should
-include an alt-tab: run 20 had only the game's startup Resets.
+decoder off, then measuring the address space. Part 3's game run needs a
+mid-game `Reset`: in borderless mode alt-tab doesn't make one, so change
+the resolution in the game's graphics menu instead (it should `Reset`;
+the log will show; see run 20).
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -603,11 +605,14 @@ minutes each at the 60 fps cap.
   cache over the session, 2.49 million refcounts checked, 0 mismatches.
 - fps 59.5–60.0 in every interval after loading (55.9 while loading). The
   host: 6,427 frames in 114 s, busy 42–48%, **0 errors**. Only the usual
-  startup `BeginStateBlock` deferred failure; no stale handles.
-- Shader bytecode kept for `GetFunction`: 3,737 KB for 1,837 shaders.
-- **Not covered:** neither session had an alt-tab, so the only Resets were
-  the game's own at startup. The bench covers the caches across a Reset;
-  part 3's run should include an alt-tab anyway, since part 3 changes
+  startup `BeginStateBlock` deferred failure; no stale han- **Not covered:** each session had an alt-tab, but in FusionFix's
+  borderless mode that doesn't `Reset` the device (as in run 11), so the
+  only Resets were the game's own at startup, which do go through
+  `dropImplicitWrappers`. The bench covers the caches across a Reset. For a
+  mid-game `Reset` in part 3's run (which changes `Reset` itself), change
+  the resolution in the game's graphics menu; exclusive fullscreen would
+  also do it, but alt-tab there hangs GTA IV even without our files.
+un should include an alt-tab anyway, since part 3 changes
   `Reset` itself.
 
 ## Next work (no game needed)
