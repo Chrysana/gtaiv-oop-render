@@ -4,6 +4,7 @@
 # cached = answered from a per-object cache (cache.cpp) once known.
 # query = the device's queries, hand-written (device_queries.cpp): the render
 #         host answers them too (step 4b), checked against the game's DXVK.
+# game = always answered on the game side (GetDevice: the device wrapper).
 
 deferred: IDirect3DDevice9::EvictManagedResources
 deferred: IDirect3DDevice9::SetCursorProperties
@@ -88,6 +89,9 @@ shadow: IDirect3DDevice9::GetVertexShader
 shadow: IDirect3DDevice9::GetStreamSource
 shadow: IDirect3DDevice9::GetIndices
 shadow: IDirect3DDevice9::GetPixelShader
+cached: IDirect3DDevice9::GetSwapChain
+cached: IDirect3DDevice9::GetBackBuffer
+cached: IDirect3DSwapChain9::GetBackBuffer
 cached: IDirect3DTexture9::GetLevelDesc
 cached: IDirect3DTexture9::GetSurfaceLevel
 cached: IDirect3DCubeTexture9::GetLevelDesc
@@ -98,16 +102,29 @@ cached: IDirect3DVertexBuffer9::GetDesc
 cached: IDirect3DIndexBuffer9::GetDesc
 cached: IDirect3DSurface9::GetDesc
 cached: IDirect3DVolume9::GetDesc
+cached: IDirect3DVertexShader9::GetFunction
+cached: IDirect3DPixelShader9::GetFunction
 query: IDirect3DDevice9::TestCooperativeLevel
 query: IDirect3DDevice9::GetAvailableTextureMem
 query: IDirect3DDevice9::GetDeviceCaps
 query: IDirect3DDevice9::GetDisplayMode
 query: IDirect3DDevice9::GetCreationParameters
 query: IDirect3DDevice9::GetNumberOfSwapChains
+game: IDirect3DSwapChain9::GetDevice
+game: IDirect3DTexture9::GetDevice
+game: IDirect3DCubeTexture9::GetDevice
+game: IDirect3DVolumeTexture9::GetDevice
+game: IDirect3DVertexBuffer9::GetDevice
+game: IDirect3DIndexBuffer9::GetDevice
+game: IDirect3DSurface9::GetDevice
+game: IDirect3DVolume9::GetDevice
+game: IDirect3DVertexShader9::GetDevice
+game: IDirect3DPixelShader9::GetDevice
+game: IDirect3DVertexDeclaration9::GetDevice
+game: IDirect3DQuery9::GetDevice
+game: IDirect3DStateBlock9::GetDevice
 sync: IDirect3DDevice9::ShowCursor
 sync: IDirect3DDevice9::CreateAdditionalSwapChain
-sync: IDirect3DDevice9::GetSwapChain
-sync: IDirect3DDevice9::GetBackBuffer
 sync: IDirect3DDevice9::GetRasterStatus
 sync: IDirect3DDevice9::GetGammaRamp
 sync: IDirect3DDevice9::CreateTexture
@@ -147,11 +164,8 @@ sync: IDirect3DDevice9::DrawRectPatch
 sync: IDirect3DDevice9::DrawTriPatch
 sync: IDirect3DDevice9::CreateQuery
 sync: IDirect3DSwapChain9::GetFrontBufferData
-sync: IDirect3DSwapChain9::GetBackBuffer
 sync: IDirect3DSwapChain9::GetRasterStatus
 sync: IDirect3DSwapChain9::GetDisplayMode
-sync: IDirect3DSwapChain9::GetDevice
-sync: IDirect3DTexture9::GetDevice
 sync: IDirect3DTexture9::SetPrivateData
 sync: IDirect3DTexture9::GetPrivateData
 sync: IDirect3DTexture9::FreePrivateData
@@ -164,7 +178,6 @@ sync: IDirect3DTexture9::GetLevelCount
 sync: IDirect3DTexture9::GetAutoGenFilterType
 sync: IDirect3DTexture9::LockRect
 sync: IDirect3DTexture9::UnlockRect
-sync: IDirect3DCubeTexture9::GetDevice
 sync: IDirect3DCubeTexture9::SetPrivateData
 sync: IDirect3DCubeTexture9::GetPrivateData
 sync: IDirect3DCubeTexture9::FreePrivateData
@@ -177,7 +190,6 @@ sync: IDirect3DCubeTexture9::GetLevelCount
 sync: IDirect3DCubeTexture9::GetAutoGenFilterType
 sync: IDirect3DCubeTexture9::LockRect
 sync: IDirect3DCubeTexture9::UnlockRect
-sync: IDirect3DVolumeTexture9::GetDevice
 sync: IDirect3DVolumeTexture9::SetPrivateData
 sync: IDirect3DVolumeTexture9::GetPrivateData
 sync: IDirect3DVolumeTexture9::FreePrivateData
@@ -190,7 +202,6 @@ sync: IDirect3DVolumeTexture9::GetLevelCount
 sync: IDirect3DVolumeTexture9::GetAutoGenFilterType
 sync: IDirect3DVolumeTexture9::LockBox
 sync: IDirect3DVolumeTexture9::UnlockBox
-sync: IDirect3DVertexBuffer9::GetDevice
 sync: IDirect3DVertexBuffer9::SetPrivateData
 sync: IDirect3DVertexBuffer9::GetPrivateData
 sync: IDirect3DVertexBuffer9::FreePrivateData
@@ -199,7 +210,6 @@ sync: IDirect3DVertexBuffer9::GetPriority
 sync: IDirect3DVertexBuffer9::GetType
 sync: IDirect3DVertexBuffer9::Lock
 sync: IDirect3DVertexBuffer9::Unlock
-sync: IDirect3DIndexBuffer9::GetDevice
 sync: IDirect3DIndexBuffer9::SetPrivateData
 sync: IDirect3DIndexBuffer9::GetPrivateData
 sync: IDirect3DIndexBuffer9::FreePrivateData
@@ -208,7 +218,6 @@ sync: IDirect3DIndexBuffer9::GetPriority
 sync: IDirect3DIndexBuffer9::GetType
 sync: IDirect3DIndexBuffer9::Lock
 sync: IDirect3DIndexBuffer9::Unlock
-sync: IDirect3DSurface9::GetDevice
 sync: IDirect3DSurface9::SetPrivateData
 sync: IDirect3DSurface9::GetPrivateData
 sync: IDirect3DSurface9::FreePrivateData
@@ -219,19 +228,11 @@ sync: IDirect3DSurface9::LockRect
 sync: IDirect3DSurface9::UnlockRect
 sync: IDirect3DSurface9::GetDC
 sync: IDirect3DSurface9::ReleaseDC
-sync: IDirect3DVolume9::GetDevice
 sync: IDirect3DVolume9::SetPrivateData
 sync: IDirect3DVolume9::GetPrivateData
 sync: IDirect3DVolume9::FreePrivateData
 sync: IDirect3DVolume9::LockBox
 sync: IDirect3DVolume9::UnlockBox
-sync: IDirect3DVertexShader9::GetDevice
-sync: IDirect3DVertexShader9::GetFunction
-sync: IDirect3DPixelShader9::GetDevice
-sync: IDirect3DPixelShader9::GetFunction
-sync: IDirect3DVertexDeclaration9::GetDevice
 sync: IDirect3DVertexDeclaration9::GetDeclaration
-sync: IDirect3DQuery9::GetDevice
 sync: IDirect3DQuery9::GetType
 sync: IDirect3DQuery9::GetDataSize
-sync: IDirect3DStateBlock9::GetDevice

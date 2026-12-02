@@ -19,6 +19,7 @@
 //                    (D3D9Proxy.ini [Proxy]; environment D3D9PROXY_DEFER_CREATES)
 
 #include <algorithm>
+#include <cstring>
 
 #include "proxy.h"
 
@@ -47,6 +48,7 @@ bool enabled()
 enum Group { kTextures, kBuffers, kShaders, kDeclarations, kGroups };
 struct Counters {
     unsigned long long made[kGroups]{}, bound = 0, early = 0, differ = 0;
+    unsigned long long codeBytes = 0;  // shader bytecode copied for GetFunction
 };
 Counters g_total, g_reported;
 
@@ -193,11 +195,17 @@ bool shader(Device9Proxy& d, Kind kind, lb::Op op, const DWORD* function, I** pp
     const auto n = static_cast<uint32_t>(cap::shaderBytes(function));
     WrapperCore* c = start(d, kind);
     if (!c) return false;
+    // A copy for GetFunction (cache.cpp): the game's DXVK keeps one too, and
+    // won't be there in the end.
+    c->desc.shader.code = new DWORD[n / sizeof(DWORD)];
+    c->desc.shader.bytes = n;
+    std::memcpy(c->desc.shader.code, function, n);
     {
         lb::Encoder e(op, d.handle(), 8 + lb::blobBytes(n));
         e.blob(function, n);
         finish(e, c);
         ++g_total.made[kShaders];
+        g_total.codeBytes += n;
     }
     *pp = static_cast<I*>(objectOf(c));
     return true;
@@ -253,14 +261,14 @@ std::string stats(double frames)
         all += t.made[i];
     }
     if (frames <= 0) frames = 1;
-    char line[400];
+    char line[480];
     snprintf(line, sizeof line,
              "deferred creates: %.1f/frame (textures %llu, buffers %llu, shaders %llu, declarations %llu this "
              "interval), %llu in all; %llu bound to the game's DXVK (%llu released before that), %llu "
-             "descriptions differed",
+             "descriptions differed; %.1f KB of shader bytecode copied for GetFunction",
              made / frames, t.made[kTextures] - r.made[kTextures], t.made[kBuffers] - r.made[kBuffers],
              t.made[kShaders] - r.made[kShaders], t.made[kDeclarations] - r.made[kDeclarations], all, t.bound,
-             t.early, t.differ);
+             t.early, t.differ, t.codeBytes / 1024.0);
     return line;
 }
 

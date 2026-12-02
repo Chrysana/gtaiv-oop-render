@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "note": "Edit this file, then run: python -I tools/gen_progress.py. Step states: done (works, tested in the game or against its data), built (works outside the game, not yet tested in it), todo. Each milestone's weight is its share of the whole project. A stat value of {milestones_done} is filled in by the script.",
   "credit": {
     "done": 1.0,
@@ -142,7 +142,7 @@
       "name": "Resources out of the game",
       "weight": 20,
       "works": "The render host answers every IDirect3D9 and device query the game makes the same as the game's own DXVK (4,051 of 4,051).",
-      "next": "The game's DXVK not loaded at all (step 4c): creates on the game side are built; then the object getters, Present and the rest from the host.",
+      "next": "The game's DXVK not loaded at all (step 4c): creates and the object getters are answered on the game side; next, Present and the rest from the host alone.",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",

@@ -46,6 +46,6 @@ public:
     ULONG STDMETHODCALLTYPE Release() override
     { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(3); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE GetDeclaration(D3DVERTEXELEMENT9* pElement, UINT* pNumElements) override
     { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); return real_->GetDeclaration(pElement, pNumElements); }

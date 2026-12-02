@@ -284,6 +284,19 @@ int wmain(int argc, wchar_t** argv)
     release(parent);
 
     // --- swap chain and back buffer identity
+    {
+        // The implicit swap chain belongs to the device: nothing holding it
+        // (count 0) doesn't end it, and its wrapper is kept (step 4c: the
+        // proxy answers GetSwapChain from it).
+        IDirect3DSwapChain9 *scA = nullptr, *scB = nullptr;
+        dev->GetSwapChain(0, &scA);
+        const ULONG scLeft = scA ? scA->Release() : 1;
+        dev->GetSwapChain(0, &scB);
+        CHECK(scA && scA == scB && scLeft == 0, "the implicit swap chain keeps its wrapper at count 0");
+        release(scB);
+        IDirect3DSwapChain9* none = nullptr;
+        CHECK(FAILED(dev->GetSwapChain(1, &none)) && !none, "GetSwapChain(1) fails: there is one swap chain");
+    }
     IDirect3DSwapChain9 *sc1 = nullptr, *sc2 = nullptr;
     dev->GetSwapChain(0, &sc1);
     dev->GetSwapChain(0, &sc2);
@@ -609,6 +622,22 @@ int wmain(int argc, wchar_t** argv)
                         static_cast<unsigned long>(back[0]));
         CHECK(SUCCEEDED(gv) && size == sizeof vs && SUCCEEDED(gp) && std::memcmp(back, ps, sizeof ps) == 0,
               "Shader::GetFunction gives the bytecode back");
+        {
+            // As DXVK answers: as much as fits, and a null size fails.
+            DWORD part[3] = {}, whole[16] = {};
+            UINT partSize = sizeof part, wholeSize = sizeof whole;
+            const HRESULT hPart = v ? v->GetFunction(part, &partSize) : E_FAIL;
+            const HRESULT hWhole = v ? v->GetFunction(whole, &wholeSize) : E_FAIL;
+            const HRESULT hNull = v ? v->GetFunction(whole, nullptr) : S_OK;
+            CHECK(SUCCEEDED(hPart) && std::memcmp(part, vs, sizeof part) == 0 && SUCCEEDED(hWhole) &&
+                      std::memcmp(whole, vs, sizeof vs) == 0 && hNull == D3DERR_INVALIDCALL,
+                  "Shader::GetFunction: a short buffer gets what fits, a null size fails");
+            IDirect3DDevice9* vDev = nullptr;
+            if (v) v->GetDevice(&vDev);
+            CHECK(vDev == dev && (!v || v->GetDevice(nullptr) == D3DERR_INVALIDCALL),
+                  "Shader::GetDevice: the device wrapper; a null pointer fails");
+            release(vDev);
+        }
         release(v);
         release(p);
         IDirect3DVertexBuffer9* gone = nullptr;
@@ -1039,6 +1068,9 @@ int wmain(int argc, wchar_t** argv)
     const ULONGLONG begin = GetTickCount64(), end = begin + seconds * 1000ull;
     unsigned frames = 0;
     bool didReset = false, presentOk = true, shownBefore = false, shownAfter = false;
+    // The back buffer each frame, compared by address only (released at once).
+    IDirect3DSurface9* lastBb = nullptr;
+    bool sameBb = true, sameBbBeforeReset = true;
     while (GetTickCount64() < end) {
         // The window shows the frames: between 15% and 50% of the loop (before
         // the Reset), and in the last quarter (after it).
@@ -1062,6 +1094,14 @@ int wmain(int argc, wchar_t** argv)
         sb->Apply();
         dev->EndScene();
         query->Issue(D3DISSUE_END);
+        {
+            // GTA IV gets its back buffer from the swap chain every frame.
+            IDirect3DSurface9* frameBb = nullptr;
+            sc1->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &frameBb);
+            if (!frameBb || (lastBb && frameBb != lastBb)) sameBb = false;
+            lastBb = frameBb;
+            release(frameBb);
+        }
         presentOk = presentOk && SUCCEEDED(sc1->Present(nullptr, nullptr, nullptr, nullptr, 0));
         ++frames;
 
@@ -1106,6 +1146,19 @@ int wmain(int argc, wchar_t** argv)
             IDirect3DSurface9* newRt = nullptr;
             dev->GetRenderTarget(0, &newRt);
             CHECK(newBb && newBb == newRt, "after Reset: back buffer and render target agree");
+            {
+                IDirect3DSwapChain9* scAfter = nullptr;
+                IDirect3DSurface9* devBb = nullptr;
+                dev->GetSwapChain(0, &scAfter);
+                dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &devBb);
+                CHECK(scAfter == sc1 && devBb == newBb,
+                      "after Reset: the same swap chain, and the device and swap chain give the new back buffer");
+                release(devBb);
+                release(scAfter);
+            }
+            sameBbBeforeReset = sameBb;
+            sameBb = true;
+            lastBb = newBb;  // the frames after the Reset compare with this one
             release(newRt);
             release(newBb);
             // Nothing holds the back buffer or the depth stencil now (count 0),
@@ -1125,6 +1178,7 @@ int wmain(int argc, wchar_t** argv)
         }
     }
     CHECK(presentOk, "SwapChain::Present every frame");
+    CHECK(sameBbBeforeReset && sameBb, "SwapChain::GetBackBuffer every frame: the same back buffer until the Reset");
     CHECK(shownBefore, "the window shows the frames (before the Reset)");
     CHECK(shownAfter, "the window shows the frames (after the Reset)");
 

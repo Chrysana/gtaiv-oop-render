@@ -1,37 +1,43 @@
 # Status and next steps
 
-Last updated: 2026-12-01. For the plan and the detailed findings, see
+Last updated: 2026-12-02. For the plan and the detailed findings, see
 [ROADMAP.md](ROADMAP.md). For how to build and use each tool, see
 [README.md](README.md).
 
-## Resume here (paused 2026-12-01)
+## Resume here (2026-12-02)
 
-**Where it stopped:** step 4c (the game's DXVK not loaded at all), part 1
-of 4 done and tested in game (run 19: 72,650 creates on the game side, 0
-descriptions differed). Everything is committed and pushed; the bench
-(`.\tools\test-proxy.ps1`) passes in every mode, both presets build with no
-warnings.
+**Where it stopped:** step 4c (the game's DXVK not loaded at all), part 2
+of 4 **built and bench-tested**, not yet run in game. Part 1 was tested in
+game (run 19). The bench (`.\tools\test-proxy.ps1`) passes in every mode,
+and both presets build with no warnings.
 
-**What a frame still needs from the game's DXVK:** `Present`,
-`GetBackBuffer` and query `GetData` (1 each). Everything else per frame is
-deferred, answered from the shadow state or the caches, or staged.
+**Part 2, the getters that hand out objects (`cache.cpp`):**
+- `GetSwapChain(0)` is answered from the implicit swap chain's wrapper,
+  kept on the device once the first call returns it. The implicit swap
+  chain is now an implicit wrapper too, like the back buffers: it stays
+  alive at a count of 0.
+- The swap chain's `GetBackBuffer` (GTA IV calls it once a frame) is
+  answered from the back buffers' wrappers, kept on the swap chain's
+  wrapper by index. The device's `GetBackBuffer` goes through it.
+- Before a `Reset`, `dropImplicitWrappers` empties both caches, so the
+  first call after it asks DXVK again.
+- Shaders' `GetFunction` is answered from a copy of the bytecode the
+  deferred create kept. It behaves as DXVK does: a null size fails, a null
+  buffer gets the size, and a short buffer gets what fits.
+- `GetDevice` on every object returns the device wrapper (a generator fast
+  path; `loopback_tiers.txt` lists it as `game`).
+- With `ShadowVerify=1` every one of these is also asked of DXVK and
+  compared. Bench: 7,108 cached answers checked, 0 mismatches.
+- The host now gets about 1 reply a frame in the bench instead of 2. The
+  first call for each object is still a recorded sync call, so the host
+  binds its handle. After that, the cached answers only send the AddRef
+  they make.
 
-**Next: 4c part 2, the getters that hand out objects** (ROADMAP, step 4c):
-- `GetSwapChain` and `GetBackBuffer`: the implicit swap chain and back
-  buffers only change at `CreateDevice` and `Reset`
-  (`dropImplicitWrappers`), so they can be answered from the wrappers once
-  known, like `GetSurfaceLevel` (`cache.cpp`). Without DXVK (part 4) their
-  wrappers have to be made at `CreateDevice`/`Reset` with handles the host
-  binds too: the host's replayer already binds the out-handles of the
-  recorded `GetSwapChain`/`GetBackBuffer`, so a deferred record of each
-  (like the deferred creates) does it.
-- Shaders' `GetFunction`: the deferred create carries the bytecode; keep it
-  on the wrapper and answer from it. `GetDevice` (shaders, buffers): the
-  device wrapper.
-- Then part 3 (`Present`, `GetData`, `Reset`, `TestCooperativeLevel` and
-  the IDirect3D9 queries from the host alone; `GetFVF` per declaration
-  worked out on the game side instead of learned from DXVK once) and part 4
-  (no DXVK loaded, decoder off; measure the address space).
+**Next: run 20 in game** (see "Run 20" below), then **part 3**: `Present`,
+`GetData`, `Reset`, `TestCooperativeLevel` and the IDirect3D9 queries from
+the host alone, and `GetFVF` per declaration worked out on the game side
+instead of learned from DXVK once. Then part 4: no DXVK loaded and the
+decoder off, then measuring the address space.
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -73,10 +79,11 @@ writes and touches after Unlock, with the code address), `-NoDeferCreates`.
 | 4a: the host answers IDirect3D9 (`adapter.cpp`) | **Tested in game** (run 14, 2026-11-28): **4,032 answers, 0 differ**. The host starts at the first `Direct3DCreate9`; all 12 IDirect3D9 queries and failed CreateDevice calls go to it too, and the game checks its answers. One fix found on the bench: the driver DLL's name is per bitness |
 | 4b: the host answers the device's queries (`device_queries.cpp`) | **Tested in game** (run 15, 2026-12-01): 4,051 answers, 0 differ, the game's own focus window, no `device mismatch`. `TestCooperativeLevel`, `GetAvailableTextureMem`, `GetDeviceCaps`, `GetDisplayMode` and `GetNumberOfSwapChains` are recorded, the host runs them on its device, and the game checks the answers (bench: 0 differ). `GetCreationParameters` is answered on the game side from what the game passed to `CreateDevice`: with `Host=present` the game's DXVK used to report our hidden window as the focus window |
 | 4: texture and static buffer locks on the game side (`transient_staging.cpp`) | `LockRect` of textures, cube faces and lockable surfaces, and `Lock` of buffers outside the dynamic default pool, get a buffer of the proxy's for that lock; Unlock sends `UploadRect`/`UploadBuffer` commands, which the game's DXVK (loopback decoder) and the host both apply. Nothing is kept after Unlock. Parts the game leaves unwritten (found by a marker pattern) are left out of the upload, so they keep their old contents on both sides. GTA IV leaves parts of nearly every streamed buffer lock unwritten (run 15). Textures in float formats keep a game-side copy of the whole level: GTA IV reads them back through ordinary locks (found with `StageWatch=1`, runs 16–17b). **Tested in game** (run 18, 2026-12-01): smooth, 58.5–60 fps. `StageLocks=0` (`gta-mode.ps1 -NoStageLocks`) turns it off |
+| 4c, step 2: the object getters on the game side (`cache.cpp`) | **Built** (2026-12-02, bench: 0 mismatches in verify mode): `GetSwapChain`, `GetBackBuffer` (device and swap chain) from cached implicit wrappers, emptied before a `Reset`; shaders' `GetFunction` from the bytecode the deferred create kept; `GetDevice` on every object from the device wrapper. To run in game: run 20 |
 | 4c, step 1: creates on the game side (`deferred_creates.cpp`) | **Tested in game** (run 19, 2026-12-01: 72,650 creates, 0 descriptions differed, 58.8–63.3 fps): textures, cube textures, buffers, shaders and vertex declarations get a wrapper at once (handle, description from the arguments); the create goes into the stream as the capture's record, the loopback decoder makes the real object and binds it, checking the description (bench: 0 differ). `DeferCreates=0` (`gta-mode.ps1 -NoDeferCreates`) turns it off |
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
-| 4c, parts 2–4 (the object getters; `Present` & co. from the host alone; no DXVK in the game, then measuring) | Not started: next is part 2 (see "Resume here") |
+| 4c, parts 3–4 (`Present` & co. from the host alone; no DXVK in the game, then measuring) | Not started: next is part 3, after run 20 (see "Resume here") |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
@@ -580,12 +587,27 @@ below that only the game can answer):
 - **Fullscreen without FusionFix's borderless**: the game set to
   fullscreen, to see the borderless path once in the game itself.
 
+## Run 20 (the object getters, 4c part 2): to do
+
+Two short sessions:
+1. **Verify:** `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
+   -NoGameDraws -Verify`. Load a save, drive for a few minutes, alt-tab once
+   (that's a `Reset`), then quit from the menu. Each cached
+   `GetBackBuffer`, `GetSwapChain` and `GetFunction` is also asked of DXVK.
+   Look for: no `cache mismatch:` lines, no refcount mismatches, and the
+   `cache totals` verified count growing about once a frame.
+2. **Normal:** the same without `-Verify`, ~5 minutes. Look for: **the sync
+   calls per frame down to `Present` and `GetData`**, with `GetBackBuffer`
+   gone. Also the fps (58.5–60 before), host 0 errors, and the
+   `deferred creates` line's KB of shader bytecode (GTA IV has ~1,800
+   shaders).
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
-2. Step 4c parts 2–4, in order (ROADMAP, step 4c; details in "Resume here"
-   at the top).
+2. Step 4c parts 3–4, in order (ROADMAP, step 4c; details in "Resume here"
+   at the top). Part 2 is built (run 20 to test it).
 3. Then milestone 4's last step: measure the address space freed
    (`AddrSpaceMon.exe` in `-Normal` against the no-DXVK mode).
 

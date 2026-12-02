@@ -53,7 +53,9 @@ DEVICE_QUERIES = set(DEVICE_QUERY_OPS) | {"GetCreationParameters"}
 TOP_LEVEL = {
     # The adapter queries are hand-written too (adapter.cpp): the render host answers them as well (step 4).
     "IDirect3D9": ("Direct3D9Proxy", {"QueryInterface", "AddRef", "Release", "CreateDevice"} | set(D3D9_QUERIES)),
-    "IDirect3DDevice9": ("Device9Proxy", {"QueryInterface", "AddRef", "Release", "GetDirect3D", "Present", "Reset"}
+    # GetSwapChain and GetBackBuffer: answered from cached wrappers (cache.cpp, step 4c).
+    "IDirect3DDevice9": ("Device9Proxy", {"QueryInterface", "AddRef", "Release", "GetDirect3D", "Present", "Reset",
+                                          "GetSwapChain", "GetBackBuffer"}
                          | SHADOW_GETTERS | DEVICE_QUERIES),
 }
 
@@ -101,7 +103,7 @@ SHADOW_POST_HOOKS = {
 # Wrapped objects handed out by the device: interface -> (class, manual methods).
 # QueryInterface and Release are generated for these.
 WRAPPED = {
-    "IDirect3DSwapChain9": ("SwapChainProxy", {"Present", "GetPresentParameters"}),
+    "IDirect3DSwapChain9": ("SwapChainProxy", {"Present", "GetPresentParameters", "GetBackBuffer"}),
     "IDirect3DTexture9": ("TextureProxy", {"GetSurfaceLevel", "GetLevelDesc"}),
     "IDirect3DCubeTexture9": ("CubeTextureProxy", {"GetCubeMapSurface", "GetLevelDesc"}),
     "IDirect3DVolumeTexture9": ("VolumeTextureProxy", {"GetVolumeLevel", "GetLevelDesc"}),
@@ -109,8 +111,8 @@ WRAPPED = {
     "IDirect3DIndexBuffer9": ("IndexBufferProxy", {"GetDesc"}),
     "IDirect3DSurface9": ("SurfaceProxy", {"GetContainer", "GetDesc"}),
     "IDirect3DVolume9": ("VolumeProxy", {"GetContainer", "GetDesc"}),
-    "IDirect3DVertexShader9": ("VertexShaderProxy", set()),
-    "IDirect3DPixelShader9": ("PixelShaderProxy", set()),
+    "IDirect3DVertexShader9": ("VertexShaderProxy", {"GetFunction"}),
+    "IDirect3DPixelShader9": ("PixelShaderProxy", {"GetFunction"}),
     "IDirect3DVertexDeclaration9": ("VertexDeclarationProxy", set()),
     "IDirect3DQuery9": ("QueryProxy", {"GetData"}),  # no-draw (3b): may return the host's answer
     "IDirect3DStateBlock9": ("StateBlockProxy", set()),
@@ -118,9 +120,11 @@ WRAPPED = {
 
 # Methods answered on the game side in loopback mode because their result never
 # changes for a given object (cache.cpp): a texture's level surfaces and level
-# descriptions, and the descriptions of surfaces, volumes and buffers.
+# descriptions, the descriptions of surfaces, volumes and buffers, a shader's
+# bytecode, and (until a Reset) the device's swap chain and back buffers.
 # Hand-written ("manual") above.
-CACHED_GETTERS = {"GetSurfaceLevel", "GetCubeMapSurface", "GetVolumeLevel", "GetDesc", "GetLevelDesc"}
+CACHED_GETTERS = {"GetSurfaceLevel", "GetCubeMapSurface", "GetVolumeLevel", "GetDesc", "GetLevelDesc",
+                  "GetFunction", "GetSwapChain", "GetBackBuffer"}
 
 # Interface pointer types that are unwrapped going in / wrapped coming out.
 UNWRAP_TYPES = set(WRAPPED) | {"IDirect3DBaseTexture9", "IDirect3DResource9"}
@@ -244,6 +248,11 @@ FAST_PATHS = {
     ("IDirect3DDevice9", "CreateVertexDeclaration"):
         "if (proxy::creates::vertexDeclaration(*this, pVertexElements, ppDecl)) return D3D_OK;",
 }
+# GetDevice on every object: the device wrapper, answered on the game side (step 4c). With ShadowVerify
+# the device is asked, and outDevice checks its answer.
+GAME_SIDE_DEVICE = ("if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) "
+                    "return proxy::gameSideDevice(ppDevice, proxyDevice());")
+FAST_PATHS.update({(iface, "GetDevice"): GAME_SIDE_DEVICE for iface in WRAPPED})
 # Records written by hand-written code (capture.cpp); listed so the op table has them.
 SPECIAL_OPS = ["Cap_CreateDevice", "Cap_Destroy", "Cap_UploadBuffer", "Cap_UploadRect", "Cap_UploadBox",
                "Cap_Missed", "Cap_DeferredFailed", "Cap_IDirect3DQuery9_GetData"] + [
@@ -675,7 +684,7 @@ def generate(iface, methods, manual, wrapped, base_of, loopback, ops, decode, ti
                 used_fast_paths.add((iface, name))
             out += [sig, f"    {{ countCall({i}); {fast}proxy::lb::SyncScope sync_; if (sync_.active()) countSync({i}); "
                          f"{hook_stmt}{pre}{direct_call(ret, name, args, iface, post)} }}"]
-            tiers["sync"].append(f"{iface}::{name}")
+            tiers["game" if FAST_PATHS.get((iface, name)) == GAME_SIDE_DEVICE else "sync"].append(f"{iface}::{name}")
         if hook and name in manual:
             sys.exit(f"{iface}::{name} has a shadow hook but is hand-written")
         if hook:
@@ -700,8 +709,8 @@ def main():
         methods_of, base_of = parse_interfaces(f.read())
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    ops, decode, tiers = [], [], {"deferred": [], "shadow": [], "cached": [], "query": [], "sync": [],
-                                        "missed": []}
+    ops, decode, tiers = [], [], {"deferred": [], "shadow": [], "cached": [], "query": [], "game": [],
+                                        "sync": [], "missed": []}
     cap_ops, replay, cap_manual = [], [], []
     for table, wrapped in ((TOP_LEVEL, False), (WRAPPED, True)):
         for iface, (_, manual) in table.items():
@@ -730,8 +739,9 @@ def main():
                                 "# shadow = answered from the shadow state (shadow.cpp) when the state is known.\n"
                                 "# cached = answered from a per-object cache (cache.cpp) once known.\n"
                                 "# query = the device's queries, hand-written (device_queries.cpp): the render\n"
-                                "#         host answers them too (step 4b), checked against the game's DXVK.\n\n"
-                                + "".join(f"{k}: {m}\n" for k in ("deferred", "shadow", "cached", "query", "sync")
+                                "#         host answers them too (step 4b), checked against the game's DXVK.\n"
+                                "# game = always answered on the game side (GetDevice: the device wrapper).\n\n"
+                                + "".join(f"{k}: {m}\n" for k in ("deferred", "shadow", "cached", "query", "game", "sync")
                                           for m in tiers[k]))
     unused_shadow = (set(SHADOW_HOOKS) | set(SHADOW_POST_HOOKS)) - used_hooks
     if unused_shadow:
@@ -739,7 +749,7 @@ def main():
     if set(FAST_PATHS) - used_fast_paths:
         sys.exit(f"fast paths for methods that aren't generated as sync: {sorted(set(FAST_PATHS) - used_fast_paths)}")
     print(f"loopback: {len(tiers['deferred'])} deferred methods, {len(tiers['shadow'])} shadow, {len(tiers['cached'])} cached, "
-          f"{len(tiers['query'])} query, {len(tiers['sync'])} sync, {len(used_hooks)} shadow hooks -> ops.inc, decode.inc, loopback_tiers.txt")
+          f"{len(tiers['query'])} query, {len(tiers['game'])} game side, {len(tiers['sync'])} sync, {len(used_hooks)} shadow hooks -> ops.inc, decode.inc, loopback_tiers.txt")
     write("kinds.inc", banner + "".join(f"PROXY_KIND({kind_name(i)})\n" for i in WRAPPED))
     classes = [banner]
     for iface, (cls, _) in WRAPPED.items():

@@ -14,10 +14,11 @@
 //     go to the real object, and the wrapper is freed when the real count
 //     reaches zero. Texture surfaces and volumes share their texture's count
 //     (D3D9 semantics), so they're linked to the texture's wrapper and freed
-//     with it. Implicit surfaces (swap-chain back buffers, the automatic
-//     depth stencil) are owned by the device and outlive a count of zero, so
-//     their wrappers are kept until the device recreates them (Reset) or
-//     goes away. GTA IV gets and releases its back buffer ~70 times a frame.
+//     with it. Implicit objects (swap-chain back buffers, the automatic
+//     depth stencil, the implicit swap chain) are owned by the device and
+//     outlive a count of zero, so their wrappers are kept until the device
+//     recreates them (Reset) or goes away. GTA IV gets and releases its back
+//     buffer ~70 times a frame.
 #pragma once
 
 #include <windows.h>
@@ -76,7 +77,8 @@ struct WrapperCore {
     WrapperCore* nextSibling = nullptr;
     uint32_t handle = lb::kNoHandle;    // loopback mode: the object's handle in the command stream
     uint32_t width = 0, height = 0;     // surfaces: their size (for the shadow's viewport reset)
-    bool implicit = false;              // a back buffer or the automatic depth stencil: kept at count 0
+    bool implicit = false;              // a back buffer, the automatic depth stencil or the implicit
+                                        // swap chain: kept at count 0
 
     // ---- loopback mode only ----
     // The public reference count as the game sees it, counted on the game side
@@ -84,12 +86,18 @@ struct WrapperCore {
     // surface's AddRef/Release count on its texture.
     LONG refs = 0;
     // Descriptions never change for a given object: filled when the wrapper
-    // is created, then GetDesc is answered from here (cache.cpp).
+    // is created, then GetDesc is answered from here (cache.cpp). Shaders
+    // keep their bytecode here instead, for GetFunction (a copy made by a
+    // deferred create, freed with the wrapper).
     union {
         D3DSURFACE_DESC surface;
         D3DVOLUME_DESC volume;
         D3DVERTEXBUFFER_DESC vertexBuffer;
         D3DINDEXBUFFER_DESC indexBuffer;
+        struct {
+            DWORD* code;
+            UINT bytes;
+        } shader;
     } desc{};
     bool descKnown = false;
     // Vertex declarations: the FVF the device reports while this declaration
@@ -99,13 +107,20 @@ struct WrapperCore {
     // Textures: the wrapper of each level (cube textures: face * levels +
     // level), filled the first time GetSurfaceLevel & co. return it. The
     // levels are children of this wrapper, so they live exactly as long.
+    // Swap chains: their back buffers by index, which are implicit: kept
+    // until a Reset, which empties this (dropImplicitWrappers).
     uint32_t levelSlots = 0;
     WrapperCore** levels = nullptr;
 
     WrapperCore() = default;
     WrapperCore(const WrapperCore&) = delete;
     WrapperCore& operator=(const WrapperCore&) = delete;
-    ~WrapperCore() { delete[] levels; }
+    ~WrapperCore()
+    {
+        delete[] levels;
+        if (isShader()) delete[] desc.shader.code;
+    }
+    bool isShader() const { return kind == Kind::VertexShader || kind == Kind::PixelShader; }
 };
 
 // Where the core sits inside every wrapper: right after the vtable pointer.
@@ -191,6 +206,9 @@ void wrapOut(IDirect3DQuery9** pp, Device9Proxy* device);
 void wrapOut(IDirect3DStateBlock9** pp, Device9Proxy* device);
 // GetDevice: hand back the device wrapper instead of the real device.
 void outDevice(IDirect3DDevice9** pp, Device9Proxy* device);
+// GetDevice answered on the game side (loopback mode, step 4c): the device
+// wrapper, with a reference added, as DXVK would.
+HRESULT gameSideDevice(IDirect3DDevice9** pp, Device9Proxy* device);
 // GetContainer: the container's wrapper, for whichever interface was asked for.
 void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
 
@@ -230,9 +248,10 @@ void purgeDevice(Device9Proxy* device);
 // No-draw mode (loopback.h): a surface is being locked (wrappers.cpp). Turns drawing
 // back on if the lock may read what the GPU drew; caller holds the loopback lock.
 void noDrawSurfaceLock(const WrapperCore& c, DWORD flags);
-// Before a Reset: frees the device's implicit-surface wrappers that nothing
-// holds (count 0), since Reset replaces those objects. Caller holds the
-// loopback lock in loopback mode.
+// Before a Reset: frees the device's implicit wrappers that nothing holds
+// (count 0), since Reset replaces those objects, and forgets the cached
+// swap chain and back buffers (cache.cpp). Caller holds the loopback lock in
+// loopback mode.
 void dropImplicitWrappers(Device9Proxy* device);
 size_t liveWrappers();
 // "Texture 1234 (+56 -12), ...": live wrappers per kind, created/destroyed since the last call.
@@ -283,6 +302,10 @@ public:
     // What the game passed to CreateDevice, for GetCreationParameters
     // (device_queries.cpp): the real device may be on our hidden window.
     void setCreationParameters(const D3DDEVICE_CREATION_PARAMETERS& p) { created_ = p; }
+    // Loopback mode, under the loopback lock: the implicit swap chain's
+    // wrapper, learned from the first GetSwapChain(0) (cache.cpp); cleared
+    // by dropImplicitWrappers before a Reset.
+    WrapperCore*& cachedSwapChain() { return swapChain_; }
 
 #include "generated/IDirect3DDevice9.inc"
 
@@ -296,6 +319,7 @@ private:
     IDirect3DDevice9* real_;
     D3DDEVICE_CREATION_PARAMETERS created_{};
     const void* autoDepth_ = nullptr;
+    WrapperCore* swapChain_ = nullptr;
     uint32_t handle_ = lb::kNoHandle;  // loopback mode
     Shadow shadow_;
     Direct3D9Proxy* parent_;  // holds a reference for the device's lifetime

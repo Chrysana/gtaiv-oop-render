@@ -100,12 +100,11 @@ public:
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppBackBuffer));
         e_.reply(static_cast<HRESULT>(r_));
     }
-    HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override
-    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); const HRESULT r_ = real_->GetBackBuffer(iBackBuffer, Type, ppBackBuffer); if (SUCCEEDED(r_)) { proxy::wrapOut(ppBackBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetBackBuffer(proxyHandle(), iBackBuffer, Type, ppBackBuffer, static_cast<uint32_t>(r_)); return r_; }
+    HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS* pRasterStatus) override
     { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); return real_->GetRasterStatus(pRasterStatus); }
     HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* pMode) override
     { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); return real_->GetDisplayMode(pMode); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(8); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(8); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPresentationParameters) override;  // manual

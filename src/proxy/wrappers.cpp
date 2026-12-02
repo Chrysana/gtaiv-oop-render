@@ -207,6 +207,15 @@ I* getOrWrap(I* real, Device9Proxy* device)
             w->core_.implicit = true;
         }
     }
+    if constexpr (std::is_same_v<W, SwapChainProxy>) {
+        // The device's implicit swap chain is the device's too (an additional
+        // swap chain isn't): its wrapper survives a count of 0.
+        IDirect3DSwapChain9* first = nullptr;
+        if (device && SUCCEEDED(device->realDevice()->GetSwapChain(0, &first)) && first) {
+            w->core_.implicit = first == real;
+            first->Release();
+        }
+    }
     if (lb::g_enabled) {
         fillCaches(w->core_, real);
         w->core_.refs = static_cast<LONG>(probeRefs(real));  // a texture level uses its texture's count instead
@@ -486,6 +495,14 @@ void outDevice(IDirect3DDevice9** pp, Device9Proxy* device)
         static_cast<void*>(device->realDevice()));
 }
 
+HRESULT gameSideDevice(IDirect3DDevice9** pp, Device9Proxy* device)
+{
+    if (!pp) return D3DERR_INVALIDCALL;
+    device->AddRef();
+    *pp = device;
+    return D3D_OK;
+}
+
 void* wrapContainer(void* real, REFIID riid, Device9Proxy* device)
 {
     if (!real) return nullptr;
@@ -550,6 +567,15 @@ void dropImplicitWrappers(Device9Proxy* device)
     }
     Freed freed;
     for (WrapperCore* c : idle) destroyTreeLocked(c, freed);
+    // The cached swap chain and back buffers (cache.cpp): Reset makes new back
+    // buffers, and the swap chain may have just been freed.
+    device->cachedSwapChain() = nullptr;
+    for (const auto& [real, core] : g_map) {
+        if (core->device != device || core->kind != Kind::SwapChain || !core->levels) continue;
+        delete[] core->levels;
+        core->levels = nullptr;
+        core->levelSlots = 0;
+    }
     ReleaseSRWLockExclusive(&g_lock);
     if (lb::g_enabled) {
         freeInStream(freed);

@@ -718,9 +718,22 @@ the main menu renders.
           which flushes first. `DeferCreates=0` turns it off. Queries and
           state blocks stay sync (few, and `CreateQuery` with no output is a
           support check).
-       2. The getters that hand out objects, answered on the game side: the
-          implicit swap chain and back buffers made at `CreateDevice` and
-          `Reset`, `GetFunction` from the bytecode the create carried.
+       2. **The getters that hand out objects, answered on the game side**
+          (`cache.cpp`; **built**, 2026-12-02, bench: 0 mismatches in verify
+          mode). `GetSwapChain(0)` and `GetBackBuffer` (the swap chain's,
+          which GTA IV calls once a frame, and the device's through it) come
+          from wrappers kept once DXVK has returned them. The implicit swap
+          chain is an implicit wrapper now, kept at a count of 0 like the
+          back buffers, so these stay valid until a `Reset`, before which
+          `dropImplicitWrappers` empties the caches. Shaders' `GetFunction`
+          comes from a copy of the bytecode the deferred create kept, with
+          DXVK's rules for short buffers and null pointers. `GetDevice` on
+          every object returns the device wrapper. The first call for each
+          object is still a recorded sync call, which binds its handle on
+          the host's side. Without DXVK (part 4), the swap chain and back
+          buffer wrappers will have to be made at `CreateDevice` and `Reset`
+          instead, with a deferred record of each so that the host binds the
+          same handles.
        3. `Present`, `GetData`, `Reset`, `TestCooperativeLevel` and the
           IDirect3D9 queries from the host alone.
        4. The game's DXVK not loaded, the loopback decoder off: then measure

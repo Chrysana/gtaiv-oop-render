@@ -353,8 +353,7 @@ public:
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), pSwapChain));
         e_.reply(static_cast<HRESULT>(r_));
     }
-    HRESULT STDMETHODCALLTYPE GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain) override
-    { countCall(14); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(14); const HRESULT r_ = real_->GetSwapChain(iSwapChain, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetSwapChain(proxyHandle(), iSwapChain, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
+    HRESULT STDMETHODCALLTYPE GetSwapChain(UINT iSwapChain, IDirect3DSwapChain9** pSwapChain) override;  // manual
     UINT STDMETHODCALLTYPE GetNumberOfSwapChains() override;  // manual
     static void capture_Reset(uint32_t h_, D3DPRESENT_PARAMETERS* pPresentationParameters, uint32_t r_)
     {
@@ -402,8 +401,7 @@ public:
         e_.put(proxy::cap::outHandle(static_cast<HRESULT>(r_), ppBackBuffer));
         e_.reply(static_cast<HRESULT>(r_));
     }
-    HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override
-    { countCall(18); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(18); const HRESULT r_ = real_->GetBackBuffer(iSwapChain, iBackBuffer, Type, ppBackBuffer); if (SUCCEEDED(r_)) { proxy::wrapOut(ppBackBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_GetBackBuffer(proxyHandle(), iSwapChain, iBackBuffer, Type, ppBackBuffer, static_cast<uint32_t>(r_)); return r_; }
+    HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetRasterStatus(UINT iSwapChain, D3DRASTER_STATUS* pRasterStatus) override
     { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); return real_->GetRasterStatus(iSwapChain, pRasterStatus); }
     HRESULT STDMETHODCALLTYPE SetDialogBoxMode(BOOL bEnableDialogs) override  // deferred in loopback mode
