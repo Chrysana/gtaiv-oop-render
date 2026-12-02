@@ -719,8 +719,9 @@ the main menu renders.
           state blocks stay sync (few, and `CreateQuery` with no output is a
           support check).
        2. **The getters that hand out objects, answered on the game side**
-          (`cache.cpp`; **built**, 2026-12-02, bench: 0 mismatches in verify
-          mode). `GetSwapChain(0)` and `GetBackBuffer` (the swap chain's,
+          (`cache.cpp`; **tested in game**, run 20, 2026-12-02: 641,778
+          cached answers checked, 0 mismatches; the game's sync calls are
+          down to `Present` and `GetData`). `GetSwapChain(0)` and `GetBackBuffer` (the swap chain's,
           which GTA IV calls once a frame, and the device's through it) come
           from wrappers kept once DXVK has returned them. The implicit swap
           chain is an implicit wrapper now, kept at a count of 0 like the
