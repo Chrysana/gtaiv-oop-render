@@ -60,7 +60,9 @@ lowest largest free block rose from 431 to 1,948 MB (see "Run 23" below).
   `GetStreamSourceFreq`, and a texture only a state block holds.
 
 **Next:** run 24, milestone 4's last step: measuring the address space
-properly (see "Run 24" below). The same long session, played as the game
+properly (see "Run 24" below). **Started 2026-12-02 but not done:**
+session A (the baseline) hit a GPU hang (the driver, not us), then
+stuttered; it gets redone after a reboot. The same long session, played as the game
 normally runs (`-Normal -Diag`) and with `-NoGameDxvk`. Run 23 against run
 22 is a first look, but run 22 isn't the normal game (DXVK drew nothing
 there) and the two sessions weren't the same route. `tools\save-run.ps1`
@@ -117,8 +119,8 @@ the game.
 | 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Tested in game** (run 23, 2026-12-02: a 5-minute session with two Resets, no DXVK or GPU driver in the game process, no call that needed a real object, host 0 errors, ~60 fps; peak address space 1,879 MB against run 22's 3,523). The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
 | 5–6 | Not started |
 
-**Game folder right now:** `-Dev -Loopback -RenderHost -Present
--NoGameDraws -NoGameDxvk` (run 23). Run `.\tools\gta-mode.ps1 -Normal` before
+**Game folder right now:** `-Normal -Diag` (run 24's session A: the
+player's setup plus AddrSpaceDiag). Run `.\tools\gta-mode.ps1 -Normal` before
 normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -813,6 +815,27 @@ If session A crashes (out of address space), that's a result: note when,
 and save it all the same. If `save-run` is forgotten before the next
 launch, `.\tools\save-run.ps1 24a -Previous` recovers AddrSpaceDiag's log
 (not SISCO's).
+
+**First try at session A (21:39): a GPU hang**, ~30 s after loading, on
+leaving the safehouse. Windows logged `LiveKernelEvent 141` (video engine
+timeout) at 21:40:35 and closed the game as hung at 21:40:44, so no dump.
+It wasn't the address space (2,759 MB used, largest free block 1,030 MB)
+and nothing of ours was in the game but AddrSpaceDiag. This PC has logged
+dozens of these 141s since 2026-11-24, before the project started, so it's
+the driver or the GPU. Saved as `captures\runs\24a-gpuhang`.
+
+**Second try (21:43): very stuttery**, stopped after ~70 s. No new GPU
+timeout was logged; drivers often run badly after recovering from one, so
+a reboot comes before trying again. AddrSpaceDiag's hooks cost 0.17 s over
+the 71 s, as in smooth runs. Saved as `captures\runs\24a-stutter`. Even
+this short, it shows the baseline: 3,152 MB used and a 759 MB largest free
+block at 71 s (run 23: 1,643 MB and 2,043 MB at 60 s), with the GPU
+driver at 762 MB and unrecorded memory at 727 MB.
+
+**Where it stands (2026-12-02, stopped for the night):** session A still
+to do, after a reboot. The game folder is in `-Normal -Diag`, so session A
+needs no setup: start the game, play the route, quit,
+`.\tools\save-run.ps1 24a`. Then session B as above.
 
 What to look for (`python -I tools\compare-addrspace.py captures\runs\24a
 captures\runs\24b`):
