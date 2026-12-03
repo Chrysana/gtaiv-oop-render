@@ -8,8 +8,10 @@ Last updated: 2026-12-02. For the plan and the detailed findings, see
 
 **Where it stopped:** step 4c (the game's DXVK not loaded at all), parts
 1–3 **tested in game** (runs 19, 20, 20b and 21). Part 4 is split in two:
-**4a is built and bench tested; run 22 tests it in game** (see "Run 22"
-below). 4b comes after.
+**4a is tested in game** (run 22, 2026-12-02: the only sync calls left in
+a whole session are `GetData`, the host-answered `GetDeviceCaps`,
+`GetDisplayMode` and `Reset`, and the device's last `Release`; verify 0
+mismatches). **4b is next.**
 
 **Part 4a: nothing GTA IV calls needs the game's DXVK.** The DXVK is
 still loaded, but only so that verify mode can check every answer
@@ -48,6 +50,11 @@ on the game side:
 - **A new end-of-session line**, logged when the game releases IDirect3D9:
   `sync calls since the start (each a call to the game's DXVK, or the
   host's answer): ...`, every method that still made one, with counts.
+- **Run 22:** see "Run 22" below. Of 4b's list below, GTA IV only
+  needs `CreateDevice`, `Reset`, the device's `GetDeviceCaps` and
+  `GetDisplayMode` (which still ask the game's DXVK, to check the host's
+  answer) and the last `Release`. It never asked for
+  `D3DRS_POINTSIZE_MAX`, a query's type or size, or a volume level.
 - **Bench:** all 11 modes pass. proxytest now reads every getter after
   `CreateDevice` and after its `Reset`: render states 0–260, stage states,
   samplers, textures, render targets, depth, viewport, scissor, streams
@@ -117,12 +124,12 @@ writes and touches after Unlock, with the code address), `-NoDeferCreates`.
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
-| 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Built** (2026-12-02, bench: all modes pass, verify 0 mismatches): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against. To run in game: run 22 |
-| 4c, step 4b (no DXVK in the game, then measuring) | Not started: after run 22 (see "Resume here") |
+| 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Tested in game** (run 22, 2026-12-02: the only sync calls in a 6-minute session are `GetData`, the host-answered `GetDeviceCaps`, `GetDisplayMode` and `Reset`, and the last `Release`; verify 0 mismatches over 1.53 million cached answers): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against |
+| 4c, step 4b (no DXVK in the game, then measuring) | Not started: next (see "Resume here") |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
--NoGameDraws` (run 21's normal session, the build before 4a). Run `.\tools\gta-mode.ps1 -Normal` before
+-NoGameDraws` (run 22's normal session, with 4a). Run `.\tools\gta-mode.ps1 -Normal` before
 normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -699,35 +706,54 @@ game's own `Reset` at startup.
 - The sync calls left outside play (startup and Resets) are part 4's list:
   see "Resume here".
 
-## Run 22 (nothing needs the game's DXVK, 4c part 4a): to do
+## Run 22 (nothing needs the game's DXVK, 4c part 4a): done, 2026-12-02
 
-Two sessions, as run 21 (`gta-mode.ps1` installs the new build):
-1. **Verify:** `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
-   -NoGameDraws -Verify`. Load a save, drive for a couple of minutes,
-   change the resolution in the graphics menu and back (two Resets), then
-   quit from the menu. Look for:
-   - no `mismatch:` lines. Verify compares the defaults the shadow starts
-     from after `CreateDevice` and each Reset, the device's count, and the
-     swap chain, back buffers, depth stencil and texture levels with DXVK's;
-   - `deferred creates:` lines with queries, state blocks and surfaces,
-     and 0 descriptions differed;
-   - host 0 errors, no stale handles.
-2. **Normal:** the same without `-Verify`, ~3 minutes, with one
-   resolution change, quitting from the menu. Look for:
-   - the `sync calls since the start` line at the end. It should list
-     `GetData`, the Resets and a handful of startup calls. Whatever else
-     it lists is 4b's work;
-   - the shadow's "state unknown" list empty in play;
-   - `CreateQuery` gone (512 at startup and after each Reset in run 21);
-   - fps 58.5–60 in play, host 0 errors.
+`-Dev -Loopback -RenderHost -Present -NoGameDraws`, two sessions: verify
+(~5 minutes) and normal (~6 minutes). Each changed the resolution in the
+graphics menu from 2560x1440 to 1920x1080 and back (two mid-game
+`Reset`s), plus the game's own `Reset` at startup.
+- **Normal: over the whole session, the only sync calls were `GetData`
+  (22,107, one a frame), `GetDeviceCaps` 27, `GetDisplayMode` 14,
+  `Reset` 3 and the device's last `Release`.** All but the `Release` take
+  the host's answer. The game's startup probe device (its first
+  IDirect3D9) made 4: `GetDeviceCaps` 2, `Reset` 1, `Release` 1.
+  - `CreateQuery` is gone: 1,024 queries were made on the game side.
+  - Also gone: `CreateStateBlock`/`EndStateBlock` (22), the swap chain,
+    back buffers, depth stencil and texture levels (65 surfaces), and the
+    shadow's first `Get`s. The shadow answered ~300 `Get`s a frame and
+    asked the device for none, before and after each Reset.
+- **Verify: 0 `mismatch:` lines.** 1.53 million cached answers and 3.77
+  million AddRef/Release checked against DXVK, 0 mismatches. That covers
+  the defaults the shadow starts from after each Reset, the device's
+  count, and the game-side swap chain, back buffers, depth stencil and
+  levels. 127,769 deferred creates, 0 descriptions differed.
+- Every `Reset` got `the host's answer: 0x00000000` (3 a session).
+  IDirect3D9 answers from the host: 4,128 checked, 0 differ. Every
+  replies line: 0 mismatches, 0 data mismatches; no "no answer from the
+  host". No stale handles, only the usual startup `BeginStateBlock`
+  deferred failure.
+- The host (normal session): 19,458 frames in 342 s, 179 GB of stream,
+  **0 errors**.
+- fps 58.5–60 in play, with dips in the intervals that held a Reset.
+- **A slow minute in the normal session.** For about a minute at
+  1920x1080 (20:41:00–20:42:10) the game ran at 46.8–57 fps.
+  - The host was the slow side: busy 80–86% (55% before), 44–55 frames
+    a second.
+  - The round trips rose to 5.5–8.5 ms (`Present` 1.85 ms before; the
+    game's `GetData` waits on the host's `Present`).
+  - The game itself never waited for ring space or pacing.
+  - The verify session spent 2.5 minutes at the same 1920x1080 at
+    57–60 fps, and nothing in 4a runs on the host's side per frame. So
+    it's the host's load in that scene, or something else on the PC,
+    not 4a. Worth watching for in later runs.
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
 2. Step 4c part 4b (ROADMAP, step 4c; details in "Resume here" at the
-   top). Parts 1–3 are tested in game (runs 19, 20, 20b and 21); 4a is
-   built (run 22 to test it).
+   top). Parts 1–3 and 4a are tested in game (runs 19, 20, 20b, 21
+   and 22).
 3. Then milestone 4's last step: measure the address space freed
    (`AddrSpaceMon.exe` in `-Normal` against the no-DXVK mode).
 

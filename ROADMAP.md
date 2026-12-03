@@ -750,8 +750,11 @@ the main menu renders.
           FVF bits; any element without one makes it 0), not learned from
           DXVK. That leaves `GetData` as the one round trip a frame.
        4. **The game's DXVK not loaded**, in two halves:
-          - **4a, nothing GTA IV calls needs it** (built 2026-12-02, bench
-            tested; run 22 tests it in game). The game's DXVK is still
+          - **4a, nothing GTA IV calls needs it** (**tested in game**, run
+            22, 2026-12-02: in a whole session the only sync calls were
+            `GetData`, the host-answered `GetDeviceCaps`, `GetDisplayMode`
+            and `Reset`, and the device's last `Release`; verify 0
+            mismatches). The game's DXVK is still
             loaded, but only so that verify mode can check every answer
             against it. What run 21 still asked DXVK:
             - Queries and state blocks are created on the game side, like
