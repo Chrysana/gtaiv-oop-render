@@ -777,8 +777,10 @@ the main menu renders.
               answered no.
             - `GetPresentParameters` comes from what the game passed,
               filled in.
-          - **4b, without it** (built 2026-12-02, bench-tested; run 23
-            next): `GameDxvk=0` (`gta-mode.ps1 -NoGameDxvk`). The proxy
+          - **4b, without it** (built 2026-12-02; **tested in game in
+            run 23**: no DXVK or GPU driver in the game process, no call
+            needed a real object, host 0 errors, peak address space
+            1,879 MB against run 22's 3,523 MB): `GameDxvk=0` (`gta-mode.ps1 -NoGameDxvk`). The proxy
             loads no DXVK; its other exports are stubs with DXVK's
             signatures. The command buffer goes to the host at every
             flush and nothing decodes it in the game. Only with

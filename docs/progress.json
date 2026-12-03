@@ -141,8 +141,8 @@
       "id": "4",
       "name": "Resources out of the game",
       "weight": 20,
-      "works": "The render host answers every IDirect3D9 and device query the game makes the same as the game's own DXVK (4,051 of 4,051).",
-      "next": "The game's DXVK not loaded at all (step 4c): creates, the object getters and everything else the game calls are answered on the game side or by the host (tested in game). GameDxvk=0 leaves DXVK out of the game (built and tested outside the game); next, testing it in the game, then measuring the address space.",
+      "works": "The game runs with no DXVK and no GPU driver in its process: the render host makes the devices, answers every query and draws every frame.",
+      "next": "Measuring the address space freed: a long session with DXVK in the game against the same session without it. First look (run 23, no DXVK or GPU driver in the game): peak use 1,879 MB against 3,523 MB with DXVK loaded.",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",
@@ -154,7 +154,7 @@
         },
         {
           "name": "no DXVK loaded in the game",
-          "state": "built"
+          "state": "done"
         },
         {
           "name": "buffer uploads through a staging ring",

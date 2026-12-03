@@ -6,10 +6,11 @@ Last updated: 2026-12-02. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-02)
 
-**Where it stopped:** step 4c (the game's DXVK not loaded at all). Parts
-1–3 and 4a are **tested in game** (runs 19–22). **Part 4b is built and
-bench-tested: `GameDxvk=0` loads no DXVK in the game at all. Run 23
-tests it in the game** (see "Run 23" below).
+**Where it stopped:** step 4c (the game's DXVK not loaded at all) is
+**done: all its parts are tested in game** (runs 19–23). **In run 23 the
+game ran a normal session with no DXVK and no GPU driver in its process.**
+Against run 22, peak address space use fell from 3,523 to 1,879 MB, and the
+lowest largest free block rose from 431 to 1,948 MB (see "Run 23" below).
 
 **Part 4b: no DXVK in the game** (`GameDxvk=0`, `gta-mode.ps1
 -NoGameDxvk`):
@@ -58,8 +59,11 @@ tests it in the game** (see "Run 23" below).
   read-only locks, volume textures, `GetType`, `GetDataSize`,
   `GetStreamSourceFreq`, and a texture only a state block holds.
 
-**Next:** run 23, then measuring the address space (`AddrSpaceMon.exe`
-in `-Normal` against `-NoGameDxvk`).
+**Next:** milestone 4's last step, measuring the address space properly:
+the same long session (long enough for SISCO's brake, ~10 minutes in the
+0b session) with DXVK drawing in the game against `-NoGameDxvk`. Run 23
+against run 22 is a first look, but run 22 isn't the normal game (DXVK
+drew nothing there) and the two sessions weren't the same route.
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -109,11 +113,11 @@ the game.
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
 | 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Tested in game** (run 22, 2026-12-02: the only sync calls in a 6-minute session are `GetData`, the host-answered `GetDeviceCaps`, `GetDisplayMode` and `Reset`, and the last `Release`; verify 0 mismatches over 1.53 million cached answers): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against |
-| 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Built** (2026-12-02), bench-tested (`host-nodxvk`: no DXVK in proxytest's process, host 0 errors); run 23 tests it in the game. The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
+| 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Tested in game** (run 23, 2026-12-02: a 5-minute session with two Resets, no DXVK or GPU driver in the game process, no call that needed a real object, host 0 errors, ~60 fps; peak address space 1,879 MB against run 22's 3,523). The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
--NoGameDraws` (run 22's normal session, with 4a). Run `.\tools\gta-mode.ps1 -Normal` before
+-NoGameDraws -NoGameDxvk` (run 23). Run `.\tools\gta-mode.ps1 -Normal` before
 normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -732,39 +736,71 @@ graphics menu from 2560x1440 to 1920x1080 and back (two mid-game
     it's the host's load in that scene, or something else on the PC,
     not 4a. Worth watching for in later runs.
 
-## Run 23 (no DXVK in the game, 4c part 4b): to do
+## Run 23 (no DXVK in the game, 4c part 4b): done, 2026-12-02
 
-`-Dev -Loopback -RenderHost -Present -NoGameDraws -NoGameDxvk`, one normal
-session: start, load a save, play a few minutes, change the resolution in
-the graphics menu and back (two `Reset`s), quit from the menu. Then, if
-the session went well, open the Steam overlay once at the end (it has no
-DXVK device to hook now). What to look for:
-- `GameDxvk=0: the game's DXVK isn't loaded` and `real D3D9: none` in
-  `D3D9Proxy.log`; `GTAIV_d3d9.log` (the game's DXVK's log) not written.
-- `present: no DXVK in the game: the render host makes the device` for
-  both devices (the probe and the game's), and every `Reset` with `the
-  host's answer: 0x00000000`.
-- No `no DXVK:` lines (run 22 says GTA IV makes none of those calls).
-  Any that show up are the next things to answer on the game side.
-- `sync calls since the start`: `GetData`, the queries, `Reset` and the
-  last `Release`, as in run 22.
-- The host: 0 errors, and the fps as in run 22 (58.5–60).
-- If the game says it can't start, or crashes before the menu: run 22's
-  setup (without `-NoGameDxvk`) tells whether it's 4b.
+`-Dev -Loopback -RenderHost -Present -NoGameDraws -NoGameDxvk`, one
+session of ~5 minutes: load a save, play, change the resolution in the
+graphics menu and back, quit from the menu, with the Steam overlay tried
+at the end. **The game ran with no DXVK in its process.**
+- **Nothing of DXVK's in the game:** `GameDxvk=0: the game's DXVK isn't
+  loaded` and `real D3D9: none`. `GTAIV_d3d9.log` wasn't written (its last
+  write is run 22's). No GPU driver either: AddrSpaceDiag's driver
+  category is 0 MB all session (`amdvlk32.dll` never loads).
+- **Both devices made by the host** (`present: no DXVK in the game ...`):
+  the startup probe and the game's. The game's first `CreateDevice`
+  (flags 0x14, no vertex processing flag) failed on the game side with
+  DXVK's `D3DERR_INVALIDCALL`, as before.
+- **No `no DXVK:` lines, and no `calls without a real object` line**:
+  GTA IV made no call that needed a real object, as run 22 said.
+- **Every `Reset`** (the probe's at startup, then the two from the
+  graphics menu) got `the host's answer: 0x00000000`.
+- **Sync calls over the session:** `GetData` 20,139, `GetDeviceCaps` 27,
+  `GetDisplayMode` 14, `Reset` 3, `Release` 1, the same set as run 22.
+  IDirect3D9: 4,127 answers came from the host alone (`the only answer`),
+  with nothing in the game to check them against.
+- **The host:** 0 errors over 17,544 frames in 296 s (163 GB of stream),
+  busy 21–67%. 55.8–64 fps, 60 in nearly every interval. The only deferred
+  failure is the usual startup `BeginStateBlock`, which the game side now
+  reports itself.
+- **On screen (the user):** no fps problems.
+- **The Steam overlay does nothing now**, not even the invisible open of
+  run 11: there is no device in the game for it to hook.
+  `gameoverlayrenderer.dll` still loads and takes ~63 MB.
+- **Address space (AddrSpaceDiag, first look):** against run 22's normal
+  session (DXVK loaded and making every resource, but drawing nothing).
+  The sessions are of similar length but weren't the same route:
+
+  | Peak over the session | Run 22 (DXVK loaded) | Run 23 (no DXVK) |
+  |---|---|---|
+  | Used | 3,523 MB | 1,879 MB |
+  | Lowest largest free block | 431 MB | **1,948 MB** |
+  | GPU driver | 758 MB | 0 |
+  | Renderer | 431 MB | 107 MB (our proxy: 65 MB mapped, the 64 MB ring; 38 MB private; 4 MB code) |
+  | Unrecorded | 787 MB | 67 MB |
+  | Game | 1,174 MB | 1,284 MB |
+  | Session | 343 s | 292 s |
+
+  - The game's own share was larger in run 23, so the session wasn't a
+    lighter one.
+  - **"Unrecorded" left with the driver**, which answers 0c's question:
+    it was the driver's memory, mapped by the kernel.
+  - SISCO (budget 4000 MB) logged no brake. Run 22 went below the
+    500 MB where its brake started in the 0b session.
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
-2. ~~Step 4c part 4b~~: built and bench-tested (2026-12-02); run 23
-   tests it in the game.
-3. Then milestone 4's last step: measure the address space freed
-   (`AddrSpaceMon.exe` in `-Normal` against `-NoGameDxvk`).
+2. ~~Step 4c part 4b~~: tested in game (run 23).
+3. Milestone 4's last step: measure the address space freed. The same
+   long session (10+ minutes, the same save and route) with DXVK drawing
+   in the game, then with `-NoGameDxvk`, with AddrSpaceDiag in both. Run
+   23 against run 22 is the first look.
 
 ## Open questions and loose ends
 
 - **Without DXVK in the game (4b), not answered on the game side yet**,
-  because GTA IV never calls them (run 22). Each gets `noReal`'s
+  because GTA IV never calls them (runs 22 and 23). Each gets `noReal`'s
   failure, logged once:
   - the resource and query getters that have no game-side answer:
     `GetType`, `GetDataSize`, `GetLevelCount`, `GetLOD`, `GetPriority`,
@@ -833,7 +869,9 @@ DXVK device to hook now). What to look for:
   (Present failing, then TestCooperativeLevel, then Reset).
 - SISCO's brake kicks in at around 500 MB largest free block. Sessions reach
   about 300 MB at worst. The out-of-process host should move ~1.2 GB (plus
-  up to ~1 GB of "unrecorded" memory, likely the driver's).
+  up to ~1 GB of "unrecorded" memory, likely the driver's). Run 23 (no
+  DXVK in the game): the lowest largest free block was 1,948 MB, and the
+  unrecorded memory went with the driver.
 - The window prototype hasn't tested borderless fullscreen at 2560x1440 or
   the game's real alt-tab behaviour. Better tested with the real host.
 - Anything that hooks D3D9 in the game process (the Steam overlay,
@@ -846,6 +884,8 @@ DXVK device to hook now). What to look for:
     it creates its device, so the overlay hooks the host's swap chain.
     Untested; the overlay may also want its input hooks in the window's own
     process.
+  - **Run 23 (no DXVK in the game):** the overlay does nothing at all, not
+    even the invisible open. Its DLL still loads in the game (~63 MB).
 - The capture can't record `GetDC`/`ReleaseDC` or patch draws, and the
   replayer forces windowed mode. If the game uses any of these, the log and
   the replayer say so.
