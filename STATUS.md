@@ -59,11 +59,12 @@ lowest largest free block rose from 431 to 1,948 MB (see "Run 23" below).
   read-only locks, volume textures, `GetType`, `GetDataSize`,
   `GetStreamSourceFreq`, and a texture only a state block holds.
 
-**Next:** milestone 4's last step, measuring the address space properly:
-the same long session (long enough for SISCO's brake, ~10 minutes in the
-0b session) with DXVK drawing in the game against `-NoGameDxvk`. Run 23
-against run 22 is a first look, but run 22 isn't the normal game (DXVK
-drew nothing there) and the two sessions weren't the same route.
+**Next:** run 24, milestone 4's last step: measuring the address space
+properly (see "Run 24" below). The same long session, played as the game
+normally runs (`-Normal -Diag`) and with `-NoGameDxvk`. Run 23 against run
+22 is a first look, but run 22 isn't the normal game (DXVK drew nothing
+there) and the two sessions weren't the same route. `tools\save-run.ps1`
+keeps each session's logs, and `tools\compare-addrspace.py` compares two.
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -786,16 +787,50 @@ at the end. **The game ran with no DXVK in its process.**
     it was the driver's memory, mapped by the kernel.
   - SISCO (budget 4000 MB) logged no brake. Run 22 went below the
     500 MB where its brake started in the 0b session.
+  - Saved as `captures\runs\23` (run 22's address space as
+    `captures\runs\22`, from the `.prev` copies);
+    `python -I tools\compare-addrspace.py captures\runs\22 captures\runs\23`
+    gives the table above.
+
+## Run 24 (measuring the address space, milestone 4's last step): to do
+
+Two sessions of the same play, each from a fresh start: the game as it
+normally runs, then with no DXVK in the game. AddrSpaceDiag runs in both.
+1. **Pick a route** you can repeat: the same save, a fast car, through as
+   much of the map as you can (new areas are what fill the address space;
+   the 0b session reached 3.5 GB by ~10 minutes and SISCO's brake held at
+   587 s). **12–15 minutes**, timed. No resolution change this time.
+2. **Session A, the baseline:** `.\tools\gta-mode.ps1 -Normal -Diag`
+   (FusionFix's DXVK draws as for any player, with only AddrSpaceDiag
+   added). Play the route, quit from the menu, then
+   `.\tools\save-run.ps1 24a`. Note the fps from Steam's counter.
+3. **Session B:** `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost
+   -Present -NoGameDraws -NoGameDxvk`. The same route and length, quit from
+   the menu, then `.\tools\save-run.ps1 24b`. Note the fps.
+4. `.\tools\gta-mode.ps1 -Normal` before normal play.
+
+If session A crashes (out of address space), that's a result: note when,
+and save it all the same. If `save-run` is forgotten before the next
+launch, `.\tools\save-run.ps1 24a -Previous` recovers AddrSpaceDiag's log
+(not SISCO's).
+
+What to look for (`python -I tools\compare-addrspace.py captures\runs\24a
+captures\runs\24b`):
+- Peak use and the lowest largest free block, and when each session's
+  largest free block first fell below 1,500, 1,000 and 500 MB.
+- **SISCO's brake** in A (`brake held at ... budget 4000 -> ...`) and
+  none in B. With no brake, SISCO keeps its 4000 MB budget, so the game's
+  own share may grow in B: that's the point, more streaming.
+- The driver and unrecorded categories at 0 and near 0 in B, as in run 23.
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
 2. ~~Step 4c part 4b~~: tested in game (run 23).
-3. Milestone 4's last step: measure the address space freed. The same
-   long session (10+ minutes, the same save and route) with DXVK drawing
-   in the game, then with `-NoGameDxvk`, with AddrSpaceDiag in both. Run
-   23 against run 22 is the first look.
+3. Milestone 4's last step: measure the address space freed. Prepared
+   (`-Normal -Diag`, `save-run.ps1`, `compare-addrspace.py`); run 24
+   measures it.
 
 ## Open questions and loose ends
 
@@ -886,6 +921,10 @@ at the end. **The game ran with no DXVK in its process.**
     process.
   - **Run 23 (no DXVK in the game):** the overlay does nothing at all, not
     even the invisible open. Its DLL still loads in the game (~63 MB).
+  - **Decided (2026-12-02): not pursued.** Losing the Steam overlay is an
+    acceptable cost of out-of-process rendering; the idea above adds
+    complication that isn't worth it. Steam's fps counter is separate and
+    still shows.
 - The capture can't record `GetDC`/`ReleaseDC` or patch draws, and the
   replayer forces windowed mode. If the game uses any of these, the log and
   the replayer say so.
@@ -914,6 +953,9 @@ at the end. **The game ran with no DXVK in its process.**
 ```powershell
 .\tools\gta-mode.ps1                          # show the game folder's mode
 .\tools\gta-mode.ps1 -Normal                  # just FusionFix + SISCO
+.\tools\gta-mode.ps1 -Normal -Diag            # ... plus AddrSpaceDiag (the baseline)
+.\tools\save-run.ps1 <name>                   # after a session: its logs to captures\runs\<name>
+python -I tools\compare-addrspace.py captures\runs\<a> captures\runs\<b>   # address space, two sessions
 .\tools\gta-mode.ps1 -Dev                     # proxy (pass-through) + AddrSpaceDiag
 .\tools\gta-mode.ps1 -Dev -Loopback           # proxy in loopback mode
 .\tools\gta-mode.ps1 -Dev -Loopback -Verify   # ... checking every game-side answer

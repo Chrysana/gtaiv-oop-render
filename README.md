@@ -52,7 +52,7 @@ call, with 0 errors. That's the same path the render host will take live
 | `src/replay/` | both | `replay.exe`, which plays a capture of the proxy's command stream; its core (`replayer.cpp`) is shared with the render host |
 | `src/monitor/` | x64 | `AddrSpaceMon.exe`, the live address-space monitor |
 | `src/proto/window/` | both | the cross-process window prototype |
-| `tools/` | | the wrapper generator, `gta-mode.ps1`, `crash-dumps.ps1` |
+| `tools/` | | the wrapper generator, `gta-mode.ps1`, `save-run.ps1`, `compare-addrspace.py`, `crash-dumps.ps1` |
 
 ## Building
 
@@ -447,6 +447,7 @@ window that stays on top, so don't run it while you're playing.
 
 ```powershell
 .\tools\gta-mode.ps1 -Normal   # just FusionFix + SISCO: DXVK back as vulkan.dll, AddrSpaceDiag disabled
+.\tools\gta-mode.ps1 -Normal -Diag   # the same plus AddrSpaceDiag: the baseline for measuring the address space
 .\tools\gta-mode.ps1 -Dev      # latest proxy + AddrSpaceDiag from build\x86
 .\tools\gta-mode.ps1 -Dev -Loopback   # same, with the proxy in loopback mode
 .\tools\gta-mode.ps1 -Dev -Loopback -Verify    # ... checking the shadow state and caches against DXVK
@@ -463,6 +464,16 @@ and `Capture` lines, so leaving out `-Verify`, `-Interop`, `-RenderHost` or
 `-Capture` turns them off. `-RenderHost` copies `RenderHost.exe` and an x64
 DXVK (`-HostDxvk`, default `dxvk-3.1.1\x64\d3d9.dll`) into the game's
 `renderhost\` folder, which stays after `-Normal` (nothing loads it then).
+
+**Saving and comparing sessions.** The game's logs are overwritten at the
+next launch (AddrSpaceDiag and the proxy keep one `.prev` copy; SISCO
+none). After a session, `.\tools\save-run.ps1 <name>` copies them, and
+`mode.txt` (the folder's mode), to `captures\runs\<name>\`. `-Previous`
+saves the session before from the `.prev` copies. Then
+`python -I tools\compare-addrspace.py captures\runs\<a> captures\runs\<b>`
+prints a Markdown comparison of the two sessions' address space (peaks per
+category, when the largest free block fell below 1,500/1,000/500 MB, a
+minute-by-minute timeline, SISCO's budget and brake lines).
 
 `-Dxvk <x86 d3d9.dll>` runs the proxy over a DXVK of your choice: it's
 copied in as `dxvk_custom_d3d9.dll` and named by `Real=` in `D3D9Proxy.ini`.

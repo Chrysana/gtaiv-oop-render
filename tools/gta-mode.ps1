@@ -5,6 +5,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 
 .EXAMPLE
 .\tools\gta-mode.ps1 -Normal     # play without any of this project's files
+.\tools\gta-mode.ps1 -Normal -Diag   # the same, plus AddrSpaceDiag: the baseline for measuring the address space
 .\tools\gta-mode.ps1 -Dev        # put the proxy and the diagnostic back (latest builds)
 .\tools\gta-mode.ps1 -Dev -Loopback   # same, with the proxy in loopback mode (milestone 2)
 .\tools\gta-mode.ps1 -Dev -Loopback -Verify    # loopback, checking the shadow state and caches against DXVK
@@ -23,7 +24,9 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .NOTES
 Normal: vulkan.dll (proxy) is removed and dxvk_d3d9.dll (DXVK) is renamed
 back to vulkan.dll; plugins\AddrSpaceDiag.asi becomes AddrSpaceDiag.asi.off
-(the ASI loader only loads *.asi). Logs are left alone.
+(the ASI loader only loads *.asi). Logs are left alone. -Normal -Diag keeps
+the player's setup but installs the latest AddrSpaceDiag, as the baseline a
+render-host session is measured against.
 Dev: the reverse, copying the latest proxy and diagnostic from build\x86, and
 setting Mode= in D3D9Proxy.ini (loopback with -Loopback, otherwise passthrough).
 -Verify sets ShadowVerify=1, -Interop stub|refuse|pass sets Interop=, and
@@ -60,6 +63,7 @@ Refuses to run while GTAIV.exe is running.
 #>
 param(
     [switch]$Normal,
+    [switch]$Diag,        # -Normal: with AddrSpaceDiag (the baseline for measuring the address space)
     [switch]$Dev,
     [switch]$Loopback,
     [switch]$Verify,
@@ -97,8 +101,8 @@ $hostDir = Join-Path $GameDir "renderhost"
 
 $vulkan = Join-Path $GameDir "vulkan.dll"
 $fusionDxvk = Join-Path $GameDir "dxvk_d3d9.dll"
-$diag = Join-Path $GameDir "plugins\AddrSpaceDiag.asi"
-$diagOff = "$diag.off"
+$diagAsi = Join-Path $GameDir "plugins\AddrSpaceDiag.asi"
+$diagOff = "$diagAsi.off"
 $proxyIni = Join-Path $GameDir "D3D9Proxy.ini"
 $customDxvk = Join-Path $GameDir "dxvk_custom_d3d9.dll"
 
@@ -154,7 +158,7 @@ function Show-State {
                 elseif ((Test-Path $vulkan) -and (Test-IsDxvk $fusionDxvk)) { "D3D9 proxy (dev)" }
                 elseif (Test-Path $vulkan) { "unknown vulkan.dll (neither DXVK nor proxy+DXVK)" }
                 else { "no vulkan.dll" }
-    $diagState = if (Test-Path $diag) { "enabled" } elseif (Test-Path $diagOff) { "disabled (.asi.off)" } else { "not installed" }
+    $diagState = if (Test-Path $diagAsi) { "enabled" } elseif (Test-Path $diagOff) { "disabled (.asi.off)" } else { "not installed" }
     "renderer:      $renderer"
     if ($renderer -like "D3D9 proxy*") {
         "proxy mode:    $(Get-ProxyMode)"
@@ -175,16 +179,32 @@ function Show-State {
         if ($i) { "DXVK interop:  $i" }
         $real = Get-ProxySetting "Real"
         $realPath = Join-Path $GameDir $(if ($real) { $real } else { "dxvk_d3d9.dll" })
-        if (Test-Path $realPath) { "DXVK used:     $(Split-Path -Leaf $realPath) ($(Get-DxvkVersion $realPath))" }
+        if ((Get-ProxySetting "GameDxvk") -eq "0") { "DXVK used:     none in the game (GameDxvk=0)" }
+        elseif (Test-Path $realPath) { "DXVK used:     $(Split-Path -Leaf $realPath) ($(Get-DxvkVersion $realPath))" }
     } elseif (Test-IsDxvk $vulkan) {
         "DXVK version:  $(Get-DxvkVersion $vulkan)"
     }
     "AddrSpaceDiag: $diagState"
 }
 
+# Installs the latest AddrSpaceDiag build (or re-enables the disabled copy).
+function Enable-Diag {
+    if (Test-Path $builtDiag) {
+        Copy-Item $builtDiag $diagAsi -Force
+        if (Test-Path $diagOff) { Remove-Item $diagOff }
+        "AddrSpaceDiag: latest build installed"
+    } elseif (Test-Path $diagOff) {
+        Move-Item $diagOff $diagAsi -Force
+        "AddrSpaceDiag: re-enabled (no build found, used the disabled copy)"
+    } else {
+        throw "No AddrSpaceDiag build at $builtDiag (build the x86 preset first)"
+    }
+}
+
 if (-not (Test-Path (Join-Path $GameDir "GTAIV.exe"))) { throw "GTAIV.exe not found in $GameDir" }
 if ($Normal -and $Dev) { throw "Pick one: -Normal or -Dev" }
 if ($Loopback -and -not $Dev) { throw "-Loopback goes with -Dev" }
+if ($Diag -and -not $Normal) { throw "-Diag goes with -Normal (-Dev always installs AddrSpaceDiag)" }
 if (($Verify -or $Capture -or $RenderHost) -and -not $Loopback) { throw "-Verify, -Capture and -RenderHost go with -Dev -Loopback" }
 if ($RenderHost -and $Capture) { throw "Pick one: -RenderHost or -Capture (both use the stream)" }
 if ($HostArgs -and -not $RenderHost) { throw "-HostArgs goes with -RenderHost" }
@@ -225,8 +245,10 @@ if ($Normal) {
     }
     if (Test-Path $customDxvk) { Remove-Item $customDxvk; "custom DXVK removed" }
     if (Test-Path $proxyIni) { Set-ProxySetting "Real" $null }
-    if (Test-Path $diag) {
-        Move-Item $diag $diagOff -Force
+    if ($Diag) {
+        Enable-Diag
+    } elseif (Test-Path $diagAsi) {
+        Move-Item $diagAsi $diagOff -Force
         "AddrSpaceDiag: disabled (renamed to .asi.off)"
     } else {
         "AddrSpaceDiag: already disabled"
@@ -295,14 +317,7 @@ elseif ($Dev) {
         Set-ProxySetting "Real" $null
         if (Test-Path $customDxvk) { Remove-Item $customDxvk }
     }
-    if (Test-Path $builtDiag) {
-        Copy-Item $builtDiag $diag -Force
-        if (Test-Path $diagOff) { Remove-Item $diagOff }
-        "AddrSpaceDiag: latest build installed"
-    } elseif (Test-Path $diagOff) {
-        Move-Item $diagOff $diag -Force
-        "AddrSpaceDiag: re-enabled (no build found, used the disabled copy)"
-    }
+    if ((Test-Path $builtDiag) -or (Test-Path $diagOff)) { Enable-Diag }
 }
 
 ""
