@@ -471,7 +471,7 @@ Copy copyOf(const WrapperCore& c, UINT face, UINT level, D3DFORMAT format, uint3
     ReleaseSRWLockShared(&g_lock);
     if (have) return have;
     auto v = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(levelRows) * pitch);
-    {
+    if (lb::g_gameDxvk) {
         lb::SyncScope sync;
         D3DLOCKED_RECT lr{};
         if (FAILED(realLock(c, face, level, &lr, nullptr, D3DLOCK_READONLY))) return nullptr;
@@ -495,6 +495,8 @@ Copy copyOf(const WrapperCore& c, UINT face, UINT level, D3DFORMAT format, uint3
 }
 
 }  // namespace
+
+bool locksStaged() { return enabled(); }
 
 bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags)
 {

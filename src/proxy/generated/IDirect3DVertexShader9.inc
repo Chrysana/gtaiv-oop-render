@@ -37,6 +37,11 @@ public:
             *ppvObj = this;
             return S_OK;
         }
+        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)
+            *ppvObj = nullptr;
+            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);
+            return E_NOINTERFACE;
+        }
         const HRESULT hr = real_->QueryInterface(riid, ppvObj);
         proxy::noteBypass(kInterfaceName, riid, hr);
         return hr;
@@ -46,5 +51,5 @@ public:
     ULONG STDMETHODCALLTYPE Release() override
     { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); if (!real_) return proxy::noReal("IDirect3DVertexShader9::GetDevice", ppDevice); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE GetFunction(void* arg0, UINT* pSizeOfData) override;  // manual

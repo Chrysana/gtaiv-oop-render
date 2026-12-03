@@ -49,6 +49,11 @@ public:
             *ppvObj = this;
             return S_OK;
         }
+        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)
+            *ppvObj = nullptr;
+            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);
+            return E_NOINTERFACE;
+        }
         const HRESULT hr = real_->QueryInterface(riid, ppvObj);
         proxy::noteBypass(kInterfaceName, riid, hr);
         return hr;
@@ -58,13 +63,13 @@ public:
     ULONG STDMETHODCALLTYPE Release() override
     { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); if (!real_) return proxy::noReal("IDirect3DVolume9::GetDevice", ppDevice); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags) override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); return real_->SetPrivateData(refguid, pData, SizeOfData, Flags); }
+    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DVolume9::SetPrivateData"); return real_->SetPrivateData(refguid, pData, SizeOfData, Flags); }
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData) override
-    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); return real_->GetPrivateData(refguid, pData, pSizeOfData); }
+    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DVolume9::GetPrivateData"); return real_->GetPrivateData(refguid, pData, pSizeOfData); }
     HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID refguid) override
-    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); return real_->FreePrivateData(refguid); }
+    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DVolume9::FreePrivateData"); return real_->FreePrivateData(refguid); }
     static void capture_GetContainer(uint32_t h_, REFIID riid, void** ppContainer, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -80,6 +85,6 @@ public:
     HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetDesc(D3DVOLUME_DESC * pDesc) override;  // manual
     HRESULT STDMETHODCALLTYPE LockBox(D3DLOCKED_BOX * pLockedVolume, CONST D3DBOX* pBox, DWORD Flags) override
-    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); const HRESULT r_ = real_->LockBox(pLockedVolume, pBox, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_); } return r_; }
+    { countCall(9); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(9); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DVolume9::LockBox"); const HRESULT r_ = real_->LockBox(pLockedVolume, pBox, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockBox(core_, real_, pLockedVolume, pBox, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE UnlockBox() override
-    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->UnlockBox(); }
+    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DVolume9::UnlockBox"); return real_->UnlockBox(); }

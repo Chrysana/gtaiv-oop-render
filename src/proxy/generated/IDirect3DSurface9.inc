@@ -61,6 +61,11 @@ public:
             *ppvObj = this;
             return S_OK;
         }
+        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)
+            *ppvObj = nullptr;
+            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);
+            return E_NOINTERFACE;
+        }
         const HRESULT hr = real_->QueryInterface(riid, ppvObj);
         proxy::noteBypass(kInterfaceName, riid, hr);
         return hr;
@@ -70,13 +75,13 @@ public:
     ULONG STDMETHODCALLTYPE Release() override
     { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); if (!real_) return proxy::noReal("IDirect3DSurface9::GetDevice", ppDevice); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID refguid, CONST void* pData, DWORD SizeOfData, DWORD Flags) override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); return real_->SetPrivateData(refguid, pData, SizeOfData, Flags); }
+    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::SetPrivateData"); return real_->SetPrivateData(refguid, pData, SizeOfData, Flags); }
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID refguid, void* pData, DWORD* pSizeOfData) override
-    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); return real_->GetPrivateData(refguid, pData, pSizeOfData); }
+    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::GetPrivateData"); return real_->GetPrivateData(refguid, pData, pSizeOfData); }
     HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID refguid) override
-    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); return real_->FreePrivateData(refguid); }
+    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::FreePrivateData"); return real_->FreePrivateData(refguid); }
     static void capture_SetPriority(uint32_t h_, DWORD PriorityNew, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -88,9 +93,9 @@ public:
         e_.put(r_);
     }
     DWORD STDMETHODCALLTYPE SetPriority(DWORD PriorityNew) override
-    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); const DWORD r_ = real_->SetPriority(PriorityNew); if (proxy::cap::g_on && sync_.active()) capture_SetPriority(proxyHandle(), PriorityNew, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); if (!real_) return proxy::noRealValue<DWORD>("IDirect3DSurface9::SetPriority"); const DWORD r_ = real_->SetPriority(PriorityNew); if (proxy::cap::g_on && sync_.active()) capture_SetPriority(proxyHandle(), PriorityNew, static_cast<uint32_t>(r_)); return r_; }
     DWORD STDMETHODCALLTYPE GetPriority() override
-    { countCall(8); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); return real_->GetPriority(); }
+    { countCall(8); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); if (!real_) return proxy::noRealValue<DWORD>("IDirect3DSurface9::GetPriority"); return real_->GetPriority(); }
     void STDMETHODCALLTYPE PreLoad() override  // deferred in loopback mode
     {
         countCall(9);
@@ -102,12 +107,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(9);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DSurface9::PreLoad with an object that has no handle");
-            real_->PreLoad();
+            if (!real_) { proxy::noReal("IDirect3DSurface9::PreLoad"); return; } real_->PreLoad();
         }
-        real_->PreLoad();
+        if (!real_) { proxy::noReal("IDirect3DSurface9::PreLoad"); return; } real_->PreLoad();
     }
     D3DRESOURCETYPE STDMETHODCALLTYPE GetType() override
-    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); return real_->GetType(); }
+    { countCall(10); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(10); if (!real_) return proxy::noRealValue<D3DRESOURCETYPE>("IDirect3DSurface9::GetType"); return real_->GetType(); }
     static void capture_GetContainer(uint32_t h_, REFIID riid, void** ppContainer, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -123,10 +128,10 @@ public:
     HRESULT STDMETHODCALLTYPE GetContainer(REFIID riid, void** ppContainer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetDesc(D3DSURFACE_DESC * pDesc) override;  // manual
     HRESULT STDMETHODCALLTYPE LockRect(D3DLOCKED_RECT* pLockedRect, CONST RECT* pRect, DWORD Flags) override
-    { countCall(13); if (proxy::staging::lockRect(core_, 0, 0, pLockedRect, pRect, Flags)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(13); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::noDrawSurfaceLock(core_, Flags); } const HRESULT r_ = real_->LockRect(pLockedRect, pRect, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockRect(core_, real_, pLockedRect, pRect, Flags, r_); } return r_; }
+    { countCall(13); if (proxy::staging::lockRect(core_, 0, 0, pLockedRect, pRect, Flags)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(13); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::noDrawSurfaceLock(core_, Flags); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::LockRect"); const HRESULT r_ = real_->LockRect(pLockedRect, pRect, Flags); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onLockRect(core_, real_, pLockedRect, pRect, Flags, r_); } return r_; }
     HRESULT STDMETHODCALLTYPE UnlockRect() override
-    { countCall(14); if (proxy::staging::unlockRect(core_, 0, 0)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(14); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } return real_->UnlockRect(); }
+    { countCall(14); if (proxy::staging::unlockRect(core_, 0, 0)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(14); if (proxy::cap::g_hooks && sync_.active()) { proxy::cap::onUnlock(core_, 0, 0); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::UnlockRect"); return real_->UnlockRect(); }
     HRESULT STDMETHODCALLTYPE GetDC(HDC * phdc) override
-    { countCall(15); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(15); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DSurface9::GetDC"); return real_->GetDC(phdc); }
+    { countCall(15); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(15); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DSurface9::GetDC"); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::GetDC"); return real_->GetDC(phdc); }
     HRESULT STDMETHODCALLTYPE ReleaseDC(HDC hdc) override
-    { countCall(16); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(16); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DSurface9::ReleaseDC"); return real_->ReleaseDC(hdc); }
+    { countCall(16); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(16); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DSurface9::ReleaseDC"); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSurface9::ReleaseDC"); return real_->ReleaseDC(hdc); }

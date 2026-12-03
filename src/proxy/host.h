@@ -86,6 +86,7 @@ void close();  // no more data: waits briefly for the last replies, then the hos
 
 bool replies();  // records should ask for replies (streaming, and HostReplies isn't off)
 bool answers();  // step 4c part 3: the game takes the host's answers (Host=present, HostAnswers=1, replies on)
+bool answersConfigured();  // Host=present with HostAnswers=1 (whether or not the host has started)
 // A record that asked for a reply has gone into the ring: `game` is the
 // game's own result, with `n` bytes of output at `data` to compare, and
 // `sentAt` is sendTime() from just before it went in (the round trip starts

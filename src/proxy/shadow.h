@@ -139,8 +139,16 @@ public:
     // ResetSwapChain set; the shaders, the declaration and the FVF stay), as
     // DXVK sets it. backBuffer becomes render target 0 (which sets the
     // viewport and scissor rect to its size), depth the depth stencil (null
-    // without an automatic one). D3DRS_POINTSIZE_MAX depends on the GPU: unknown.
+    // without an automatic one). D3DRS_POINTSIZE_MAX depends on the GPU:
+    // unknown unless setPointSizeMax gave it.
     void resetToDefaults(bool atCreate, WrapperCore* backBuffer, WrapperCore* depth);
+    // Part 4b: DXVK's D3DRS_POINTSIZE_MAX after a reset, the caps' MaxPointSize
+    // (its float's bits), from the host's caps when the game has no DXVK.
+    void setPointSizeMax(DWORD bits)
+    {
+        pointSizeMax_ = bits;
+        pointSizeMaxKnown_ = true;
+    }
     void forget(const WrapperCore* c);  // a wrapper is being destroyed
 
     size_t stateBlocks() const { return blocks_.size(); }
@@ -157,6 +165,8 @@ private:
 
     bool recording_ = false;
     ShadowState recorded_;  // Set* calls since BeginStateBlock
+    DWORD pointSizeMax_ = 0;
+    bool pointSizeMaxKnown_ = false;
     std::unordered_map<const WrapperCore*, std::unique_ptr<Block>> blocks_;
 };
 

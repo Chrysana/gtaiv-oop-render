@@ -12,6 +12,10 @@
 // so neither DXVK can tell the game what it asked for. The game's DXVK is
 // still asked, and anything but the focus window must agree.
 //
+// With no DXVK in the game (GameDxvk=0, part 4b) the host's answer is the only
+// one; without it the game is told D3DERR_NOTAVAILABLE (TestCooperativeLevel:
+// D3DERR_DEVICELOST; counts: 0).
+//
 // They're rare (GTA IV asks for caps, the display mode and the creation
 // parameters at startup), so each is a sync call that flushes first.
 
@@ -25,6 +29,15 @@ namespace {
 
 uint32_t word(const void* p) { return p ? 1u : 0u; }
 
+// As in adapter.cpp: checked against the game's answer if there is one.
+void ask(cap::Record& r, bool checked, HRESULT game, const void* data = nullptr, uint32_t n = 0)
+{
+    if (checked)
+        r.reply(game, data, n);
+    else
+        r.replyUnchecked();
+}
+
 }  // namespace
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::TestCooperativeLevel()
@@ -32,14 +45,14 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::TestCooperativeLevel()
     countCall(kIdx_TestCooperativeLevel);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_TestCooperativeLevel);
-    const HRESULT hr = real_->TestCooperativeLevel();
+    const HRESULT hr = real_ ? real_->TestCooperativeLevel() : D3DERR_DEVICELOST;
     HRESULT result = hr;
     if (sync.active() && cap::queriesToHost()) {
         host::HostAnswer answer;
         {
             cap::Record r(lb::Op::Cap_IDirect3DDevice9_TestCooperativeLevel, handle_, 4);
             r.put(hr);
-            r.reply(hr);
+            ask(r, real_ != nullptr, hr);
         }
         answer.take(&result);
     }
@@ -51,14 +64,14 @@ UINT STDMETHODCALLTYPE Device9Proxy::GetAvailableTextureMem()
     countCall(kIdx_GetAvailableTextureMem);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetAvailableTextureMem);
-    const UINT n = real_->GetAvailableTextureMem();
+    const UINT n = real_ ? real_->GetAvailableTextureMem() : 0u;
     UINT result = n;
     if (sync.active() && cap::queriesToHost()) {
         host::HostAnswer answer;
         {
             cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetAvailableTextureMem, handle_, 4);
             r.put(n);
-            r.reply(D3D_OK, &n, sizeof n);
+            ask(r, real_ != nullptr, D3D_OK, &n, sizeof n);
         }
         HRESULT hr = D3D_OK;
         answer.take(&hr, &result, sizeof result);
@@ -72,14 +85,14 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDeviceCaps(D3DCAPS9* out)
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetDeviceCaps);
     D3DCAPS9 caps{};
-    HRESULT hr = real_->GetDeviceCaps(out ? &caps : nullptr);
+    HRESULT hr = real_ ? real_->GetDeviceCaps(out ? &caps : nullptr) : D3DERR_NOTAVAILABLE;
     if (sync.active() && cap::queriesToHost()) {
         host::HostAnswer answer;
         {
             cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetDeviceCaps, handle_, 8);
             r.put(word(out));
             r.put(hr);
-            r.reply(hr, out ? &caps : nullptr, sizeof caps);
+            ask(r, real_ != nullptr, hr, out ? &caps : nullptr, sizeof caps);
         }
         answer.take(&hr, out ? &caps : nullptr, sizeof caps);
     }
@@ -93,7 +106,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDisplayMode(UINT swapChain, D3DDISPLA
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetDisplayMode);
     D3DDISPLAYMODE m{};
-    HRESULT hr = real_->GetDisplayMode(swapChain, out ? &m : nullptr);
+    HRESULT hr = real_ ? real_->GetDisplayMode(swapChain, out ? &m : nullptr) : D3DERR_NOTAVAILABLE;
     if (sync.active() && cap::queriesToHost()) {
         host::HostAnswer answer;
         {
@@ -101,7 +114,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDisplayMode(UINT swapChain, D3DDISPLA
             r.put(swapChain);
             r.put(word(out));
             r.put(hr);
-            r.reply(hr, out ? &m : nullptr, sizeof m);
+            ask(r, real_ != nullptr, hr, out ? &m : nullptr, sizeof m);
             if (SUCCEEDED(hr) && out) {
                 char note[96];
                 snprintf(note, sizeof note, "(swap chain %u: %ux%u@%u, format %d)", swapChain, m.Width, m.Height,
@@ -120,14 +133,14 @@ UINT STDMETHODCALLTYPE Device9Proxy::GetNumberOfSwapChains()
     countCall(kIdx_GetNumberOfSwapChains);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetNumberOfSwapChains);
-    const UINT n = real_->GetNumberOfSwapChains();
+    const UINT n = real_ ? real_->GetNumberOfSwapChains() : 0u;
     UINT result = n;
     if (sync.active() && cap::queriesToHost()) {
         host::HostAnswer answer;
         {
             cap::Record r(lb::Op::Cap_IDirect3DDevice9_GetNumberOfSwapChains, handle_, 4);
             r.put(n);
-            r.reply(D3D_OK, &n, sizeof n);
+            ask(r, real_ != nullptr, D3D_OK, &n, sizeof n);
         }
         HRESULT hr = D3D_OK;
         answer.take(&hr, &result, sizeof result);
@@ -139,6 +152,10 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetCreationParameters(D3DDEVICE_CREATION
 {
     countCall(kIdx_GetCreationParameters);
     if (!out) return D3DERR_INVALIDCALL;
+    if (!real_) {  // GameDxvk=0: nothing to check against
+        *out = created_;
+        return D3D_OK;
+    }
     // The game's DXVK, for the check. Not a sync call in the out-of-process
     // version: the answer is ours.
     D3DDEVICE_CREATION_PARAMETERS real{};

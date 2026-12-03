@@ -680,6 +680,12 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::Present(CONST RECT* src, CONST RECT* d
     lb::SyncScope sync;
     if (sync.active() && !host::answers()) countSync(kIdx_Present);  // as Device9Proxy::Present
     proxyDevice()->onFrame();
+    if (!real_) {  // GameDxvk=0: as Device9Proxy::Present
+        if (!cap::g_on || !sync.active()) return presentWithoutHost();
+        capture_Present(proxyHandle(), src, dst, window, dirty, flags, D3D_OK);
+        cap::onPresent();
+        return D3D_OK;
+    }
     const HRESULT hr = real_->Present(src, dst, proxyDevice()->presentWindow(window), dirty, flags);
     if (cap::g_on && sync.active()) {
         capture_Present(proxyHandle(), src, dst, window, dirty, flags, static_cast<uint32_t>(hr));
@@ -701,6 +707,7 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::GetPresentParameters(D3DPRESENT_PARAME
     }
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetPresentParameters);
+    if (!real_) return noReal("IDirect3DSwapChain9::GetPresentParameters");
     const HRESULT hr = real_->GetPresentParameters(out);
     if (SUCCEEDED(hr) && out && proxyDevice()->offscreen()) *out = proxyDevice()->gamePresentParams();
     return hr;
@@ -716,6 +723,9 @@ HRESULT STDMETHODCALLTYPE QueryProxy::GetData(void* data, DWORD size, DWORD flag
     if (sync.active()) countSync(kIdx_GetData);
     HRESULT hr;
     if (cap::g_hooks && sync.active() && cap::hostGetData(core_, data, size, flags, &hr)) return hr;
+    // GameDxvk=0 and the host has no answer (it's gone): the device is lost,
+    // as far as the game can tell (a loop waiting for S_OK ends).
+    if (!real_) return D3DERR_DEVICELOST;
     hr = real_->GetData(data, size, flags);
     if (cap::g_hooks && sync.active()) hr = cap::onGetData(core_, data, size, flags, hr);
     return hr;
@@ -751,9 +761,34 @@ void noDrawSurfaceLock(const WrapperCore& c, DWORD flags)
             d.Pool, d.Usage, readOnly ? ", read-only" : "");
 }
 
+// GameDxvk=0: the container DXVK would give, from the wrappers: a level's
+// texture, a back buffer's swap chain, otherwise the device (as DXVK answers
+// for a surface of its own), asked for `riid` with a reference added.
+namespace {
+HRESULT gameSideContainer(const WrapperCore& c, REFIID riid, void** out)
+{
+    if (!out) return D3DERR_INVALIDCALL;
+    *out = nullptr;
+    IUnknown* container = nullptr;
+    lb::lock();
+    if (c.parent) {
+        container = static_cast<IUnknown*>(objectOf(c.parent));
+    } else if (c.implicit && c.kind == Kind::Surface && !(c.desc.surface.Usage & D3DUSAGE_DEPTHSTENCIL)) {
+        if (WrapperCore* chain = c.device ? c.device->cachedSwapChain() : nullptr)
+            container = static_cast<IUnknown*>(objectOf(chain));
+    } else if (c.device) {
+        container = c.device;
+    }
+    lb::unlock();
+    if (!container) return noReal("GetContainer (a back buffer with no swap chain)");
+    return container->QueryInterface(riid, out) == S_OK ? D3D_OK : E_NOINTERFACE;
+}
+}  // namespace
+
 HRESULT STDMETHODCALLTYPE SurfaceProxy::GetContainer(REFIID riid, void** out)
 {
     countCall(kIdx_GetContainer);
+    if (!real_) return gameSideContainer(core_, riid, out);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetContainer);
     const HRESULT hr = real_->GetContainer(riid, out);
@@ -765,6 +800,7 @@ HRESULT STDMETHODCALLTYPE SurfaceProxy::GetContainer(REFIID riid, void** out)
 HRESULT STDMETHODCALLTYPE VolumeProxy::GetContainer(REFIID riid, void** out)
 {
     countCall(kIdx_GetContainer);
+    if (!real_) return gameSideContainer(core_, riid, out);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetContainer);
     const HRESULT hr = real_->GetContainer(riid, out);

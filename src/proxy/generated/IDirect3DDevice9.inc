@@ -272,9 +272,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(5);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::EvictManagedResources with an object that has no handle");
-            return real_->EvictManagedResources();
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::EvictManagedResources"); return real_->EvictManagedResources();
         }
-        return real_->EvictManagedResources();
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::EvictManagedResources"); return real_->EvictManagedResources();
     }
     HRESULT STDMETHODCALLTYPE GetDirect3D(IDirect3D9** ppD3D9) override;  // manual
     HRESULT STDMETHODCALLTYPE GetDeviceCaps(D3DCAPS9* pCaps) override;  // manual
@@ -292,9 +292,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(10);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetCursorProperties with an object that has no handle");
-            return real_->SetCursorProperties(XHotSpot, YHotSpot, proxy::unwrap(pCursorBitmap));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetCursorProperties"); return real_->SetCursorProperties(XHotSpot, YHotSpot, proxy::unwrap(pCursorBitmap));
         }
-        return real_->SetCursorProperties(XHotSpot, YHotSpot, proxy::unwrap(pCursorBitmap));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetCursorProperties"); return real_->SetCursorProperties(XHotSpot, YHotSpot, proxy::unwrap(pCursorBitmap));
     }
     void STDMETHODCALLTYPE SetCursorPosition(int X, int Y, DWORD Flags) override  // deferred in loopback mode
     {
@@ -308,9 +308,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(11);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetCursorPosition with an object that has no handle");
-            real_->SetCursorPosition(X, Y, Flags);
+            if (!real_) { proxy::noReal("IDirect3DDevice9::SetCursorPosition"); return; } real_->SetCursorPosition(X, Y, Flags);
         }
-        real_->SetCursorPosition(X, Y, Flags);
+        if (!real_) { proxy::noReal("IDirect3DDevice9::SetCursorPosition"); return; } real_->SetCursorPosition(X, Y, Flags);
     }
     static void capture_ShowCursor(uint32_t h_, BOOL bShow, uint32_t r_)
     {
@@ -323,7 +323,7 @@ public:
         e_.put(r_);
     }
     BOOL STDMETHODCALLTYPE ShowCursor(BOOL bShow) override
-    { countCall(12); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(12); const BOOL r_ = real_->ShowCursor(bShow); if (proxy::cap::g_on && sync_.active()) capture_ShowCursor(proxyHandle(), bShow, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(12); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(12); if (!real_) return proxy::noRealValue<BOOL>("IDirect3DDevice9::ShowCursor"); const BOOL r_ = real_->ShowCursor(bShow); if (proxy::cap::g_on && sync_.active()) capture_ShowCursor(proxyHandle(), bShow, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateAdditionalSwapChain(uint32_t h_, D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -340,7 +340,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS* pPresentationParameters, IDirect3DSwapChain9** pSwapChain) override
-    { countCall(13); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(13); const HRESULT r_ = real_->CreateAdditionalSwapChain(pPresentationParameters, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateAdditionalSwapChain(proxyHandle(), pPresentationParameters, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(13); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(13); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateAdditionalSwapChain", pSwapChain); const HRESULT r_ = real_->CreateAdditionalSwapChain(pPresentationParameters, pSwapChain); if (SUCCEEDED(r_)) { proxy::wrapOut(pSwapChain, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateAdditionalSwapChain(proxyHandle(), pPresentationParameters, pSwapChain, static_cast<uint32_t>(r_)); return r_; }
     static void capture_GetSwapChain(uint32_t h_, UINT iSwapChain, IDirect3DSwapChain9** pSwapChain, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -403,7 +403,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iSwapChain, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetRasterStatus(UINT iSwapChain, D3DRASTER_STATUS* pRasterStatus) override
-    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); return real_->GetRasterStatus(iSwapChain, pRasterStatus); }
+    { countCall(19); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(19); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetRasterStatus"); return real_->GetRasterStatus(iSwapChain, pRasterStatus); }
     HRESULT STDMETHODCALLTYPE SetDialogBoxMode(BOOL bEnableDialogs) override  // deferred in loopback mode
     {
         countCall(20);
@@ -416,9 +416,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(20);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetDialogBoxMode with an object that has no handle");
-            return real_->SetDialogBoxMode(bEnableDialogs);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetDialogBoxMode"); return real_->SetDialogBoxMode(bEnableDialogs);
         }
-        return real_->SetDialogBoxMode(bEnableDialogs);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetDialogBoxMode"); return real_->SetDialogBoxMode(bEnableDialogs);
     }
     void STDMETHODCALLTYPE SetGammaRamp(UINT iSwapChain, DWORD Flags, CONST D3DGAMMARAMP* pRamp) override  // deferred in loopback mode
     {
@@ -433,12 +433,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(21);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetGammaRamp with an object that has no handle");
-            real_->SetGammaRamp(iSwapChain, Flags, pRamp);
+            if (!real_) { proxy::noReal("IDirect3DDevice9::SetGammaRamp"); return; } real_->SetGammaRamp(iSwapChain, Flags, pRamp);
         }
-        real_->SetGammaRamp(iSwapChain, Flags, pRamp);
+        if (!real_) { proxy::noReal("IDirect3DDevice9::SetGammaRamp"); return; } real_->SetGammaRamp(iSwapChain, Flags, pRamp);
     }
     void STDMETHODCALLTYPE GetGammaRamp(UINT iSwapChain, D3DGAMMARAMP* pRamp) override
-    { countCall(22); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(22); real_->GetGammaRamp(iSwapChain, pRamp); }
+    { countCall(22); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(22); if (!real_) { proxy::noReal("IDirect3DDevice9::GetGammaRamp"); return; } real_->GetGammaRamp(iSwapChain, pRamp); }
     static void capture_CreateTexture(uint32_t h_, UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -458,7 +458,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture9** ppTexture, HANDLE* pSharedHandle) override
-    { countCall(23); if (proxy::creates::texture(*this, Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(23); const HRESULT r_ = real_->CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateTexture(proxyHandle(), Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(23); if (proxy::creates::texture(*this, Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(23); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateTexture", ppTexture); const HRESULT r_ = real_->CreateTexture(Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateTexture(proxyHandle(), Width, Height, Levels, Usage, Format, Pool, ppTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateVolumeTexture(uint32_t h_, UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -479,7 +479,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DVolumeTexture9** ppVolumeTexture, HANDLE* pSharedHandle) override
-    { countCall(24); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(24); const HRESULT r_ = real_->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVolumeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVolumeTexture(proxyHandle(), Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(24); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(24); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateVolumeTexture", ppVolumeTexture); const HRESULT r_ = real_->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVolumeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVolumeTexture(proxyHandle(), Width, Height, Depth, Levels, Usage, Format, Pool, ppVolumeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateCubeTexture(uint32_t h_, UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -498,7 +498,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT EdgeLength, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DCubeTexture9** ppCubeTexture, HANDLE* pSharedHandle) override
-    { countCall(25); if (proxy::creates::cubeTexture(*this, EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(25); const HRESULT r_ = real_->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppCubeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateCubeTexture(proxyHandle(), EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(25); if (proxy::creates::cubeTexture(*this, EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(25); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateCubeTexture", ppCubeTexture); const HRESULT r_ = real_->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppCubeTexture, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateCubeTexture(proxyHandle(), EdgeLength, Levels, Usage, Format, Pool, ppCubeTexture, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateVertexBuffer(uint32_t h_, UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer9** ppVertexBuffer, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -516,7 +516,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT Length, DWORD Usage, DWORD FVF, D3DPOOL Pool, IDirect3DVertexBuffer9** ppVertexBuffer, HANDLE* pSharedHandle) override
-    { countCall(26); if (proxy::creates::vertexBuffer(*this, Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(26); const HRESULT r_ = real_->CreateVertexBuffer(Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVertexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexBuffer(proxyHandle(), Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(26); if (proxy::creates::vertexBuffer(*this, Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(26); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateVertexBuffer", ppVertexBuffer); const HRESULT r_ = real_->CreateVertexBuffer(Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppVertexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexBuffer(proxyHandle(), Length, Usage, FVF, Pool, ppVertexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateIndexBuffer(uint32_t h_, UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer9** ppIndexBuffer, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -534,7 +534,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT Length, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DIndexBuffer9** ppIndexBuffer, HANDLE* pSharedHandle) override
-    { countCall(27); if (proxy::creates::indexBuffer(*this, Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(27); const HRESULT r_ = real_->CreateIndexBuffer(Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppIndexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateIndexBuffer(proxyHandle(), Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(27); if (proxy::creates::indexBuffer(*this, Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(27); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateIndexBuffer", ppIndexBuffer); const HRESULT r_ = real_->CreateIndexBuffer(Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppIndexBuffer, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateIndexBuffer(proxyHandle(), Length, Usage, Format, Pool, ppIndexBuffer, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateRenderTarget(uint32_t h_, UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -554,7 +554,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Lockable, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
-    { countCall(28); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(28); const HRESULT r_ = real_->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateRenderTarget(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(28); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(28); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateRenderTarget", ppSurface); const HRESULT r_ = real_->CreateRenderTarget(Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateRenderTarget(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Lockable, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     static void capture_CreateDepthStencilSurface(uint32_t h_, UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -574,7 +574,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
-    { countCall(29); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(29); const HRESULT r_ = real_->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateDepthStencilSurface(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(29); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(29); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateDepthStencilSurface", ppSurface); const HRESULT r_ = real_->CreateDepthStencilSurface(Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateDepthStencilSurface(proxyHandle(), Width, Height, Format, MultiSample, MultisampleQuality, Discard, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE UpdateSurface(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestinationSurface, CONST POINT* pDestPoint) override  // deferred in loopback mode
     {
         countCall(30);
@@ -589,9 +589,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(30);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::UpdateSurface with an object that has no handle");
-            return real_->UpdateSurface(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestinationSurface), pDestPoint);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::UpdateSurface"); return real_->UpdateSurface(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestinationSurface), pDestPoint);
         }
-        return real_->UpdateSurface(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestinationSurface), pDestPoint);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::UpdateSurface"); return real_->UpdateSurface(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestinationSurface), pDestPoint);
     }
     HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture9* pSourceTexture, IDirect3DBaseTexture9* pDestinationTexture) override  // deferred in loopback mode
     {
@@ -605,9 +605,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(31);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::UpdateTexture with an object that has no handle");
-            return real_->UpdateTexture(proxy::unwrap(pSourceTexture), proxy::unwrap(pDestinationTexture));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::UpdateTexture"); return real_->UpdateTexture(proxy::unwrap(pSourceTexture), proxy::unwrap(pDestinationTexture));
         }
-        return real_->UpdateTexture(proxy::unwrap(pSourceTexture), proxy::unwrap(pDestinationTexture));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::UpdateTexture"); return real_->UpdateTexture(proxy::unwrap(pSourceTexture), proxy::unwrap(pDestinationTexture));
     }
     static void capture_GetRenderTargetData(uint32_t h_, IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface, uint32_t r_)
     {
@@ -624,7 +624,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetRenderTargetData(IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface) override
-    { countCall(32); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(32); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads a render target back (IDirect3DDevice9::GetRenderTargetData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetRenderTargetData(proxy::unwrap(pRenderTarget), proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetRenderTargetData(proxyHandle(), pRenderTarget, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(32); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(32); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads a render target back (IDirect3DDevice9::GetRenderTargetData); this read gets an undrawn picture"); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetRenderTargetData"); const HRESULT r_ = real_->GetRenderTargetData(proxy::unwrap(pRenderTarget), proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetRenderTargetData(proxyHandle(), pRenderTarget, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     static void capture_GetFrontBufferData(uint32_t h_, UINT iSwapChain, IDirect3DSurface9* pDestSurface, uint32_t r_)
     {
         const uint32_t h_pDestSurface = proxy::lb::handleOf(pDestSurface);
@@ -639,7 +639,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(UINT iSwapChain, IDirect3DSurface9* pDestSurface) override
-    { countCall(33); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(33); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DDevice9::GetFrontBufferData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetFrontBufferData(iSwapChain, proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), iSwapChain, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(33); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(33); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DDevice9::GetFrontBufferData); this read gets an undrawn picture"); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetFrontBufferData"); const HRESULT r_ = real_->GetFrontBufferData(iSwapChain, proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), iSwapChain, pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE StretchRect(IDirect3DSurface9* pSourceSurface, CONST RECT* pSourceRect, IDirect3DSurface9* pDestSurface, CONST RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter) override  // deferred in loopback mode
     {
         countCall(34);
@@ -654,9 +654,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(34);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::StretchRect with an object that has no handle");
-            return real_->StretchRect(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestSurface), pDestRect, Filter);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::StretchRect"); return real_->StretchRect(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestSurface), pDestRect, Filter);
         }
-        return real_->StretchRect(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestSurface), pDestRect, Filter);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::StretchRect"); return real_->StretchRect(proxy::unwrap(pSourceSurface), pSourceRect, proxy::unwrap(pDestSurface), pDestRect, Filter);
     }
     HRESULT STDMETHODCALLTYPE ColorFill(IDirect3DSurface9* pSurface, CONST RECT* pRect, D3DCOLOR color) override  // deferred in loopback mode
     {
@@ -671,9 +671,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(35);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::ColorFill with an object that has no handle");
-            return real_->ColorFill(proxy::unwrap(pSurface), pRect, color);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::ColorFill"); return real_->ColorFill(proxy::unwrap(pSurface), pRect, color);
         }
-        return real_->ColorFill(proxy::unwrap(pSurface), pRect, color);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::ColorFill"); return real_->ColorFill(proxy::unwrap(pSurface), pRect, color);
     }
     static void capture_CreateOffscreenPlainSurface(uint32_t h_, UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle, uint32_t r_)
     {
@@ -692,7 +692,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle) override
-    { countCall(36); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(36); const HRESULT r_ = real_->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateOffscreenPlainSurface(proxyHandle(), Width, Height, Format, Pool, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(36); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(36); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateOffscreenPlainSurface", ppSurface); const HRESULT r_ = real_->CreateOffscreenPlainSurface(Width, Height, Format, Pool, ppSurface, pSharedHandle); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSurface, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateOffscreenPlainSurface(proxyHandle(), Width, Height, Format, Pool, ppSurface, pSharedHandle, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetRenderTarget(DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget) override  // deferred in loopback mode
     {
         countCall(37);
@@ -706,9 +706,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(37); proxyDevice()->shadow().setRenderTarget(RenderTargetIndex, pRenderTarget);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetRenderTarget with an object that has no handle");
-            return real_->SetRenderTarget(RenderTargetIndex, proxy::unwrap(pRenderTarget));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetRenderTarget"); return real_->SetRenderTarget(RenderTargetIndex, proxy::unwrap(pRenderTarget));
         }
-        return real_->SetRenderTarget(RenderTargetIndex, proxy::unwrap(pRenderTarget));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetRenderTarget"); return real_->SetRenderTarget(RenderTargetIndex, proxy::unwrap(pRenderTarget));
     }
     static void capture_GetRenderTarget(uint32_t h_, DWORD RenderTargetIndex, IDirect3DSurface9** ppRenderTarget, uint32_t r_)
     {
@@ -736,9 +736,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(39); proxyDevice()->shadow().setDepthStencil(pNewZStencil);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetDepthStencilSurface with an object that has no handle");
-            return real_->SetDepthStencilSurface(proxy::unwrap(pNewZStencil));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetDepthStencilSurface"); return real_->SetDepthStencilSurface(proxy::unwrap(pNewZStencil));
         }
-        return real_->SetDepthStencilSurface(proxy::unwrap(pNewZStencil));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetDepthStencilSurface"); return real_->SetDepthStencilSurface(proxy::unwrap(pNewZStencil));
     }
     static void capture_GetDepthStencilSurface(uint32_t h_, IDirect3DSurface9** ppZStencilSurface, uint32_t r_)
     {
@@ -763,9 +763,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(41);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::BeginScene with an object that has no handle");
-            return real_->BeginScene();
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::BeginScene"); return real_->BeginScene();
         }
-        return real_->BeginScene();
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::BeginScene"); return real_->BeginScene();
     }
     HRESULT STDMETHODCALLTYPE EndScene() override  // deferred in loopback mode
     {
@@ -778,9 +778,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(42);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::EndScene with an object that has no handle");
-            return real_->EndScene();
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::EndScene"); return real_->EndScene();
         }
-        return real_->EndScene();
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::EndScene"); return real_->EndScene();
     }
     HRESULT STDMETHODCALLTYPE Clear(DWORD Count, CONST D3DRECT* pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil) override  // deferred in loopback mode
     {
@@ -795,9 +795,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(43);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::Clear with an object that has no handle");
-            return real_->Clear(Count, pRects, Flags, Color, Z, Stencil);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::Clear"); return real_->Clear(Count, pRects, Flags, Color, Z, Stencil);
         }
-        return real_->Clear(Count, pRects, Flags, Color, Z, Stencil);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::Clear"); return real_->Clear(Count, pRects, Flags, Color, Z, Stencil);
     }
     HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX* pMatrix) override  // deferred in loopback mode
     {
@@ -812,12 +812,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(44);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetTransform with an object that has no handle");
-            return real_->SetTransform(State, pMatrix);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTransform"); return real_->SetTransform(State, pMatrix);
         }
-        return real_->SetTransform(State, pMatrix);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTransform"); return real_->SetTransform(State, pMatrix);
     }
     HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX* pMatrix) override
-    { countCall(45); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(45); return real_->GetTransform(State, pMatrix); }
+    { countCall(45); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(45); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetTransform"); return real_->GetTransform(State, pMatrix); }
     HRESULT STDMETHODCALLTYPE MultiplyTransform(D3DTRANSFORMSTATETYPE arg0, CONST D3DMATRIX* arg1) override  // deferred in loopback mode
     {
         countCall(46);
@@ -831,9 +831,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(46);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::MultiplyTransform with an object that has no handle");
-            return real_->MultiplyTransform(arg0, arg1);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::MultiplyTransform"); return real_->MultiplyTransform(arg0, arg1);
         }
-        return real_->MultiplyTransform(arg0, arg1);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::MultiplyTransform"); return real_->MultiplyTransform(arg0, arg1);
     }
     HRESULT STDMETHODCALLTYPE SetViewport(CONST D3DVIEWPORT9* pViewport) override  // deferred in loopback mode
     {
@@ -849,9 +849,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(47); proxyDevice()->shadow().setViewport(pViewport);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetViewport with an object that has no handle");
-            return real_->SetViewport(pViewport);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetViewport"); return real_->SetViewport(pViewport);
         }
-        return real_->SetViewport(pViewport);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetViewport"); return real_->SetViewport(pViewport);
     }
     HRESULT STDMETHODCALLTYPE GetViewport(D3DVIEWPORT9* pViewport) override;  // manual
     HRESULT STDMETHODCALLTYPE SetMaterial(CONST D3DMATERIAL9* pMaterial) override  // deferred in loopback mode
@@ -867,12 +867,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(49);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetMaterial with an object that has no handle");
-            return real_->SetMaterial(pMaterial);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetMaterial"); return real_->SetMaterial(pMaterial);
         }
-        return real_->SetMaterial(pMaterial);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetMaterial"); return real_->SetMaterial(pMaterial);
     }
     HRESULT STDMETHODCALLTYPE GetMaterial(D3DMATERIAL9* pMaterial) override
-    { countCall(50); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(50); return real_->GetMaterial(pMaterial); }
+    { countCall(50); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(50); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetMaterial"); return real_->GetMaterial(pMaterial); }
     HRESULT STDMETHODCALLTYPE SetLight(DWORD Index, CONST D3DLIGHT9* arg1) override  // deferred in loopback mode
     {
         countCall(51);
@@ -886,12 +886,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(51);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetLight with an object that has no handle");
-            return real_->SetLight(Index, arg1);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetLight"); return real_->SetLight(Index, arg1);
         }
-        return real_->SetLight(Index, arg1);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetLight"); return real_->SetLight(Index, arg1);
     }
     HRESULT STDMETHODCALLTYPE GetLight(DWORD Index, D3DLIGHT9* arg1) override
-    { countCall(52); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(52); return real_->GetLight(Index, arg1); }
+    { countCall(52); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(52); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetLight"); return real_->GetLight(Index, arg1); }
     HRESULT STDMETHODCALLTYPE LightEnable(DWORD Index, BOOL Enable) override  // deferred in loopback mode
     {
         countCall(53);
@@ -904,12 +904,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(53);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::LightEnable with an object that has no handle");
-            return real_->LightEnable(Index, Enable);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::LightEnable"); return real_->LightEnable(Index, Enable);
         }
-        return real_->LightEnable(Index, Enable);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::LightEnable"); return real_->LightEnable(Index, Enable);
     }
     HRESULT STDMETHODCALLTYPE GetLightEnable(DWORD Index, BOOL* pEnable) override
-    { countCall(54); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(54); return real_->GetLightEnable(Index, pEnable); }
+    { countCall(54); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(54); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetLightEnable"); return real_->GetLightEnable(Index, pEnable); }
     HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD Index, CONST float* pPlane) override  // deferred in loopback mode
     {
         countCall(55);
@@ -923,12 +923,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(55);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetClipPlane with an object that has no handle");
-            return real_->SetClipPlane(Index, pPlane);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetClipPlane"); return real_->SetClipPlane(Index, pPlane);
         }
-        return real_->SetClipPlane(Index, pPlane);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetClipPlane"); return real_->SetClipPlane(Index, pPlane);
     }
     HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD Index, float* pPlane) override
-    { countCall(56); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(56); return real_->GetClipPlane(Index, pPlane); }
+    { countCall(56); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(56); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetClipPlane"); return real_->GetClipPlane(Index, pPlane); }
     HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE State, DWORD Value) override  // deferred in loopback mode
     {
         countCall(57);
@@ -942,9 +942,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(57); proxyDevice()->shadow().setRenderState(State, Value);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetRenderState with an object that has no handle");
-            return real_->SetRenderState(State, Value);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetRenderState"); return real_->SetRenderState(State, Value);
         }
-        return real_->SetRenderState(State, Value);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetRenderState"); return real_->SetRenderState(State, Value);
     }
     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE State, DWORD* pValue) override;  // manual
     static void capture_CreateStateBlock(uint32_t h_, D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB, uint32_t r_)
@@ -960,7 +960,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) override
-    { countCall(59); { HRESULT q_; if (proxy::creates::stateBlock(*this, Type, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(59); const HRESULT r_ = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().createdStateBlock(Type, *ppSB); } if (proxy::cap::g_on && sync_.active()) capture_CreateStateBlock(proxyHandle(), Type, ppSB, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(59); { HRESULT q_; if (proxy::creates::stateBlock(*this, Type, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(59); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateStateBlock", ppSB); const HRESULT r_ = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().createdStateBlock(Type, *ppSB); } if (proxy::cap::g_on && sync_.active()) capture_CreateStateBlock(proxyHandle(), Type, ppSB, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE BeginStateBlock() override  // deferred in loopback mode
     {
         countCall(60);
@@ -973,9 +973,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(60); proxyDevice()->shadow().beginRecording();
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::BeginStateBlock with an object that has no handle");
-            return real_->BeginStateBlock();
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::BeginStateBlock"); return real_->BeginStateBlock();
         }
-        return real_->BeginStateBlock();
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::BeginStateBlock"); return real_->BeginStateBlock();
     }
     static void capture_EndStateBlock(uint32_t h_, IDirect3DStateBlock9** ppSB, uint32_t r_)
     {
@@ -989,7 +989,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** ppSB) override
-    { countCall(61); { HRESULT q_; if (proxy::creates::endStateBlock(*this, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(61); if (sync_.active()) { proxyDevice()->shadow().endRecording(); } const HRESULT r_ = real_->EndStateBlock(ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().recordedStateBlock(*ppSB); } if (proxy::cap::g_on && sync_.active()) capture_EndStateBlock(proxyHandle(), ppSB, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(61); { HRESULT q_; if (proxy::creates::endStateBlock(*this, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(61); if (sync_.active()) { proxyDevice()->shadow().endRecording(); } if (!real_) return proxy::noReal("IDirect3DDevice9::EndStateBlock", ppSB); const HRESULT r_ = real_->EndStateBlock(ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().recordedStateBlock(*ppSB); } if (proxy::cap::g_on && sync_.active()) capture_EndStateBlock(proxyHandle(), ppSB, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetClipStatus(CONST D3DCLIPSTATUS9* pClipStatus) override  // deferred in loopback mode
     {
         countCall(62);
@@ -1003,12 +1003,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(62);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetClipStatus with an object that has no handle");
-            return real_->SetClipStatus(pClipStatus);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetClipStatus"); return real_->SetClipStatus(pClipStatus);
         }
-        return real_->SetClipStatus(pClipStatus);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetClipStatus"); return real_->SetClipStatus(pClipStatus);
     }
     HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS9* pClipStatus) override
-    { countCall(63); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(63); return real_->GetClipStatus(pClipStatus); }
+    { countCall(63); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(63); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetClipStatus"); return real_->GetClipStatus(pClipStatus); }
     static void capture_GetTexture(uint32_t h_, DWORD Stage, IDirect3DBaseTexture9** ppTexture, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -1035,9 +1035,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(65); proxyDevice()->shadow().setTexture(Stage, pTexture);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetTexture with an object that has no handle");
-            return real_->SetTexture(Stage, proxy::unwrap(pTexture));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTexture"); return real_->SetTexture(Stage, proxy::unwrap(pTexture));
         }
-        return real_->SetTexture(Stage, proxy::unwrap(pTexture));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTexture"); return real_->SetTexture(Stage, proxy::unwrap(pTexture));
     }
     HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD* pValue) override;  // manual
     HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD Value) override  // deferred in loopback mode
@@ -1053,9 +1053,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(67); proxyDevice()->shadow().setTextureStageState(Stage, Type, Value);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetTextureStageState with an object that has no handle");
-            return real_->SetTextureStageState(Stage, Type, Value);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTextureStageState"); return real_->SetTextureStageState(Stage, Type, Value);
         }
-        return real_->SetTextureStageState(Stage, Type, Value);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetTextureStageState"); return real_->SetTextureStageState(Stage, Type, Value);
     }
     HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD* pValue) override;  // manual
     HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value) override  // deferred in loopback mode
@@ -1071,12 +1071,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(69); proxyDevice()->shadow().setSamplerState(Sampler, Type, Value);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetSamplerState with an object that has no handle");
-            return real_->SetSamplerState(Sampler, Type, Value);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetSamplerState"); return real_->SetSamplerState(Sampler, Type, Value);
         }
-        return real_->SetSamplerState(Sampler, Type, Value);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetSamplerState"); return real_->SetSamplerState(Sampler, Type, Value);
     }
     HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD* pNumPasses) override
-    { countCall(70); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(70); return real_->ValidateDevice(pNumPasses); }
+    { countCall(70); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(70); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::ValidateDevice"); return real_->ValidateDevice(pNumPasses); }
     HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT PaletteNumber, CONST PALETTEENTRY* pEntries) override  // deferred in loopback mode
     {
         countCall(71);
@@ -1090,12 +1090,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(71);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetPaletteEntries with an object that has no handle");
-            return real_->SetPaletteEntries(PaletteNumber, pEntries);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPaletteEntries"); return real_->SetPaletteEntries(PaletteNumber, pEntries);
         }
-        return real_->SetPaletteEntries(PaletteNumber, pEntries);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPaletteEntries"); return real_->SetPaletteEntries(PaletteNumber, pEntries);
     }
     HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT PaletteNumber, PALETTEENTRY* pEntries) override
-    { countCall(72); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(72); return real_->GetPaletteEntries(PaletteNumber, pEntries); }
+    { countCall(72); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(72); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetPaletteEntries"); return real_->GetPaletteEntries(PaletteNumber, pEntries); }
     HRESULT STDMETHODCALLTYPE SetCurrentTexturePalette(UINT PaletteNumber) override  // deferred in loopback mode
     {
         countCall(73);
@@ -1108,12 +1108,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(73);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetCurrentTexturePalette with an object that has no handle");
-            return real_->SetCurrentTexturePalette(PaletteNumber);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetCurrentTexturePalette"); return real_->SetCurrentTexturePalette(PaletteNumber);
         }
-        return real_->SetCurrentTexturePalette(PaletteNumber);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetCurrentTexturePalette"); return real_->SetCurrentTexturePalette(PaletteNumber);
     }
     HRESULT STDMETHODCALLTYPE GetCurrentTexturePalette(UINT * PaletteNumber) override
-    { countCall(74); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(74); return real_->GetCurrentTexturePalette(PaletteNumber); }
+    { countCall(74); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(74); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetCurrentTexturePalette"); return real_->GetCurrentTexturePalette(PaletteNumber); }
     HRESULT STDMETHODCALLTYPE SetScissorRect(CONST RECT* pRect) override  // deferred in loopback mode
     {
         countCall(75);
@@ -1128,9 +1128,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(75); proxyDevice()->shadow().setScissor(pRect);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetScissorRect with an object that has no handle");
-            return real_->SetScissorRect(pRect);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetScissorRect"); return real_->SetScissorRect(pRect);
         }
-        return real_->SetScissorRect(pRect);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetScissorRect"); return real_->SetScissorRect(pRect);
     }
     HRESULT STDMETHODCALLTYPE GetScissorRect(RECT* pRect) override;  // manual
     HRESULT STDMETHODCALLTYPE SetSoftwareVertexProcessing(BOOL bSoftware) override  // deferred in loopback mode
@@ -1145,12 +1145,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(77);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetSoftwareVertexProcessing with an object that has no handle");
-            return real_->SetSoftwareVertexProcessing(bSoftware);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetSoftwareVertexProcessing"); return real_->SetSoftwareVertexProcessing(bSoftware);
         }
-        return real_->SetSoftwareVertexProcessing(bSoftware);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetSoftwareVertexProcessing"); return real_->SetSoftwareVertexProcessing(bSoftware);
     }
     BOOL STDMETHODCALLTYPE GetSoftwareVertexProcessing() override
-    { countCall(78); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(78); return real_->GetSoftwareVertexProcessing(); }
+    { countCall(78); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(78); if (!real_) return proxy::noRealValue<BOOL>("IDirect3DDevice9::GetSoftwareVertexProcessing"); return real_->GetSoftwareVertexProcessing(); }
     HRESULT STDMETHODCALLTYPE SetNPatchMode(float nSegments) override  // deferred in loopback mode
     {
         countCall(79);
@@ -1163,12 +1163,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(79);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetNPatchMode with an object that has no handle");
-            return real_->SetNPatchMode(nSegments);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetNPatchMode"); return real_->SetNPatchMode(nSegments);
         }
-        return real_->SetNPatchMode(nSegments);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetNPatchMode"); return real_->SetNPatchMode(nSegments);
     }
     float STDMETHODCALLTYPE GetNPatchMode() override
-    { countCall(80); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(80); return real_->GetNPatchMode(); }
+    { countCall(80); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(80); if (!real_) return proxy::noRealValue<float>("IDirect3DDevice9::GetNPatchMode"); return real_->GetNPatchMode(); }
     HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) override  // deferred in loopback mode
     {
         countCall(81);
@@ -1181,9 +1181,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(81);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::DrawPrimitive with an object that has no handle");
-            return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawPrimitive"); return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
         }
-        return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawPrimitive"); return real_->DrawPrimitive(PrimitiveType, StartVertex, PrimitiveCount);
     }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE arg0, INT BaseVertexIndex, UINT MinVertexIndex, UINT NumVertices, UINT startIndex, UINT primCount) override  // deferred in loopback mode
     {
@@ -1197,9 +1197,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(82);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::DrawIndexedPrimitive with an object that has no handle");
-            return real_->DrawIndexedPrimitive(arg0, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawIndexedPrimitive"); return real_->DrawIndexedPrimitive(arg0, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
         }
-        return real_->DrawIndexedPrimitive(arg0, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawIndexedPrimitive"); return real_->DrawIndexedPrimitive(arg0, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT PrimitiveCount, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) override  // deferred in loopback mode
     {
@@ -1214,9 +1214,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(83);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::DrawPrimitiveUP with an object that has no handle");
-            return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawPrimitiveUP"); return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
         }
-        return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawPrimitiveUP"); return real_->DrawPrimitiveUP(PrimitiveType, PrimitiveCount, pVertexStreamZeroData, VertexStreamZeroStride);
     }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE PrimitiveType, UINT MinVertexIndex, UINT NumVertices, UINT PrimitiveCount, CONST void* pIndexData, D3DFORMAT IndexDataFormat, CONST void* pVertexStreamZeroData, UINT VertexStreamZeroStride) override  // deferred in loopback mode
     {
@@ -1232,9 +1232,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(84);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::DrawIndexedPrimitiveUP with an object that has no handle");
-            return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawIndexedPrimitiveUP"); return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride);
         }
-        return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawIndexedPrimitiveUP"); return real_->DrawIndexedPrimitiveUP(PrimitiveType, MinVertexIndex, NumVertices, PrimitiveCount, pIndexData, IndexDataFormat, pVertexStreamZeroData, VertexStreamZeroStride);
     }
     HRESULT STDMETHODCALLTYPE ProcessVertices(UINT SrcStartIndex, UINT DestIndex, UINT VertexCount, IDirect3DVertexBuffer9* pDestBuffer, IDirect3DVertexDeclaration9* pVertexDecl, DWORD Flags) override  // deferred in loopback mode
     {
@@ -1248,9 +1248,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(85);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::ProcessVertices with an object that has no handle");
-            return real_->ProcessVertices(SrcStartIndex, DestIndex, VertexCount, proxy::unwrap(pDestBuffer), proxy::unwrap(pVertexDecl), Flags);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::ProcessVertices"); return real_->ProcessVertices(SrcStartIndex, DestIndex, VertexCount, proxy::unwrap(pDestBuffer), proxy::unwrap(pVertexDecl), Flags);
         }
-        return real_->ProcessVertices(SrcStartIndex, DestIndex, VertexCount, proxy::unwrap(pDestBuffer), proxy::unwrap(pVertexDecl), Flags);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::ProcessVertices"); return real_->ProcessVertices(SrcStartIndex, DestIndex, VertexCount, proxy::unwrap(pDestBuffer), proxy::unwrap(pVertexDecl), Flags);
     }
     static void capture_CreateVertexDeclaration(uint32_t h_, CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl, uint32_t r_)
     {
@@ -1266,7 +1266,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(CONST D3DVERTEXELEMENT9* pVertexElements, IDirect3DVertexDeclaration9** ppDecl) override
-    { countCall(86); if (proxy::creates::vertexDeclaration(*this, pVertexElements, ppDecl)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(86); const HRESULT r_ = real_->CreateVertexDeclaration(pVertexElements, ppDecl); if (SUCCEEDED(r_)) { proxy::wrapOut(ppDecl, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexDeclaration(proxyHandle(), pVertexElements, ppDecl, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(86); if (proxy::creates::vertexDeclaration(*this, pVertexElements, ppDecl)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(86); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateVertexDeclaration", ppDecl); const HRESULT r_ = real_->CreateVertexDeclaration(pVertexElements, ppDecl); if (SUCCEEDED(r_)) { proxy::wrapOut(ppDecl, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexDeclaration(proxyHandle(), pVertexElements, ppDecl, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9* pDecl) override  // deferred in loopback mode
     {
         countCall(87);
@@ -1280,9 +1280,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(87); proxyDevice()->shadow().setVertexDeclaration(pDecl);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetVertexDeclaration with an object that has no handle");
-            return real_->SetVertexDeclaration(proxy::unwrap(pDecl));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexDeclaration"); return real_->SetVertexDeclaration(proxy::unwrap(pDecl));
         }
-        return real_->SetVertexDeclaration(proxy::unwrap(pDecl));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexDeclaration"); return real_->SetVertexDeclaration(proxy::unwrap(pDecl));
     }
     static void capture_GetVertexDeclaration(uint32_t h_, IDirect3DVertexDeclaration9** ppDecl, uint32_t r_)
     {
@@ -1309,9 +1309,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(89); proxyDevice()->shadow().setFVF(FVF);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetFVF with an object that has no handle");
-            return real_->SetFVF(FVF);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetFVF"); return real_->SetFVF(FVF);
         }
-        return real_->SetFVF(FVF);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetFVF"); return real_->SetFVF(FVF);
     }
     HRESULT STDMETHODCALLTYPE GetFVF(DWORD* pFVF) override;  // manual
     static void capture_CreateVertexShader(uint32_t h_, CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader, uint32_t r_)
@@ -1328,7 +1328,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateVertexShader(CONST DWORD* pFunction, IDirect3DVertexShader9** ppShader) override
-    { countCall(91); if (proxy::creates::vertexShader(*this, pFunction, ppShader)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(91); const HRESULT r_ = real_->CreateVertexShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(91); if (proxy::creates::vertexShader(*this, pFunction, ppShader)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(91); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateVertexShader", ppShader); const HRESULT r_ = real_->CreateVertexShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateVertexShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9* pShader) override  // deferred in loopback mode
     {
         countCall(92);
@@ -1342,9 +1342,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(92); proxyDevice()->shadow().setVertexShader(pShader);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetVertexShader with an object that has no handle");
-            return real_->SetVertexShader(proxy::unwrap(pShader));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShader"); return real_->SetVertexShader(proxy::unwrap(pShader));
         }
-        return real_->SetVertexShader(proxy::unwrap(pShader));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShader"); return real_->SetVertexShader(proxy::unwrap(pShader));
     }
     static void capture_GetVertexShader(uint32_t h_, IDirect3DVertexShader9** ppShader, uint32_t r_)
     {
@@ -1371,12 +1371,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(94);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetVertexShaderConstantF with an object that has no handle");
-            return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantF"); return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
         }
-        return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantF"); return real_->SetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount);
     }
     HRESULT STDMETHODCALLTYPE GetVertexShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount) override
-    { countCall(95); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(95); return real_->GetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
+    { countCall(95); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(95); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetVertexShaderConstantF"); return real_->GetVertexShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
     HRESULT STDMETHODCALLTYPE SetVertexShaderConstantI(UINT StartRegister, CONST int* pConstantData, UINT Vector4iCount) override  // deferred in loopback mode
     {
         countCall(96);
@@ -1390,12 +1390,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(96);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetVertexShaderConstantI with an object that has no handle");
-            return real_->SetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantI"); return real_->SetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount);
         }
-        return real_->SetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantI"); return real_->SetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount);
     }
     HRESULT STDMETHODCALLTYPE GetVertexShaderConstantI(UINT StartRegister, int* pConstantData, UINT Vector4iCount) override
-    { countCall(97); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(97); return real_->GetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount); }
+    { countCall(97); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(97); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetVertexShaderConstantI"); return real_->GetVertexShaderConstantI(StartRegister, pConstantData, Vector4iCount); }
     HRESULT STDMETHODCALLTYPE SetVertexShaderConstantB(UINT StartRegister, CONST BOOL* pConstantData, UINT BoolCount) override  // deferred in loopback mode
     {
         countCall(98);
@@ -1409,12 +1409,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(98);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetVertexShaderConstantB with an object that has no handle");
-            return real_->SetVertexShaderConstantB(StartRegister, pConstantData, BoolCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantB"); return real_->SetVertexShaderConstantB(StartRegister, pConstantData, BoolCount);
         }
-        return real_->SetVertexShaderConstantB(StartRegister, pConstantData, BoolCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetVertexShaderConstantB"); return real_->SetVertexShaderConstantB(StartRegister, pConstantData, BoolCount);
     }
     HRESULT STDMETHODCALLTYPE GetVertexShaderConstantB(UINT StartRegister, BOOL* pConstantData, UINT BoolCount) override
-    { countCall(99); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(99); return real_->GetVertexShaderConstantB(StartRegister, pConstantData, BoolCount); }
+    { countCall(99); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(99); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetVertexShaderConstantB"); return real_->GetVertexShaderConstantB(StartRegister, pConstantData, BoolCount); }
     HRESULT STDMETHODCALLTYPE SetStreamSource(UINT StreamNumber, IDirect3DVertexBuffer9* pStreamData, UINT OffsetInBytes, UINT Stride) override  // deferred in loopback mode
     {
         countCall(100);
@@ -1428,9 +1428,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(100); proxyDevice()->shadow().setStreamSource(StreamNumber, pStreamData, OffsetInBytes, Stride);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetStreamSource with an object that has no handle");
-            return real_->SetStreamSource(StreamNumber, proxy::unwrap(pStreamData), OffsetInBytes, Stride);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetStreamSource"); return real_->SetStreamSource(StreamNumber, proxy::unwrap(pStreamData), OffsetInBytes, Stride);
         }
-        return real_->SetStreamSource(StreamNumber, proxy::unwrap(pStreamData), OffsetInBytes, Stride);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetStreamSource"); return real_->SetStreamSource(StreamNumber, proxy::unwrap(pStreamData), OffsetInBytes, Stride);
     }
     static void capture_GetStreamSource(uint32_t h_, UINT StreamNumber, IDirect3DVertexBuffer9** ppStreamData, UINT* /*pOffsetInBytes*/, UINT* /*pStride*/, uint32_t r_)
     {
@@ -1457,12 +1457,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(102);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetStreamSourceFreq with an object that has no handle");
-            return real_->SetStreamSourceFreq(StreamNumber, Setting);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetStreamSourceFreq"); return real_->SetStreamSourceFreq(StreamNumber, Setting);
         }
-        return real_->SetStreamSourceFreq(StreamNumber, Setting);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetStreamSourceFreq"); return real_->SetStreamSourceFreq(StreamNumber, Setting);
     }
     HRESULT STDMETHODCALLTYPE GetStreamSourceFreq(UINT StreamNumber, UINT* pSetting) override
-    { countCall(103); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(103); return real_->GetStreamSourceFreq(StreamNumber, pSetting); }
+    { countCall(103); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(103); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetStreamSourceFreq"); return real_->GetStreamSourceFreq(StreamNumber, pSetting); }
     HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer9* pIndexData) override  // deferred in loopback mode
     {
         countCall(104);
@@ -1476,9 +1476,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(104); proxyDevice()->shadow().setIndices(pIndexData);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetIndices with an object that has no handle");
-            return real_->SetIndices(proxy::unwrap(pIndexData));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetIndices"); return real_->SetIndices(proxy::unwrap(pIndexData));
         }
-        return real_->SetIndices(proxy::unwrap(pIndexData));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetIndices"); return real_->SetIndices(proxy::unwrap(pIndexData));
     }
     static void capture_GetIndices(uint32_t h_, IDirect3DIndexBuffer9** ppIndexData, uint32_t r_)
     {
@@ -1506,7 +1506,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreatePixelShader(CONST DWORD* pFunction, IDirect3DPixelShader9** ppShader) override
-    { countCall(106); if (proxy::creates::pixelShader(*this, pFunction, ppShader)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(106); const HRESULT r_ = real_->CreatePixelShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreatePixelShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(106); if (proxy::creates::pixelShader(*this, pFunction, ppShader)) return D3D_OK; proxy::lb::SyncScope sync_; if (sync_.active()) countSync(106); if (!real_) return proxy::noReal("IDirect3DDevice9::CreatePixelShader", ppShader); const HRESULT r_ = real_->CreatePixelShader(pFunction, ppShader); if (SUCCEEDED(r_)) { proxy::wrapOut(ppShader, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreatePixelShader(proxyHandle(), pFunction, ppShader, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* pShader) override  // deferred in loopback mode
     {
         countCall(107);
@@ -1520,9 +1520,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(107); proxyDevice()->shadow().setPixelShader(pShader);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetPixelShader with an object that has no handle");
-            return real_->SetPixelShader(proxy::unwrap(pShader));
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShader"); return real_->SetPixelShader(proxy::unwrap(pShader));
         }
-        return real_->SetPixelShader(proxy::unwrap(pShader));
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShader"); return real_->SetPixelShader(proxy::unwrap(pShader));
     }
     static void capture_GetPixelShader(uint32_t h_, IDirect3DPixelShader9** ppShader, uint32_t r_)
     {
@@ -1549,12 +1549,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(109);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetPixelShaderConstantF with an object that has no handle");
-            return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantF"); return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
         }
-        return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantF"); return real_->SetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount);
     }
     HRESULT STDMETHODCALLTYPE GetPixelShaderConstantF(UINT StartRegister, float* pConstantData, UINT Vector4fCount) override
-    { countCall(110); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(110); return real_->GetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
+    { countCall(110); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(110); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetPixelShaderConstantF"); return real_->GetPixelShaderConstantF(StartRegister, pConstantData, Vector4fCount); }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantI(UINT StartRegister, CONST int* pConstantData, UINT Vector4iCount) override  // deferred in loopback mode
     {
         countCall(111);
@@ -1568,12 +1568,12 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(111);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetPixelShaderConstantI with an object that has no handle");
-            return real_->SetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantI"); return real_->SetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount);
         }
-        return real_->SetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantI"); return real_->SetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount);
     }
     HRESULT STDMETHODCALLTYPE GetPixelShaderConstantI(UINT StartRegister, int* pConstantData, UINT Vector4iCount) override
-    { countCall(112); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(112); return real_->GetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount); }
+    { countCall(112); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(112); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetPixelShaderConstantI"); return real_->GetPixelShaderConstantI(StartRegister, pConstantData, Vector4iCount); }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantB(UINT StartRegister, CONST BOOL* pConstantData, UINT BoolCount) override  // deferred in loopback mode
     {
         countCall(113);
@@ -1587,16 +1587,16 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(113);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::SetPixelShaderConstantB with an object that has no handle");
-            return real_->SetPixelShaderConstantB(StartRegister, pConstantData, BoolCount);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantB"); return real_->SetPixelShaderConstantB(StartRegister, pConstantData, BoolCount);
         }
-        return real_->SetPixelShaderConstantB(StartRegister, pConstantData, BoolCount);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::SetPixelShaderConstantB"); return real_->SetPixelShaderConstantB(StartRegister, pConstantData, BoolCount);
     }
     HRESULT STDMETHODCALLTYPE GetPixelShaderConstantB(UINT StartRegister, BOOL* pConstantData, UINT BoolCount) override
-    { countCall(114); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(114); return real_->GetPixelShaderConstantB(StartRegister, pConstantData, BoolCount); }
+    { countCall(114); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(114); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::GetPixelShaderConstantB"); return real_->GetPixelShaderConstantB(StartRegister, pConstantData, BoolCount); }
     HRESULT STDMETHODCALLTYPE DrawRectPatch(UINT Handle, CONST float* pNumSegs, CONST D3DRECTPATCH_INFO* pRectPatchInfo) override
-    { countCall(115); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(115); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DDevice9::DrawRectPatch"); return real_->DrawRectPatch(Handle, pNumSegs, pRectPatchInfo); }
+    { countCall(115); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(115); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DDevice9::DrawRectPatch"); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawRectPatch"); return real_->DrawRectPatch(Handle, pNumSegs, pRectPatchInfo); }
     HRESULT STDMETHODCALLTYPE DrawTriPatch(UINT Handle, CONST float* pNumSegs, CONST D3DTRIPATCH_INFO* pTriPatchInfo) override
-    { countCall(116); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(116); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DDevice9::DrawTriPatch"); return real_->DrawTriPatch(Handle, pNumSegs, pTriPatchInfo); }
+    { countCall(116); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(116); if (proxy::cap::g_on && sync_.active()) proxy::cap::noteMissed("IDirect3DDevice9::DrawTriPatch"); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DrawTriPatch"); return real_->DrawTriPatch(Handle, pNumSegs, pTriPatchInfo); }
     HRESULT STDMETHODCALLTYPE DeletePatch(UINT Handle) override  // deferred in loopback mode
     {
         countCall(117);
@@ -1609,9 +1609,9 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(117);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DDevice9::DeletePatch with an object that has no handle");
-            return real_->DeletePatch(Handle);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DeletePatch"); return real_->DeletePatch(Handle);
         }
-        return real_->DeletePatch(Handle);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DDevice9::DeletePatch"); return real_->DeletePatch(Handle);
     }
     static void capture_CreateQuery(uint32_t h_, D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery, uint32_t r_)
     {
@@ -1626,4 +1626,4 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery) override
-    { countCall(118); { HRESULT q_; if (proxy::creates::query(*this, Type, ppQuery, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(118); const HRESULT r_ = real_->CreateQuery(Type, ppQuery); if (SUCCEEDED(r_)) { proxy::wrapOut(ppQuery, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateQuery(proxyHandle(), Type, ppQuery, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(118); { HRESULT q_; if (proxy::creates::query(*this, Type, ppQuery, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(118); if (!real_) return proxy::noReal("IDirect3DDevice9::CreateQuery", ppQuery); const HRESULT r_ = real_->CreateQuery(Type, ppQuery); if (SUCCEEDED(r_)) { proxy::wrapOut(ppQuery, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateQuery(proxyHandle(), Type, ppQuery, static_cast<uint32_t>(r_)); return r_; }

@@ -49,6 +49,18 @@ extern bool g_enabled;  // set once by init(), before any device exists
 // asked of the device and compared. D3D9Proxy.ini [Proxy] ShadowVerify=1, or
 // D3D9PROXY_VERIFY=1. The device's answer is the one returned.
 extern bool g_verifyShadow;
+// Step 4c part 4b: the game's DXVK is loaded (the default). GameDxvk=0 (or
+// D3D9PROXY_GAME_DXVK=0) leaves it out: nothing in the game renders or
+// answers but the proxy and the render host. The command buffer still goes
+// to the host at every flush, but nothing decodes it here; every answer is
+// the game side's or the host's, and a call that would need a real object
+// gets DXVK's answer for the cases that reach it (logged once by name,
+// "no DXVK:"). Only with Mode=loopback, Host=present, GameDraws=0, the
+// host's answers, deferred creates and staged locks, and without
+// ShadowVerify (which needs DXVK to check against); otherwise the game's
+// DXVK is loaded and the reason logged. Decided by init(), which exports.cpp
+// calls before it would load DXVK.
+extern bool g_gameDxvk;
 void init();            // reads the mode; logs it
 
 // Step 3b (Host=present with GameDraws=0, host.h): the decoder skips draws

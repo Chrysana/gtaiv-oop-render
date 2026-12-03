@@ -6,78 +6,60 @@ Last updated: 2026-12-02. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-02)
 
-**Where it stopped:** step 4c (the game's DXVK not loaded at all), parts
-1–3 **tested in game** (runs 19, 20, 20b and 21). Part 4 is split in two:
-**4a is tested in game** (run 22, 2026-12-02: the only sync calls left in
-a whole session are `GetData`, the host-answered `GetDeviceCaps`,
-`GetDisplayMode` and `Reset`, and the device's last `Release`; verify 0
-mismatches). **4b is next.**
+**Where it stopped:** step 4c (the game's DXVK not loaded at all). Parts
+1–3 and 4a are **tested in game** (runs 19–22). **Part 4b is built and
+bench-tested: `GameDxvk=0` loads no DXVK in the game at all. Run 23
+tests it in the game** (see "Run 23" below).
 
-**Part 4a: nothing GTA IV calls needs the game's DXVK.** The DXVK is
-still loaded, but only so that verify mode can check every answer
-against it. Each of the sync calls run 21 still listed is now answered
-on the game side:
-- **Queries and state blocks** are created on the game side, like
-  textures (`creates::query`, `stateBlock`, `endStateBlock` in
-  `deferred_creates.cpp`). The calls that fail get DXVK's answers: the
-  `CreateQuery` support check and the types DXVK lacks, `CreateStateBlock`
-  while recording or of an unknown type, and `EndStateBlock` with nothing
-  recorded. Verify mode leaves the failing ones to DXVK, so they're
-  checked.
-- **Texture levels** (`GetSurfaceLevel`, `GetCubeMapSurface`) are made the
-  first time the game asks for one (`creates::level`, from `cache.cpp`):
-  the description is the top level's halved, and the level shares its
-  texture's count.
-- **The device's implicit objects** are made at `CreateDevice` and after
-  each successful `Reset` (`creates::implicitObjects`): the swap chain
-  (kept across a Reset if the game holds it), its back buffers and the
-  automatic depth stencil. Each has the getter's record that binds the
-  same handle on the decoder's and the host's side.
-- **The shadow starts from DXVK's defaults** (`Shadow::resetToDefaults`,
-  from DXVK's `ResetState`) at both points, so the first `Get` of each
-  state needs no call. Render target 0 is back buffer 0 and sets the
-  viewport and scissor. A Reset keeps the shaders, declaration and FVF.
-  `GetRenderState`, `GetSamplerState` and `GetTexture` follow DXVK's rules
-  for states and samplers out of range. `D3DRS_POINTSIZE_MAX` (from the
-  caps) is still learned.
-- **The device's count** is kept on the game side, by DXVK's rule: an
-  object counts once while the game holds it (0→1 adds a reference, 1→0
-  takes it away), and a texture's levels count with their texture.
-  `Release` asks DXVK only when the count reaches 0.
-- `QueryInterface(IDirect3DDevice9Ex)` is answered no.
-  `GetPresentParameters` on the implicit swap chain comes from what
-  `CreateDevice` or `Reset` was given, filled in.
-- **A new end-of-session line**, logged when the game releases IDirect3D9:
-  `sync calls since the start (each a call to the game's DXVK, or the
-  host's answer): ...`, every method that still made one, with counts.
-- **Run 22:** see "Run 22" below. Of 4b's list below, GTA IV only
-  needs `CreateDevice`, `Reset`, the device's `GetDeviceCaps` and
-  `GetDisplayMode` (which still ask the game's DXVK, to check the host's
-  answer) and the last `Release`. It never asked for
-  `D3DRS_POINTSIZE_MAX`, a query's type or size, or a volume level.
-- **Bench:** all 11 modes pass. proxytest now reads every getter after
-  `CreateDevice` and after its `Reset`: render states 0–260, stage states,
-  samplers, textures, render targets, depth, viewport, scissor, streams
-  and indices. It also checks the device's count as objects come and go,
-  and the query and state-block calls that fail. Verify compares each
-  answer with DXVK: 0 mismatches. In loopback mode the sync calls left
-  are `Present` (proxytest has no host), `GetData`, the `Reset` itself and
-  a few one-offs that 4b will handle.
+**Part 4b: no DXVK in the game** (`GameDxvk=0`, `gta-mode.ps1
+-NoGameDxvk`):
+- **The switch** (`loopback.cpp`, `decideGameDxvk`): it needs
+  `Mode=loopback`, `Host=present`, `GameDraws=0`, `HostAnswers=1`,
+  `DeferCreates=1` and `StageLocks=1`, without `ShadowVerify`. If one is
+  missing, the log names it and DXVK is loaded as before. It's decided at
+  the first export call, before DXVK would load.
+- **The proxy's exports** (`exports.cpp`): `D3DPERF_*` and the other
+  exports are stubs with DXVK's signatures. `Direct3DCreate9` gives the
+  proxy's own IDirect3D9 (none if the host isn't running, so the game
+  says it can't start Direct3D). `Direct3DCreate9Ex` says
+  `D3DERR_NOTAVAILABLE`; GTA IV doesn't call it.
+- **Nothing decodes the command buffer in the game**: each flush goes to
+  the host only.
+- **`CreateDevice` and `Reset`** (`proxy.cpp`) run DXVK's checks on the
+  game side (`CreateDeviceEx`, `ValidatePresentationParameters`), so the
+  game's first try, a pure device without a vertex processing flag, still
+  fails. They fill the present parameters in as DXVK does
+  (`NormalizePresentParameters`) and take the host's answer. The host's
+  device is on the game's window. `D3DRS_POINTSIZE_MAX` comes from the
+  host's caps.
+- **IDirect3D9 and the device** count their own references. `Present`
+  says `D3D_OK` while the host takes the stream, and `D3DERR_DEVICELOST`
+  (logged once) when the host is gone. `GetContainer` is answered from
+  the wrappers. The interop query gets the stub (`Interop=stub`, run 6),
+  whatever `Interop=` says. IDirect3D9's and the device's queries take
+  the host's answer, with nothing to check it against. Without an
+  answer they fail.
+- **A call that would reach a real object** (the generated sync calls,
+  cache and shadow misses) gets `noReal` (`proxy.h`):
+  `D3DERR_INVALIDCALL`, a null out pointer, or 0. That is DXVK's answer
+  for the cases that get there: a level or swap chain that doesn't
+  exist, a null size. The first of each is logged (`no DXVK: <method>
+  ...`), and all are counted in a line at the end (`calls without a real
+  object (no DXVK): ...`). Run 22 says GTA IV makes none of them.
+- **The host's answers** with nothing to check against are counted per
+  method too: `IDirect3D9 answers from the host: N checked, 0 differ, M
+  the only answer (no DXVK in the game) (...)`.
+- **Bench:** all 12 modes pass, including the new `host-nodxvk`.
+  proxytest runs with no DXVK in its process for ~6,000 frames, with a
+  Reset, the probe device and the window showing the host's frames. The
+  only calls without a real object are the three DXVK fails too, which
+  proxytest makes on purpose. The host replays with 0 errors. In that
+  mode proxytest leaves out what needs DXVK and GTA IV never calls:
+  read-only locks, volume textures, `GetType`, `GetDataSize`,
+  `GetStreamSourceFreq`, and a texture only a state block holds.
 
-**Next: 4b**: `GameDxvk=0` and the loopback decoder off. Still to do on
-the game side:
-- `CreateDevice` and `Reset` themselves, with the present parameters
-  filled in as DXVK does (`NormalizePresentParameters`: the window's size
-  when windowed, at least 1 back buffer, `D3DFMT_UNKNOWN` →
-  `X8R8G8B8`);
-- IDirect3D9's own `AddRef`/`Release`;
-- `D3DRS_POINTSIZE_MAX` from the caps;
-- query `GetType`/`GetDataSize`, volume levels, `GetSwapChain` with a bad
-  index;
-- guards for the generated sync calls when there's no real object;
-- the interop stub for SISCO (`Interop=stub`, run 6) as the default.
-
-Then measuring the address space.
+**Next:** run 23, then measuring the address space (`AddrSpaceMon.exe`
+in `-Normal` against `-NoGameDxvk`).
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -89,6 +71,8 @@ package on an Nvidia PC" below.
 **Switches for comparison runs** (`gta-mode.ps1`, all with `-Dev
 -Loopback`): `-NoStageLocks`, `-StageWatch` (a diagnostic: reads before
 writes and touches after Unlock, with the code address), `-NoDeferCreates`.
+`-NoGameDxvk` (with `-RenderHost -Present -NoGameDraws`) leaves DXVK out of
+the game.
 
 ## Where things stand
 
@@ -125,7 +109,7 @@ writes and touches after Unlock, with the code address), `-NoDeferCreates`.
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
 | 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Tested in game** (run 22, 2026-12-02: the only sync calls in a 6-minute session are `GetData`, the host-answered `GetDeviceCaps`, `GetDisplayMode` and `Reset`, and the last `Release`; verify 0 mismatches over 1.53 million cached answers): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against |
-| 4c, step 4b (no DXVK in the game, then measuring) | Not started: next (see "Resume here") |
+| 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Built** (2026-12-02), bench-tested (`host-nodxvk`: no DXVK in proxytest's process, host 0 errors); run 23 tests it in the game. The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
@@ -137,8 +121,9 @@ in `crashdumps\`).
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
-`.\tools\test-proxy.ps1` passes in every mode, including `host` and
-`host-wait` (the render host's replies, 0 mismatches).
+`.\tools\test-proxy.ps1` passes in every mode (12), including `host` and
+`host-wait` (the render host's replies, 0 mismatches) and `host-nodxvk`
+(no DXVK in proxytest's process).
 
 **Repository:** public at https://github.com/Chrysana/gtaiv-oop-render
 (branch `main`, MIT with the Commons Clause). When a step's state changes,
@@ -747,17 +732,52 @@ graphics menu from 2560x1440 to 1920x1080 and back (two mid-game
     it's the host's load in that scene, or something else on the PC,
     not 4a. Worth watching for in later runs.
 
+## Run 23 (no DXVK in the game, 4c part 4b): to do
+
+`-Dev -Loopback -RenderHost -Present -NoGameDraws -NoGameDxvk`, one normal
+session: start, load a save, play a few minutes, change the resolution in
+the graphics menu and back (two `Reset`s), quit from the menu. Then, if
+the session went well, open the Steam overlay once at the end (it has no
+DXVK device to hook now). What to look for:
+- `GameDxvk=0: the game's DXVK isn't loaded` and `real D3D9: none` in
+  `D3D9Proxy.log`; `GTAIV_d3d9.log` (the game's DXVK's log) not written.
+- `present: no DXVK in the game: the render host makes the device` for
+  both devices (the probe and the game's), and every `Reset` with `the
+  host's answer: 0x00000000`.
+- No `no DXVK:` lines (run 22 says GTA IV makes none of those calls).
+  Any that show up are the next things to answer on the game side.
+- `sync calls since the start`: `GetData`, the queries, `Reset` and the
+  last `Release`, as in run 22.
+- The host: 0 errors, and the fps as in run 22 (58.5–60).
+- If the game says it can't start, or crashes before the menu: run 22's
+  setup (without `-NoGameDxvk`) tells whether it's 4b.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
-2. Step 4c part 4b (ROADMAP, step 4c; details in "Resume here" at the
-   top). Parts 1–3 and 4a are tested in game (runs 19, 20, 20b, 21
-   and 22).
+2. ~~Step 4c part 4b~~: built and bench-tested (2026-12-02); run 23
+   tests it in the game.
 3. Then milestone 4's last step: measure the address space freed
-   (`AddrSpaceMon.exe` in `-Normal` against the no-DXVK mode).
+   (`AddrSpaceMon.exe` in `-Normal` against `-NoGameDxvk`).
 
 ## Open questions and loose ends
+
+- **Without DXVK in the game (4b), not answered on the game side yet**,
+  because GTA IV never calls them (run 22). Each gets `noReal`'s
+  failure, logged once:
+  - the resource and query getters that have no game-side answer:
+    `GetType`, `GetDataSize`, `GetLevelCount`, `GetLOD`, `GetPriority`,
+    private data;
+  - `GetStreamSourceFreq` and the other getters the shadow doesn't keep
+    (transforms, lights, materials, clip planes, shader constants);
+  - read-only locks, volume textures and their locks,
+    `GetRenderTargetData`, `GetFrontBufferData`;
+  - a texture only a state block holds: its wrapper goes at the game's
+    last Release, so `GetTexture` after the block's Apply finds nothing.
+  - Also, a deferred call that fails is only seen by the host (counted
+    there as a deferred failure). The game side knows one case and tells
+    the host: a second `BeginStateBlock`, the one GTA IV makes at startup.
 
 - Windows' own D3D9 and DXVK differ on `GetVertexDeclaration` while an
   FVF is set: DXVK returns a declaration it made for the FVF, Windows'

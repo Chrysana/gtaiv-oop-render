@@ -41,6 +41,12 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 monitor (for 2 s it covers that screen), the host must keep
                 to 30 frames/s, and the window gets its style back when the
                 device goes
+  host-nodxvk   Host=present with GameDraws=0 and GameDxvk=0 (step 4c part
+                4b): proxytest's process loads no DXVK at all. The proxy and
+                the render host answer everything; the only calls that may
+                find no real object are DXVK's own failures (a level or swap
+                chain that doesn't exist, a null size). proxytest leaves out
+                the read-backs and the getters GTA IV never calls
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -56,7 +62,7 @@ GTAIV.exe is running.
 #>
 param(
     [string[]]$Modes = @("passthrough", "loopback", "verify", "watch", "capture", "host", "host-wait", "host-present",
-                         "host-present-fallback", "host-present-nodraw", "host-present-fullscreen"),
+                         "host-present-fallback", "host-present-nodraw", "host-present-fullscreen", "host-nodxvk"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -112,6 +118,8 @@ foreach ($mode in $Modes) {
     $isFallback = $mode -eq "host-present-fallback"
     $isFullscreen = $mode -eq "host-present-fullscreen"
     $isNoDraw = $mode -eq "host-present-nodraw" -or $isFullscreen
+    $isNoDxvk = $mode -eq "host-nodxvk"
+    if ($isNoDxvk) { $isPresent = $true }
     if ($isHost -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
@@ -121,7 +129,8 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_HOST_PATH = if ($isHost) { $hostExe } else { $null }
     $env:D3D9PROXY_HOST_ARGS = if ($isHost) { "--d3d9 `"$Dxvk64`" --log `"$hostLog`"$(if ($isFallback) { ' --quit-after 30' })" } else { $null }
     $env:D3D9PROXY_HOST_REPLIES = if ($mode -eq "host-wait") { "wait" } elseif ($isHost) { "check" } else { $null }
-    $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw) { "0" } else { $null }
+    $env:D3D9PROXY_GAME_DRAWS = if ($isNoDraw -or $isNoDxvk) { "0" } else { $null }
+    $env:D3D9PROXY_GAME_DXVK = if ($isNoDxvk) { "0" } else { $null }
     $env:D3D9PROXY_STAGE_WATCH = if ($mode -eq "watch") { "1" } else { $null }
     $env:D3D9PROXY_TEST_FULLSCREEN = if ($isFullscreen) { "30" } else { $null }
     # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
@@ -132,7 +141,7 @@ foreach ($mode in $Modes) {
     $failures += [int]$LASTEXITCODE
     $out | Select-String -CaseSensitive "^FAIL|failure\(s\)|rendered" | ForEach-Object { $_.Line }
     $log = Get-Content (Join-Path $Bench "D3D9Proxy.log")
-    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note|watch|keeping)|deferred create" |
+    $log | Select-String "mismatch|loopback error|warning|note:|totals|capture: (can.t|stopped)|host: |host repl|host answer|stream to|present: |no-draw: |IDirect3D9 answers|device: |lock staging: (on|off|the|note|watch|keeping)|deferred create|GameDxvk|no DXVK|real D3D9|without a real object" |
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
@@ -175,8 +184,23 @@ foreach ($mode in $Modes) {
         }
     }
 
-    if ($isPresent -and -not ($log | Select-String "present: the game's DXVK renders to a hidden window")) {
+    if ($isPresent -and -not $isNoDxvk -and -not ($log | Select-String "present: the game's DXVK renders to a hidden window")) {
         "FAIL  the proxy didn't put its device on a hidden window"; $failures++
+    }
+    if ($isNoDxvk) {
+        # No DXVK in the process: decided, no DXVK loaded, the host's device on the window, and the only
+        # calls without a real object are the ones DXVK fails too (proxytest asks for them on purpose).
+        if (-not ($log | Select-String "GameDxvk=0: the game's DXVK isn't loaded")) { "FAIL  GameDxvk=0 wasn't taken up"; $failures++ }
+        if (-not ($log | Select-String "real D3D9: none \(GameDxvk=0\)")) { "FAIL  the proxy didn't leave DXVK out"; $failures++ }
+        if (-not ($log | Select-String "present: no DXVK in the game: the render host makes the device")) { "FAIL  no device made by the host alone"; $failures++ }
+        $expected = @("IDirect3DDevice9::GetSwapChain", "IDirect3DTexture9::GetLevelDesc", "IDirect3DVertexShader9::GetFunction")
+        $noReal = ($log | Select-String "calls without a real object \(no DXVK\): (.*)").Matches | Select-Object -Last 1
+        if ($noReal) {
+            foreach ($entry in ($noReal.Groups[1].Value -split ", ")) {
+                $name = $entry -replace ' \d+$', ''
+                if ($expected -notcontains $name) { "FAIL  $name found no real object (no DXVK) and DXVK wouldn't have failed it"; $failures++ }
+            }
+        } else { "FAIL  no count of calls without a real object (proxytest makes some on purpose)"; $failures++ }
     }
     if ($isFallback -and -not ($log | Select-String "present: the render host is gone; the game presents to its own window again")) {
         "FAIL  the proxy didn't fall back to presenting itself"; $failures++
@@ -208,18 +232,22 @@ foreach ($mode in $Modes) {
         if (-not $isFallback -and ($log | Select-String "host replies: stopped checking")) { "FAIL  the proxy stopped checking replies"; $failures++ }
         # IDirect3D9's queries (step 4): the host answered every one the same, the failed CreateDevice too,
         # and the vendor depth formats were asked about.
-        $d3d = ($log | Select-String "IDirect3D9 answers from the host: (\d+) checked, (\d+) differ \((.*)\)").Matches | Select-Object -Last 1
+        # (No DXVK: most are the only answer, with nothing to check against.)
+        $d3d = ($log | Select-String "IDirect3D9 answers from the host: (\d+) checked, (\d+) differ(?:, (\d+) the only answer \(no DXVK in the game\))? \((.*)\)").Matches | Select-Object -Last 1
         if (-not $d3d) { "FAIL  no IDirect3D9 answers from the host"; $failures++ }
         else {
-            if ([int]$d3d.Groups[1].Value -lt 12) { "FAIL  only $($d3d.Groups[1].Value) IDirect3D9 answers checked"; $failures++ }
+            $answered = [int]$d3d.Groups[1].Value + [int]("0" + $d3d.Groups[3].Value)
+            if ($answered -lt 12) { "FAIL  only $answered IDirect3D9 answers"; $failures++ }
+            if ($isNoDxvk -and -not $d3d.Groups[3].Value) { "FAIL  no DXVK, but no answer was the host's alone"; $failures++ }
             if ([int]$d3d.Groups[2].Value -gt 0) { "FAIL  $($d3d.Groups[2].Value) IDirect3D9 answers differ from the game's"; $failures++ }
-            if ($d3d.Groups[3].Value -notmatch "CreateDevice [2-9]") { "FAIL  the failed CreateDevice wasn't answered"; $failures++ }
+            $list = $d3d.Groups[4].Value
+            if ($list -notmatch "CreateDevice [2-9]") { "FAIL  the failed CreateDevice wasn't answered"; $failures++ }
             # The device's own queries (step 4b), each answered at least once.
             foreach ($q in "TestCooperativeLevel", "GetAvailableTextureMem", "GetDeviceCaps", "GetDisplayMode", "GetNumberOfSwapChains") {
-                if ($d3d.Groups[3].Value -notmatch "device $q [1-9]") { "FAIL  the host didn't answer the device's $q"; $failures++ }
+                if ($list -notmatch "device $q [1-9]") { "FAIL  the host didn't answer the device's $q"; $failures++ }
             }
         }
-        if ($isPresent -and -not ($log | Select-String "device: GetCreationParameters: the game gets its own focus window")) {
+        if ($isPresent -and -not $isNoDxvk -and -not ($log | Select-String "device: GetCreationParameters: the game gets its own focus window")) {
             "FAIL  GetCreationParameters: no sign the game got its own focus window back"; $failures++
         }
         if (-not ($log | Select-String "host answer: IDirect3D9_CheckDeviceFormat \(DF24")) { "FAIL  no DF24 answer logged"; $failures++ }
@@ -288,7 +316,7 @@ foreach ($mode in $Modes) {
     Remove-Item Env:D3D9PROXY_CAPTURE, Env:D3D9PROXY_INTEROP -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE, Env:D3D9PROXY_TEST_FULLSCREEN -ErrorAction SilentlyContinue
-    Remove-Item Env:D3D9PROXY_STAGE_WATCH -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_STAGE_WATCH, Env:D3D9PROXY_GAME_DXVK -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

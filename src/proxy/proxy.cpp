@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -127,6 +129,56 @@ void copyFilledIn(const D3DPRESENT_PARAMETERS& from, D3DPRESENT_PARAMETERS* to)
     to->BackBufferCount = from.BackBufferCount;
 }
 
+// ---- part 4b: CreateDevice and Reset without DXVK, by DXVK's rules ----
+
+// D3D9InterfaceEx::ValidatePresentationParameters (a device that isn't Ex).
+HRESULT validatePresentParams(const D3DPRESENT_PARAMETERS* pp)
+{
+    if (!pp) return D3DERR_INVALIDCALL;
+    if (pp->SwapEffect > D3DSWAPEFFECT_COPY || !pp->SwapEffect) return D3DERR_INVALIDCALL;
+    if (pp->BackBufferCount > D3DPRESENT_BACK_BUFFERS_MAX) return D3DERR_INVALIDCALL;
+    if (pp->SwapEffect == D3DSWAPEFFECT_COPY && pp->BackBufferCount > 1) return D3DERR_INVALIDCALL;
+    const UINT i = pp->PresentationInterval;
+    if (!pp->Windowed && i != D3DPRESENT_INTERVAL_DEFAULT && i != D3DPRESENT_INTERVAL_ONE &&
+        i != D3DPRESENT_INTERVAL_TWO && i != D3DPRESENT_INTERVAL_THREE && i != D3DPRESENT_INTERVAL_FOUR &&
+        i != D3DPRESENT_INTERVAL_IMMEDIATE)
+        return D3DERR_INVALIDCALL;
+    return D3D_OK;
+}
+
+// D3D9InterfaceEx::CreateDeviceEx's checks before it makes anything.
+HRESULT validateCreate(D3DDEVTYPE type, DWORD flags, const D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out)
+{
+    if (!out || !pp) return D3DERR_INVALIDCALL;
+    if (type == D3DDEVTYPE_SW) return D3DERR_INVALIDCALL;
+    if ((flags & D3DCREATE_PUREDEVICE) && !(flags & D3DCREATE_HARDWARE_VERTEXPROCESSING) &&
+        type != D3DDEVTYPE_REF && type != D3DDEVTYPE_NULLREF)
+        return D3DERR_INVALIDCALL;
+    return type == D3DDEVTYPE_NULLREF ? D3D_OK : validatePresentParams(pp);
+}
+
+// D3D9SwapChainEx::NormalizePresentParameters: what D3D9 fills in.
+void normalizePresentParams(D3DPRESENT_PARAMETERS* p, HWND window)
+{
+    if (!p->hDeviceWindow) p->hDeviceWindow = window;
+    p->BackBufferCount = std::max(p->BackBufferCount, 1u);
+    if (p->Windowed) {
+        fillWindowSize(p, p->hDeviceWindow);
+    } else if (!p->BackBufferWidth || !p->BackBufferHeight) {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        if (GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            if (!p->BackBufferWidth) p->BackBufferWidth = static_cast<UINT>(mi.rcMonitor.right - mi.rcMonitor.left);
+            if (!p->BackBufferHeight) p->BackBufferHeight = static_cast<UINT>(mi.rcMonitor.bottom - mi.rcMonitor.top);
+        }
+    }
+    if (p->BackBufferFormat == D3DFMT_UNKNOWN) p->BackBufferFormat = D3DFMT_X8R8G8B8;
+}
+
+// noReal's counts (proxy.h).
+SRWLOCK g_noRealLock = SRWLOCK_INIT;
+std::map<std::string, unsigned> g_noReal;
+
 // Every sync call since the start, by method (defined with the report below).
 std::string syncTotals();
 
@@ -187,6 +239,35 @@ void log(const char* format, ...)
 
 void noteFirstUse(const char* iface, const char* method) { log("first use: %s::%s", iface, method); }
 
+HRESULT noReal(const char* what)
+{
+    AcquireSRWLockExclusive(&g_noRealLock);
+    const bool first = g_noReal[what]++ == 0;
+    ReleaseSRWLockExclusive(&g_noRealLock);
+    if (first)
+        log("no DXVK: %s needs a real object and there is none (GameDxvk=0): D3DERR_INVALIDCALL or nothing (logged "
+            "once; counted at the end)",
+            what);
+    return D3DERR_INVALIDCALL;
+}
+
+HRESULT presentWithoutHost()
+{
+    static LONG logged = 0;
+    if (!InterlockedExchange(&logged, 1))
+        log("present: no DXVK in the game and the render host is gone: Present says D3DERR_DEVICELOST from here");
+    return D3DERR_DEVICELOST;
+}
+
+std::string noRealTotals()
+{
+    AcquireSRWLockShared(&g_noRealLock);
+    std::string s;
+    for (const auto& [what, n] : g_noReal) s += (s.empty() ? "" : ", ") + what + " " + std::to_string(n);
+    ReleaseSRWLockShared(&g_noRealLock);
+    return s.empty() ? s : "calls without a real object (no DXVK): " + s;
+}
+
 // Logs each pass-through QueryInterface IID once per interface.
 void noteBypass(const char* who, REFIID riid, HRESULT hr)
 {
@@ -209,6 +290,12 @@ IDirect3D9* wrapDirect3D9(IDirect3D9* real)
         cap::onDirect3D();  // the render host starts here, to answer IDirect3D9's queries too
         lb::unlock();
     }
+    // GameDxvk=0: the host is all there is. Without it the game gets no
+    // IDirect3D9, and says it can't start Direct3D.
+    if (!real && !host::streaming()) {
+        log("Direct3DCreate9: no DXVK in the game and the render host isn't running: no IDirect3D9");
+        return nullptr;
+    }
     return new Direct3D9Proxy(real);
 }
 
@@ -225,6 +312,11 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::QueryInterface(REFIID riid, void** out
     }
     HRESULT hr;
     if (interop::query(this, real_, riid, out, _ReturnAddress(), &hr)) return hr;  // DXVK's interop (1c)
+    if (!real_) {  // GameDxvk=0: DXVK has nothing else for a plain IDirect3D9 either
+        *out = nullptr;
+        noteBypass("IDirect3D9 (no DXVK)", riid, E_NOINTERFACE);
+        return E_NOINTERFACE;
+    }
     hr = real_->QueryInterface(riid, out);
     noteBypass("IDirect3D9", riid, hr);
     return hr;
@@ -233,6 +325,7 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::QueryInterface(REFIID riid, void** out
 ULONG STDMETHODCALLTYPE Direct3D9Proxy::AddRef()
 {
     countCall(kIdx_AddRef);
+    if (!real_) return static_cast<ULONG>(InterlockedIncrement(&refs_));
     return real_->AddRef();
 }
 
@@ -241,13 +334,14 @@ ULONG STDMETHODCALLTYPE Direct3D9Proxy::AddRef()
 ULONG STDMETHODCALLTYPE Direct3D9Proxy::Release()
 {
     countCall(kIdx_Release);
-    const ULONG n = real_->Release();
+    const ULONG n = real_ ? real_->Release() : static_cast<ULONG>(InterlockedDecrement(&refs_));
     if (n == 0) {
         log("IDirect3D9 released");
         // The game never releases its device at exit, only this: the totals go here too.
         if (lb::g_enabled) log("  %s; %s", cacheTotals().c_str(), refcountTotals().c_str());
         if (const std::string d = host::direct3DStats(false); !d.empty()) log("  %s", d.c_str());
         if (lb::g_enabled) log("  %s", syncTotals().c_str());
+        if (const std::string r = noRealTotals(); !r.empty()) log("  %s", r.c_str());
         delete this;
     }
     return n;
@@ -260,6 +354,7 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     log("CreateDevice(adapter %u, type %d, focus window %p, flags %s)", adapter, type, static_cast<void*>(focus),
         behaviorFlags(flags).c_str());
     logPresentParams("requested", pp);
+    if (!real_) return createWithoutDxvk(adapter, type, focus, flags, pp, out);
 
     // Host=present: the real device goes on a hidden window of ours; the
     // stream records the game's window, for the render host.
@@ -328,17 +423,83 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
     return hr;
 }
 
+// GameDxvk=0 (part 4b): DXVK's checks on the game side (the game's first
+// try, a pure device without a vertex processing flag, fails here, and the
+// host tries it too, as before), then the device is the render host's to
+// make: its answer decides. The present parameters are filled in as DXVK
+// fills them; the host's device goes on the game's window.
+HRESULT Direct3D9Proxy::createWithoutDxvk(UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,
+                                          D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out)
+{
+    if (out) *out = nullptr;
+    HWND gameWindow = pp ? (pp->hDeviceWindow ? pp->hDeviceWindow : focus) : nullptr;
+    D3DPRESENT_PARAMETERS filled{};
+    if (pp) {
+        filled = *pp;
+        normalizePresentParams(&filled, gameWindow);
+    }
+    HRESULT hr = validateCreate(type, flags, pp, out);
+    if (FAILED(hr)) {
+        log("  -> failed: 0x%08lX (DXVK's checks, on the game side: no DXVK in the game)", hr);
+        lb::lock();
+        cap::failedDevice(adapter, type, flags, pp ? &filled : nullptr, hr);  // the host's answer is checked
+        lb::unlock();
+        return hr;
+    }
+    // DXVK's D3DRS_POINTSIZE_MAX after a reset is the caps' MaxPointSize: the host's caps.
+    D3DCAPS9 caps{};
+    const bool haveCaps = SUCCEEDED(GetDeviceCaps(adapter, type, &caps));
+
+    auto* wrapped = new Device9Proxy(nullptr, this);
+    wrapped->setCreationParameters({adapter, type, focus, flags});
+    HRESULT result = D3DERR_NOTAVAILABLE;
+    lb::lock();
+    {
+        host::HostAnswer answer;
+        cap::startDevice(wrapped->handle(), adapter, type, flags, &filled);
+        if (!answer.take(&result)) log("  no answer from the render host");
+    }
+    lb::unlock();
+    log("  the host's answer: 0x%08lX", result);
+    if (FAILED(result)) {
+        wrapped->Release();
+        log("  -> failed: 0x%08lX", result);
+        return result;
+    }
+    copyFilledIn(filled, pp);
+    *out = wrapped;
+    wrapped->setOffscreen(nullptr, gameWindow, *pp);
+    wrapped->showBorderless(!pp->Windowed);
+    if (haveCaps) {
+        DWORD bits;
+        std::memcpy(&bits, &caps.MaxPointSize, sizeof bits);
+        wrapped->shadow().setPointSizeMax(bits);
+    }
+    lb::lock();
+    wrapped->setPresentParams(filled);
+    creates::implicitObjects(*wrapped, filled, true);
+    lb::unlock();
+    log("  present: no DXVK in the game: the render host makes the device and presents into the game's window %p",
+        static_cast<void*>(gameWindow));
+    logPresentParams("actual", pp);
+    log("  -> no real device (GameDxvk=0), wrapped as %p", static_cast<void*>(wrapped));
+    return D3D_OK;
+}
+
 // ---- IDirect3DDevice9 ---------------------------------------------------------
 
 Device9Proxy::Device9Proxy(IDirect3DDevice9* real, Direct3D9Proxy* parent) : real_(real), parent_(parent)
 {
     parent_->AddRef();
-    if (lb::g_enabled) {
+    if (lb::g_enabled && !real) {  // GameDxvk=0: the game's AddRef/Release are all there is
+        handle_ = lb::allocHandle(nullptr);
+        refs_ = 1;
+    } else if (lb::g_enabled) {
         handle_ = lb::allocHandle(real);
         real->AddRef();
         refs_ = static_cast<LONG>(real->Release());  // 1: no object of the device has a count yet
     }
-    findAutoDepthStencil();
+    if (real) findAutoDepthStencil();
     const std::wstring ini = moduleDir() + L"D3D9Proxy.ini";
     reportSeconds_ = std::max(1u, GetPrivateProfileIntW(L"Proxy", L"ReportSeconds", 10, ini.c_str()));
 }
@@ -443,6 +604,11 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::QueryInterface(REFIID riid, void** out)
         noteBypass("IDirect3DDevice9 (answered on the game side)", riid, E_NOINTERFACE);
         return E_NOINTERFACE;
     }
+    if (!real_) {  // GameDxvk=0: DXVK has nothing else for this device either
+        *out = nullptr;
+        noteBypass("IDirect3DDevice9 (no DXVK)", riid, E_NOINTERFACE);
+        return E_NOINTERFACE;
+    }
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_QueryInterface);
     const HRESULT hr = real_->QueryInterface(riid, out);
@@ -485,8 +651,8 @@ ULONG STDMETHODCALLTYPE Device9Proxy::Release()
     }
     lb::SyncScope sync;  // run queued commands before the device can go away
     if (sync.active()) countSync(kIdx_Release);
-    const ULONG n = real_->Release();
-    if (sync.active()) {
+    const ULONG n = real_ ? real_->Release() : 0;  // GameDxvk=0: the game-side count reached 0
+    if (sync.active() && real_) {
         checkDeferredRef("Release", handle_, 0, n);
         refs_ = static_cast<LONG>(n);  // DXVK's, if they differ
     }
@@ -506,6 +672,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDirect3D(IDirect3D9** out)
 HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
 {
     countCall(kIdx_Reset);
+    if (!real_) return resetWithoutDxvk(pp);
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_Reset);
     log("Reset");
@@ -558,6 +725,43 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
     return result;
 }
 
+// GameDxvk=0 (part 4b): DXVK's checks, then the host resets its device (its
+// answer decides) and the game side does the rest as after any Reset.
+HRESULT Device9Proxy::resetWithoutDxvk(D3DPRESENT_PARAMETERS* pp)
+{
+    lb::SyncScope sync;
+    countSync(kIdx_Reset);
+    log("Reset");
+    logPresentParams("requested", pp);
+    if (const HRESULT bad = validatePresentParams(pp); FAILED(bad)) {
+        log("  -> 0x%08lX (DXVK's checks, on the game side)", bad);
+        return bad;
+    }
+    dropImplicitWrappers(this);
+    if (pp->hDeviceWindow) gameWindow_ = pp->hDeviceWindow;
+    D3DPRESENT_PARAMETERS filled = *pp;
+    filled.hDeviceWindow = gameWindow_;
+    normalizePresentParams(&filled, gameWindow_);
+    HRESULT result = D3DERR_DEVICELOST;  // with no host, there's no device to reset
+    if (cap::g_on) {
+        host::HostAnswer answer;
+        capture_Reset(handle_, &filled, D3D_OK);  // the host's answer is checked against D3D_OK too
+        if (!answer.take(&result)) log("  no answer from the render host");
+    }
+    log("  the host's answer: 0x%08lX", result);
+    shadow_.endRecording();
+    bool known = false;
+    if (SUCCEEDED(result)) {
+        copyFilledIn(filled, pp);
+        gamePP_ = *pp;
+        showBorderless(!pp->Windowed);
+        setPresentParams(filled);
+        known = creates::implicitObjects(*this, filled, false);
+    }
+    if (!known) shadow_.invalidate();
+    return result;
+}
+
 HRESULT STDMETHODCALLTYPE Device9Proxy::Present(CONST RECT* src, CONST RECT* dst, HWND window, CONST RGNDATA* dirty)
 {
     countCall(kIdx_Present);
@@ -566,6 +770,12 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Present(CONST RECT* src, CONST RECT* dst
     // is told D3D_OK, and the host's reply is checked (and paces the game).
     if (sync.active() && !host::answers()) countSync(kIdx_Present);
     onFrame();
+    if (!real_) {  // GameDxvk=0: the host's Present is the only one (its reply is checked against D3D_OK)
+        if (!cap::g_on || !sync.active()) return presentWithoutHost();
+        capture_Present(handle_, src, dst, window, dirty, D3D_OK);
+        cap::onPresent();
+        return D3D_OK;
+    }
     const HRESULT hr = real_->Present(src, dst, presentWindow(window), dirty);
     if (cap::g_on && sync.active()) {
         capture_Present(handle_, src, dst, window, dirty, static_cast<uint32_t>(hr));

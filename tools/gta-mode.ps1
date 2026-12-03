@@ -13,6 +13,7 @@ Switches GTA IV between normal play (FusionFix + SISCO only) and dev mode
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost   # milestone 3: RenderHost.exe mirrors the game live (-HostArgs "--show")
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present   # step 3a: what you see is the render host's frame
 .\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws   # step 3b: only the host draws
+.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present -NoGameDraws -NoGameDxvk   # 4c part 4b: no DXVK in the game
 .\tools\gta-mode.ps1 -Dev -Loopback -NoStageLocks   # texture and static buffer locks go to the game's DXVK again
 .\tools\gta-mode.ps1 -Dev -Loopback -StageWatch     # ... staged, and watched: reads before writes, touches after Unlock
 .\tools\gta-mode.ps1 -Dev -Loopback -NoDeferCreates # creates are sync calls to the game's DXVK again
@@ -37,7 +38,9 @@ game's window and the game's DXVK renders to a hidden one (-FramesAhead sets
 HostFramesAhead=, default 2; -NoGameDraws sets GameDraws=0, so the game's
 own DXVK stops drawing; -NoHostAnswers sets HostAnswers=0, so the game
 takes its own DXVK's answers to Present, GetData, Reset and the queries
-instead of the host's, step 4c part 3). -HostReplies wait|off sets HostReplies=
+instead of the host's, step 4c part 3; -NoGameDxvk, with -NoGameDraws, sets
+GameDxvk=0, so the game loads no DXVK at all and the host does everything,
+step 4c part 4b). -HostReplies wait|off sets HostReplies=
 (default check: the host's replies are checked as they come in). The folder
 stays after -Normal, where nothing loads it.
 -NoStageLocks sets StageLocks=0: texture, surface and static buffer locks go
@@ -73,6 +76,7 @@ param(
     [int]$FramesAhead = 2,  # -Present: how far the game may run ahead of the host's Present
     [switch]$NoGameDraws,   # -Present: step 3b, the game's own DXVK stops drawing (GameDraws=0)
     [switch]$NoHostAnswers, # -Present: the game takes its own DXVK's answers, not the host's (HostAnswers=0)
+    [switch]$NoGameDxvk,    # -NoGameDraws: the game loads no DXVK, the host does everything (GameDxvk=0)
     [switch]$NoStageLocks,  # loopback: texture and static buffer locks go to the game's DXVK (StageLocks=0)
     [switch]$StageWatch,    # loopback: staged locks watched for reads before writes (StageWatch=1)
     [switch]$NoDeferCreates,  # loopback: creates are sync calls again (DeferCreates=0)
@@ -162,7 +166,8 @@ function Show-State {
         if ($h) {
             $r = Get-ProxySetting "HostReplies"
             $f = Get-ProxySetting "HostFramesAhead"
-            $nd = if ((Get-ProxySetting "GameDraws") -eq "0") { ", the game's DXVK not drawing" } else { "" }
+            $nd = if ((Get-ProxySetting "GameDxvk") -eq "0") { ", no DXVK in the game" }
+                  elseif ((Get-ProxySetting "GameDraws") -eq "0") { ", the game's DXVK not drawing" } else { "" }
             $ahead = if ($h -eq "present") { ", frames ahead: $(if ($f) { $f } else { 2 })" } else { "" }
             "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead$nd)"
         }
@@ -187,6 +192,9 @@ if ($Present -and -not $RenderHost) { throw "-Present goes with -RenderHost" }
 if ($PSBoundParameters.ContainsKey("FramesAhead") -and -not $Present) { throw "-FramesAhead goes with -Present" }
 if ($NoGameDraws -and -not $Present) { throw "-NoGameDraws goes with -Present" }
 if ($NoHostAnswers -and -not $Present) { throw "-NoHostAnswers goes with -Present" }
+if ($NoGameDxvk -and (-not $NoGameDraws -or $NoHostAnswers -or $NoStageLocks -or $NoDeferCreates -or $Verify)) {
+    throw "-NoGameDxvk goes with -NoGameDraws, and without -NoHostAnswers, -NoStageLocks, -NoDeferCreates and -Verify (the proxy needs them all)"
+}
 if ($NoStageLocks -and -not $Loopback) { throw "-NoStageLocks goes with -Loopback" }
 if ($StageWatch -and ($NoStageLocks -or -not $Loopback)) { throw "-StageWatch goes with -Loopback, without -NoStageLocks" }
 if ($NoDeferCreates -and -not $Loopback) { throw "-NoDeferCreates goes with -Loopback" }
@@ -257,7 +265,9 @@ elseif ($Dev) {
         Set-ProxySetting "HostFramesAhead" $(if ($Present -and $FramesAhead -ne 2) { $FramesAhead } else { $null })
         Set-ProxySetting "GameDraws" $(if ($NoGameDraws) { "0" } else { $null })
         Set-ProxySetting "HostAnswers" $(if ($NoHostAnswers) { "0" } else { $null })
-        $ahead = if ($Present) { ", frames ahead: $FramesAhead$(if ($NoGameDraws) { ", the game's DXVK not drawing" }), $(if ($NoHostAnswers) { "the game's own answers" } else { "the host's answers" })" } else { "" }
+        Set-ProxySetting "GameDxvk" $(if ($NoGameDxvk) { "0" } else { $null })
+        $drawing = if ($NoGameDxvk) { ", no DXVK in the game" } elseif ($NoGameDraws) { ", the game's DXVK not drawing" } else { "" }
+        $ahead = if ($Present) { ", frames ahead: $FramesAhead$drawing, $(if ($NoHostAnswers) { "the game's own answers" } else { "the host's answers" })" } else { "" }
         "render host: $hostMode, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies$ahead"
     } else {
         Set-ProxySetting "Host" $null
@@ -266,6 +276,7 @@ elseif ($Dev) {
         Set-ProxySetting "HostFramesAhead" $null
         Set-ProxySetting "GameDraws" $null
         Set-ProxySetting "HostAnswers" $null
+        Set-ProxySetting "GameDxvk" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null

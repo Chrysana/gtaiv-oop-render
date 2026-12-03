@@ -123,6 +123,7 @@ constexpr size_t kMaxNotes = 100;
 // from the game's, and (GetAvailableTextureMem) different but not expected to be the same.
 struct Direct3DTally {
     unsigned answers = 0, differ = 0, vary = 0;
+    unsigned only = 0;  // of answers: with nothing of the game's to check (GameDxvk=0)
 };
 std::map<lb::Op, Direct3DTally> g_d3dTally;
 unsigned g_d3dReported = 0;  // answers in the last direct3DStats(true) line
@@ -196,6 +197,18 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
     bool varied = false;
     if (!p.check) {
         bothStats([](ReplyStats& s) { ++s.unchecked; });
+        if (isDirect3DOp(p.op)) {  // GameDxvk=0: the host's answer is the only one
+            Direct3DTally& t = g_d3dTally[p.op];
+            ++t.answers;
+            ++t.only;
+            if (!p.note.empty() && g_notes.size() < kMaxNotes) {
+                char line[384];
+                snprintf(line, sizeof line, "host answer: %s %s: 0x%08lX, the only answer (no DXVK in the game)",
+                         shortName(p.op), p.note.c_str(), static_cast<unsigned long>(host));
+                if (g_notes.insert(line).second)
+                    log("%s%s", line, g_notes.size() == kMaxNotes ? " (no more of these are logged)" : "");
+            }
+        }
         return;
     }
     if (r.status != static_cast<uint16_t>(lb::ReplyStatus::Ran)) {
@@ -489,6 +502,8 @@ bool replies() { return g_streaming && g_checking; }
 
 bool answers() { return g_hostAnswers && replies(); }
 
+bool answersConfigured() { return g_hostAnswers; }
+
 long long sendTime() { return now(); }
 
 void sent(lb::Op op, HRESULT game, const void* data, uint32_t n, long long sentAt, const char* note, bool check)
@@ -611,15 +626,17 @@ void close()
 
 std::string direct3DStats(bool onlyIfNew)
 {
-    unsigned answers = 0, differ = 0;
+    unsigned answers = 0, differ = 0, only = 0;
     for (const auto& [op, t] : g_d3dTally) {
         answers += t.answers;
         differ += t.differ;
+        only += t.only;
     }
     if (!answers || (onlyIfNew && answers == g_d3dReported)) return {};
     if (onlyIfNew) g_d3dReported = answers;
-    std::string line = "IDirect3D9 answers from the host: " + std::to_string(answers) + " checked, " +
-                       std::to_string(differ) + " differ (";
+    std::string line = "IDirect3D9 answers from the host: " + std::to_string(answers - only) + " checked, " +
+                       std::to_string(differ) + " differ" +
+                       (only ? ", " + std::to_string(only) + " the only answer (no DXVK in the game)" : "") + " (";
     bool first = true;
     for (const auto& [op, t] : g_d3dTally) {
         std::string name = shortName(op);

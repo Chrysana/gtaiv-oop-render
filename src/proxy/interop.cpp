@@ -171,7 +171,10 @@ bool query(IUnknown* parent, IUnknown* real, REFIID riid, void** out, void* call
     if (riid != kIID_Interop && riid != kIID_Interop1) return false;
     *out = nullptr;
     const std::string who = moduleOf(caller);
-    switch (mode()) {
+    // GameDxvk=0 (no real object): there's nothing to pass on or log, so pass
+    // and log mean the stub too.
+    const Mode m = !real && mode() != Mode::Refuse ? Mode::Stub : mode();
+    switch (m) {
     case Mode::Stub:
         *out = static_cast<IInterop1*>(new InteropProxy(parent, nullptr, nullptr));
         *result = S_OK;

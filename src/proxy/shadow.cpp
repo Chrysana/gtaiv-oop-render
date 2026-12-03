@@ -233,6 +233,9 @@ void Shadow::beginRecording()
     if (recording_) {
         if (doubles++ < 5)
             log("note: BeginStateBlock called while a state block is already being recorded (%u so far)", doubles);
+        // GameDxvk=0: no decoder here to see it fail, so the render host is
+        // told it's expected (under the loopback lock: the deferred call's).
+        if (!lb::g_gameDxvk) cap::noteDeferredFailure(lb::Op::IDirect3DDevice9_BeginStateBlock, D3DERR_INVALIDCALL);
         return;
     }
     recorded_ = ShadowState{};
@@ -421,7 +424,7 @@ void Shadow::resetToDefaults(bool atCreate, WrapperCore* backBuffer, WrapperCore
     }
     for (const auto& d : kDefaultRenderStates) renderStates[d.state] = {d.value, true};
     renderStates[D3DRS_ZENABLE] = {static_cast<DWORD>(depth ? D3DZB_TRUE : D3DZB_FALSE), true};
-    renderStates[D3DRS_POINTSIZE_MAX].known = false;
+    renderStates[D3DRS_POINTSIZE_MAX] = {pointSizeMax_, pointSizeMaxKnown_};
     for (int i = 0; i < kStages; ++i) {
         DwordSlot* s = stageStates[i];
         const DWORD stage = static_cast<DWORD>(i);
@@ -613,7 +616,9 @@ std::string lb::shadowStats(double frames)
 }
 
 // ---- the Get* methods (manual in the generator) ----------------------------------------
-// In pass-through mode they forward exactly as the generated code would.
+// In pass-through mode they forward exactly as the generated code would. With
+// no DXVK in the game (GameDxvk=0), what the shadow can't answer gets noReal's
+// answer (proxy.h): logged, so a gap in the shadow shows.
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetRenderState(D3DRENDERSTATETYPE s, DWORD* out)
 {
@@ -630,7 +635,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetRenderState(D3DRENDERSTATETYPE s, DWO
     snprintf(what, sizeof what, "state %d", s);
     return answerDword(kIdx_GetRenderState,
                        static_cast<unsigned>(s) < Shadow::kRenderStates ? &shadow_.renderStates[s] : nullptr, out,
-                       what, [&] { return real_->GetRenderState(s, out); });
+                       what, [&] { return real_ ? real_->GetRenderState(s, out) : noReal("IDirect3DDevice9::GetRenderState"); });
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD* out)
@@ -647,7 +652,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetSamplerState(DWORD sampler, D3DSAMPLE
     return answerDword(kIdx_GetSamplerState,
                        i >= 0 && static_cast<unsigned>(type) < Shadow::kSamplerTypes ? &shadow_.samplerStates[i][type]
                                                                                     : nullptr,
-                       out, what, [&] { return real_->GetSamplerState(sampler, type, out); });
+                       out, what, [&] { return real_ ? real_->GetSamplerState(sampler, type, out) : noReal("IDirect3DDevice9::GetSamplerState"); });
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, DWORD* out)
@@ -660,14 +665,14 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetTextureStageState(DWORD stage, D3DTEX
                        stage < Shadow::kStages && static_cast<unsigned>(type) < Shadow::kStageTypes
                            ? &shadow_.stageStates[stage][type]
                            : nullptr,
-                       out, what, [&] { return real_->GetTextureStageState(stage, type, out); });
+                       out, what, [&] { return real_ ? real_->GetTextureStageState(stage, type, out) : noReal("IDirect3DDevice9::GetTextureStageState"); });
 }
 
 HRESULT STDMETHODCALLTYPE Device9Proxy::GetFVF(DWORD* out)
 {
     countCall(kIdx_GetFVF);
     if (!lb::g_enabled) return real_->GetFVF(out);
-    const HRESULT hr = answerDword(kIdx_GetFVF, &shadow_.fvf, out, "FVF", [&] { return real_->GetFVF(out); });
+    const HRESULT hr = answerDword(kIdx_GetFVF, &shadow_.fvf, out, "FVF", [&] { return real_ ? real_->GetFVF(out) : noReal("IDirect3DDevice9::GetFVF"); });
     // Learned while a declaration is set: remember it on the declaration, so
     // setting it again makes the FVF known (setVertexDeclaration).
     lb::lock();
@@ -684,6 +689,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetTexture(DWORD stage, IDirect3DBaseTex
 {
     countCall(kIdx_GetTexture);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetTexture", out);
         const HRESULT hr = real_->GetTexture(stage, out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetTexture(handle_, stage, out, static_cast<uint32_t>(hr));
@@ -704,6 +710,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetRenderTarget(DWORD index, IDirect3DSu
 {
     countCall(kIdx_GetRenderTarget);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetRenderTarget", out);
         const HRESULT hr = real_->GetRenderTarget(index, out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetRenderTarget(handle_, index, out, static_cast<uint32_t>(hr));
@@ -720,6 +727,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetDepthStencilSurface(IDirect3DSurface9
 {
     countCall(kIdx_GetDepthStencilSurface);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetDepthStencilSurface", out);
         const HRESULT hr = real_->GetDepthStencilSurface(out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetDepthStencilSurface(handle_, out, static_cast<uint32_t>(hr));
@@ -734,6 +742,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetVertexDeclaration(IDirect3DVertexDecl
 {
     countCall(kIdx_GetVertexDeclaration);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetVertexDeclaration", out);
         const HRESULT hr = real_->GetVertexDeclaration(out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetVertexDeclaration(handle_, out, static_cast<uint32_t>(hr));
@@ -747,6 +756,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetVertexShader(IDirect3DVertexShader9**
 {
     countCall(kIdx_GetVertexShader);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetVertexShader", out);
         const HRESULT hr = real_->GetVertexShader(out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetVertexShader(handle_, out, static_cast<uint32_t>(hr));
@@ -760,6 +770,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetPixelShader(IDirect3DPixelShader9** o
 {
     countCall(kIdx_GetPixelShader);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetPixelShader", out);
         const HRESULT hr = real_->GetPixelShader(out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetPixelShader(handle_, out, static_cast<uint32_t>(hr));
@@ -773,6 +784,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetIndices(IDirect3DIndexBuffer9** out)
 {
     countCall(kIdx_GetIndices);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetIndices", out);
         const HRESULT hr = real_->GetIndices(out);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetIndices(handle_, out, static_cast<uint32_t>(hr));
@@ -787,6 +799,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetStreamSource(UINT stream, IDirect3DVe
 {
     countCall(kIdx_GetStreamSource);
     auto real = [&] {
+        if (!real_) return noReal("IDirect3DDevice9::GetStreamSource", out);
         const HRESULT hr = real_->GetStreamSource(stream, out, offset, stride);
         if (SUCCEEDED(hr)) wrapOut(out, this);
         if (cap::g_on) capture_GetStreamSource(handle_, stream, out, offset, stride, static_cast<uint32_t>(hr));
@@ -849,7 +862,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetViewport(D3DVIEWPORT9* out)
         {
             lb::SyncScope sync;
             countSync(kIdx_GetViewport);
-            hr = real_->GetViewport(out);
+            hr = real_ ? real_->GetViewport(out) : noReal("IDirect3DDevice9::GetViewport");
         }
         if (out && SUCCEEDED(hr)) {
             if (shadow_.viewportKnown) {
@@ -886,7 +899,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetScissorRect(RECT* out)
         {
             lb::SyncScope sync;
             countSync(kIdx_GetScissorRect);
-            hr = real_->GetScissorRect(out);
+            hr = real_ ? real_->GetScissorRect(out) : noReal("IDirect3DDevice9::GetScissorRect");
         }
         if (out && SUCCEEDED(hr)) {
             if (shadow_.scissorKnown) {

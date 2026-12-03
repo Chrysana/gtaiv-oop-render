@@ -323,10 +323,22 @@ def ptr_target(type_, stars):
     return m.group(1) if m else None
 
 
+def no_real(ret, name, iface, out_arg):
+    """GameDxvk=0 (step 4c part 4b): the statement that answers a call that
+    reached the real object and there is none (proxy.h, noReal)."""
+    what = f'"{iface}::{name}"'
+    if ret == "void":
+        return f"if (!real_) {{ proxy::noReal({what}); return; }} "
+    if out_arg and ret == "HRESULT":
+        return f"if (!real_) return proxy::noReal({what}, {out_arg}); "
+    return f"if (!real_) return proxy::noRealValue<{ret}>({what}); "
+
+
 def direct_call(ret, name, args, iface, post=""):
     """The statements that forward a call to the real object. post runs after
-    the call (and the wrapping of returned objects), with the result in r_."""
-    call_args, outs = [], []
+    the call (and the wrapping of returned objects), with the result in r_.
+    With no real object (GameDxvk=0) they return noReal's answer instead."""
+    call_args, outs, out_arg = [], [], None
     for type_, arg in args:
         if ptr_target(type_, 1) in UNWRAP_TYPES:
             call_args.append(f"proxy::unwrap({arg})")
@@ -335,16 +347,19 @@ def direct_call(ret, name, args, iface, post=""):
         target = ptr_target(type_, 2)
         if target in WRAP_OUT_TYPES:
             outs.append(f"proxy::wrapOut({arg}, proxyDevice());")
+            out_arg = out_arg or arg
         elif target == "IDirect3DDevice9":
             outs.append(f"proxy::outDevice({arg}, proxyDevice());")
+            out_arg = out_arg or arg
+    guard = no_real(ret, name, iface, out_arg)
     call = f"real_->{name}({', '.join(call_args)})"
     if not outs and not post:
-        return f"{'' if ret == 'void' else 'return '}{call};"
+        return f"{guard}{'' if ret == 'void' else 'return '}{call};"
     if outs and ret != "HRESULT":
         sys.exit(f"{iface}::{name} returns objects but not an HRESULT")
     if ret == "void":
-        return f"{call}; {post}"
-    out = f"const {ret} r_ = {call};"
+        return f"{guard}{call}; {post}"
+    out = f"{guard}const {ret} r_ = {call};"
     if outs:
         out += f" if (SUCCEEDED(r_)) {{ {' '.join(outs)} }}"
     return out + (f" {post}" if post else "") + " return r_;"
@@ -646,6 +661,11 @@ def generate(iface, methods, manual, wrapped, base_of, loopback, ops, decode, ti
                     "            AddRef();",
                     "            *ppvObj = this;",
                     "            return S_OK;",
+                    "        }",
+                    "        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)",
+                    "            *ppvObj = nullptr;",
+                    "            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);",
+                    "            return E_NOINTERFACE;",
                     "        }",
                     "        const HRESULT hr = real_->QueryInterface(riid, ppvObj);",
                     "        proxy::noteBypass(kInterfaceName, riid, hr);",

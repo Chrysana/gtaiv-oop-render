@@ -63,6 +63,7 @@ std::string stats(double frames);     // one line for the periodic report, empty
 //                         read before any write, or a touch after Unlock, is
 //                         logged with the code address (D3D9PROXY_STAGE_WATCH)
 
+bool locksStaged();  // StageLocks is on (read once; logged the first time)
 // face: a cube face (0 for the rest); level: 0 for a surface. True if answered here.
 bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags);
 bool unlockRect(WrapperCore& c, UINT face, UINT level);

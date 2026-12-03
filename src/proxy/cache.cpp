@@ -251,27 +251,27 @@ std::string cacheTotals()
 HRESULT STDMETHODCALLTYPE SurfaceProxy::GetDesc(D3DSURFACE_DESC* out)
 {
     countCall(kIdx_GetDesc);
-    return answerDesc<SurfaceProxy>(kIdx_GetDesc, core_, core_.desc.surface, out, [&] { return real_->GetDesc(out); });
+    return answerDesc<SurfaceProxy>(kIdx_GetDesc, core_, core_.desc.surface, out, [&] { return real_ ? real_->GetDesc(out) : noReal("IDirect3DSurface9::GetDesc"); });
 }
 
 HRESULT STDMETHODCALLTYPE VolumeProxy::GetDesc(D3DVOLUME_DESC* out)
 {
     countCall(kIdx_GetDesc);
-    return answerDesc<VolumeProxy>(kIdx_GetDesc, core_, core_.desc.volume, out, [&] { return real_->GetDesc(out); });
+    return answerDesc<VolumeProxy>(kIdx_GetDesc, core_, core_.desc.volume, out, [&] { return real_ ? real_->GetDesc(out) : noReal("IDirect3DVolume9::GetDesc"); });
 }
 
 HRESULT STDMETHODCALLTYPE VertexBufferProxy::GetDesc(D3DVERTEXBUFFER_DESC* out)
 {
     countCall(kIdx_GetDesc);
     return answerDesc<VertexBufferProxy>(kIdx_GetDesc, core_, core_.desc.vertexBuffer, out,
-                                         [&] { return real_->GetDesc(out); });
+                                         [&] { return real_ ? real_->GetDesc(out) : noReal("IDirect3DVertexBuffer9::GetDesc"); });
 }
 
 HRESULT STDMETHODCALLTYPE IndexBufferProxy::GetDesc(D3DINDEXBUFFER_DESC* out)
 {
     countCall(kIdx_GetDesc);
     return answerDesc<IndexBufferProxy>(kIdx_GetDesc, core_, core_.desc.indexBuffer, out,
-                                        [&] { return real_->GetDesc(out); });
+                                        [&] { return real_ ? real_->GetDesc(out) : noReal("IDirect3DIndexBuffer9::GetDesc"); });
 }
 
 // ---- GetLevelDesc ----------------------------------------------------------------------
@@ -314,21 +314,21 @@ HRESULT STDMETHODCALLTYPE TextureProxy::GetLevelDesc(UINT level, D3DSURFACE_DESC
 {
     countCall(kIdx_GetLevelDesc);
     return answerLevelDesc<TextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.surface, core_.levelSlots, level, out,
-                                         [&] { return real_->GetLevelDesc(level, out); });
+                                         [&] { return real_ ? real_->GetLevelDesc(level, out) : noReal("IDirect3DTexture9::GetLevelDesc"); });
 }
 
 HRESULT STDMETHODCALLTYPE CubeTextureProxy::GetLevelDesc(UINT level, D3DSURFACE_DESC* out)
 {
     countCall(kIdx_GetLevelDesc);
     return answerLevelDesc<CubeTextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.surface, core_.levelSlots / 6, level,
-                                             out, [&] { return real_->GetLevelDesc(level, out); });
+                                             out, [&] { return real_ ? real_->GetLevelDesc(level, out) : noReal("IDirect3DCubeTexture9::GetLevelDesc"); });
 }
 
 HRESULT STDMETHODCALLTYPE VolumeTextureProxy::GetLevelDesc(UINT level, D3DVOLUME_DESC* out)
 {
     countCall(kIdx_GetLevelDesc);
     return answerLevelDesc<VolumeTextureProxy>(kIdx_GetLevelDesc, core_, core_.desc.volume, core_.levelSlots, level,
-                                               out, [&] { return real_->GetLevelDesc(level, out); });
+                                               out, [&] { return real_ ? real_->GetLevelDesc(level, out) : noReal("IDirect3DVolumeTexture9::GetLevelDesc"); });
 }
 
 // ---- levels ---------------------------------------------------------------------------
@@ -337,6 +337,7 @@ HRESULT STDMETHODCALLTYPE TextureProxy::GetSurfaceLevel(UINT level, IDirect3DSur
 {
     countCall(kIdx_GetSurfaceLevel);
     return answerLevel<TextureProxy>(kIdx_GetSurfaceLevel, core_, 0, level, level, out, [&] {
+        if (!real_) return noReal("IDirect3DTexture9::GetSurfaceLevel", out);
         const HRESULT hr = real_->GetSurfaceLevel(level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetSurfaceLevel(proxyHandle(), level, out, static_cast<uint32_t>(hr));
@@ -351,6 +352,7 @@ HRESULT STDMETHODCALLTYPE CubeTextureProxy::GetCubeMapSurface(D3DCUBEMAP_FACES f
     const UINT levels = core_.levelSlots / 6;
     const UINT slot = static_cast<UINT>(face) < 6 && level < levels ? face * levels + level : ~0u;
     return answerLevel<CubeTextureProxy>(kIdx_GetCubeMapSurface, core_, face, level, slot, out, [&] {
+        if (!real_) return noReal("IDirect3DCubeTexture9::GetCubeMapSurface", out);
         const HRESULT hr = real_->GetCubeMapSurface(face, level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetCubeMapSurface(proxyHandle(), face, level, out, static_cast<uint32_t>(hr));
@@ -362,6 +364,7 @@ HRESULT STDMETHODCALLTYPE VolumeTextureProxy::GetVolumeLevel(UINT level, IDirect
 {
     countCall(kIdx_GetVolumeLevel);
     return answerLevel<VolumeTextureProxy>(kIdx_GetVolumeLevel, core_, 0, level, level, out, [&] {
+        if (!real_) return noReal("IDirect3DVolumeTexture9::GetVolumeLevel", out);
         const HRESULT hr = real_->GetVolumeLevel(level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetVolumeLevel(proxyHandle(), level, out, static_cast<uint32_t>(hr));
@@ -380,6 +383,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetSwapChain(UINT index, IDirect3DSwapCh
         [&](bool) { return index == 0 ? &cachedSwapChain() : nullptr; },
         [](const WrapperCore& got) { return got.implicit; },
         [&] {
+            if (!real_) return noReal("IDirect3DDevice9::GetSwapChain", out);
             const HRESULT hr = real_->GetSwapChain(index, out);
             if (SUCCEEDED(hr)) wrapOut(out, this);
             if (cap::g_on) capture_GetSwapChain(handle(), index, out, static_cast<uint32_t>(hr));
@@ -403,6 +407,7 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetBackBuffer(UINT chain, UINT index, D3
     }
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetBackBuffer);
+    if (!real_) return noReal("IDirect3DDevice9::GetBackBuffer", out);
     const HRESULT hr = real_->GetBackBuffer(chain, index, type, out);
     if (SUCCEEDED(hr)) wrapOut(out, this);
     if (cap::g_on && sync.active())
@@ -414,6 +419,7 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::GetBackBuffer(UINT index, D3DBACKBUFFE
 {
     countCall(kIdx_GetBackBuffer);
     return answerBackBuffer<SwapChainProxy>(kIdx_GetBackBuffer, core_, index, type, out, [&] {
+        if (!real_) return noReal("IDirect3DSwapChain9::GetBackBuffer", out);
         const HRESULT hr = real_->GetBackBuffer(index, type, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetBackBuffer(proxyHandle(), index, type, out, static_cast<uint32_t>(hr));
@@ -425,14 +431,14 @@ HRESULT STDMETHODCALLTYPE VertexShaderProxy::GetFunction(void* data, UINT* size)
 {
     countCall(kIdx_GetFunction);
     return answerFunction<VertexShaderProxy>(kIdx_GetFunction, core_, data, size,
-                                             [&] { return real_->GetFunction(data, size); });
+                                             [&] { return real_ ? real_->GetFunction(data, size) : noReal("IDirect3DVertexShader9::GetFunction"); });
 }
 
 HRESULT STDMETHODCALLTYPE PixelShaderProxy::GetFunction(void* data, UINT* size)
 {
     countCall(kIdx_GetFunction);
     return answerFunction<PixelShaderProxy>(kIdx_GetFunction, core_, data, size,
-                                            [&] { return real_->GetFunction(data, size); });
+                                            [&] { return real_ ? real_->GetFunction(data, size) : noReal("IDirect3DPixelShader9::GetFunction"); });
 }
 
 }  // namespace proxy

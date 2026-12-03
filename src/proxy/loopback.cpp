@@ -5,10 +5,13 @@
 
 #include <vector>
 
+#include "host.h"
+
 namespace proxy::lb {
 
 bool g_enabled = false;
 bool g_verifyShadow = false;
+bool g_gameDxvk = true;
 bool g_skipDraws = false;
 bool g_drawsBack = false;
 
@@ -429,6 +432,31 @@ void execute(Op op, Reader& r)
     if (FAILED(hr)) failed(op, hr);
 }
 
+// GameDxvk=0 (part 4b): only when everything the game needs is answered
+// without its DXVK.
+void decideGameDxvk(const std::wstring& ini)
+{
+    wchar_t v[8] = L"";
+    if (!GetEnvironmentVariableW(L"D3D9PROXY_GAME_DXVK", v, _countof(v)))
+        GetPrivateProfileStringW(L"Proxy", L"GameDxvk", L"1", v, _countof(v), ini.c_str());
+    if (_wtoi(v) != 0) return;
+    const char* needs = !g_enabled                     ? "Mode=loopback"
+                        : !host::presenting()          ? "Host=present (the host shows the frames)"
+                        : host::gameDraws()            ? "GameDraws=0 (the host draws)"
+                        : !host::answersConfigured()   ? "HostAnswers=1 (the game takes the host's answers)"
+                        : g_verifyShadow               ? "ShadowVerify=0 (verify mode checks against the game's DXVK)"
+                        : !creates::deferring()        ? "DeferCreates=1 (creates on the game side)"
+                        : !staging::locksStaged()      ? "StageLocks=1 (locks on the game side)"
+                                                       : nullptr;
+    if (needs) {
+        log("GameDxvk=0 needs %s: the game's DXVK is loaded", needs);
+        return;
+    }
+    g_gameDxvk = false;
+    log("GameDxvk=0: the game's DXVK isn't loaded; the render host answers and draws everything, and the command "
+        "buffer is only sent to it");
+}
+
 }  // namespace
 
 void init()
@@ -451,6 +479,7 @@ void init()
             if (g_enabled) cap::configure();
             log("mode: %s%s", g_enabled ? "loopback (calls go through the command buffer)" : "pass-through",
                 g_verifyShadow ? ", shadow state in verify mode" : "");
+            decideGameDxvk(ini);
             return TRUE;
         },
         nullptr, nullptr);
@@ -526,6 +555,11 @@ void flushLocked()
     const LONG64 t0 = qpc();
     ++g_total.flushes;
     cap::appendCommands(g_buf.data(), g_used);  // in stream order: sync records come after a flush
+    if (!g_gameDxvk) {  // nothing here to run it (part 4b)
+        g_used = 0;
+        g_total.flushTicks += static_cast<unsigned long long>(qpc() - t0);
+        return;
+    }
     const uint8_t* p = g_buf.data();
     const uint8_t* end = p + g_used;
     while (end - p >= 12) {

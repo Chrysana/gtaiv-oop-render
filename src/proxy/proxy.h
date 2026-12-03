@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <typeinfo>
 
 #include "capture.h"
@@ -45,6 +46,35 @@ void noteFirstUse(const char* iface, const char* method);
 void noteBypass(const char* iface, REFIID riid, HRESULT hr);
 std::string narrow(const std::wstring& w);
 std::wstring moduleDir();  // folder of this DLL, with a trailing backslash
+
+// Step 4c part 4b (GameDxvk=0, loopback.h): a call that needs a real object
+// and has none. Counted per `what` ("IDirect3DTexture9::GetLOD"), the first
+// of each logged ("no DXVK: ..."); returns D3DERR_INVALIDCALL, DXVK's answer
+// for the calls that get here (a level out of range, a null pointer, an
+// index the device doesn't have). An out pointer is cleared first.
+HRESULT noReal(const char* what);
+template <class T>
+HRESULT noReal(const char* what, T** out)
+{
+    if (out) *out = nullptr;
+    return noReal(what);
+}
+// The same for a method that returns something else: zero of its type.
+template <class T>
+T noRealValue(const char* what)
+{
+    if constexpr (std::is_same_v<T, HRESULT>) {
+        return noReal(what);
+    } else {
+        noReal(what);
+        if constexpr (!std::is_void_v<T>) return T{};
+    }
+}
+// "calls without a real object (no DXVK): ...", for the end of the session; empty if none.
+std::string noRealTotals();
+// GameDxvk=0: a Present with no render host to take it (it's gone, or never
+// started): D3DERR_DEVICELOST, logged once. The game can't show anything.
+HRESULT presentWithoutHost();
 HMODULE self();
 
 class Direct3D9Proxy;
@@ -231,6 +261,8 @@ WrapperCore* liveImplicitSwapChain(Device9Proxy* device);
 bool bindDeferred(WrapperCore* c, void* real);
 
 namespace creates {
+// DeferCreates is on (read once; logged the first time).
+bool deferring();
 // Each true if answered on the game side (*pp is the new wrapper; the create
 // is queued for whoever runs the stream), false to take the sync path.
 bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
@@ -286,12 +318,18 @@ std::string wrapperStats();
 
 class Direct3D9Proxy final : public IDirect3D9 {
 public:
+    // real is null with GameDxvk=0: every answer is the render host's.
     explicit Direct3D9Proxy(IDirect3D9* real) : real_(real) {}
 
 #include "generated/IDirect3D9.inc"
 
 private:
+    // GameDxvk=0: the render host makes the device (proxy.cpp).
+    HRESULT createWithoutDxvk(UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags, D3DPRESENT_PARAMETERS* pp,
+                              IDirect3DDevice9** out);
+
     IDirect3D9* real_;
+    LONG refs_ = 1;  // with no real object: the count, on the game side
 };
 
 class Device9Proxy final : public IDirect3DDevice9 {
@@ -350,8 +388,10 @@ private:
     void report(double seconds);
 
     void findAutoDepthStencil();
+    // GameDxvk=0: Reset and Present without a real device (proxy.cpp).
+    HRESULT resetWithoutDxvk(D3DPRESENT_PARAMETERS* pp);
 
-    IDirect3DDevice9* real_;
+    IDirect3DDevice9* real_;  // null with GameDxvk=0
     D3DDEVICE_CREATION_PARAMETERS created_{};
     const void* autoDepth_ = nullptr;
     WrapperCore* swapChain_ = nullptr;

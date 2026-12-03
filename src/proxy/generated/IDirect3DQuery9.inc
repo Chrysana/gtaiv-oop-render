@@ -43,6 +43,11 @@ public:
             *ppvObj = this;
             return S_OK;
         }
+        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)
+            *ppvObj = nullptr;
+            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);
+            return E_NOINTERFACE;
+        }
         const HRESULT hr = real_->QueryInterface(riid, ppvObj);
         proxy::noteBypass(kInterfaceName, riid, hr);
         return hr;
@@ -52,11 +57,11 @@ public:
     ULONG STDMETHODCALLTYPE Release() override
     { countCall(2); return proxy::releaseWrapper(&core_, real_); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(3); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(3); if (!real_) return proxy::noReal("IDirect3DQuery9::GetDevice", ppDevice); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     D3DQUERYTYPE STDMETHODCALLTYPE GetType() override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); return real_->GetType(); }
+    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (!real_) return proxy::noRealValue<D3DQUERYTYPE>("IDirect3DQuery9::GetType"); return real_->GetType(); }
     DWORD STDMETHODCALLTYPE GetDataSize() override
-    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); return real_->GetDataSize(); }
+    { countCall(5); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(5); if (!real_) return proxy::noRealValue<DWORD>("IDirect3DQuery9::GetDataSize"); return real_->GetDataSize(); }
     HRESULT STDMETHODCALLTYPE Issue(DWORD dwIssueFlags) override  // deferred in loopback mode
     {
         countCall(6);
@@ -69,8 +74,8 @@ public:
             }
             proxy::lb::SyncScope sync_; countSync(6);
             if (proxy::cap::g_on) proxy::cap::noteMissed("IDirect3DQuery9::Issue with an object that has no handle");
-            return real_->Issue(dwIssueFlags);
+            if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DQuery9::Issue"); return real_->Issue(dwIssueFlags);
         }
-        return real_->Issue(dwIssueFlags);
+        if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DQuery9::Issue"); return real_->Issue(dwIssueFlags);
     }
     HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD dwSize, DWORD dwGetDataFlags) override;  // manual

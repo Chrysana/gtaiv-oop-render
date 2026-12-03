@@ -777,14 +777,38 @@ the main menu renders.
               answered no.
             - `GetPresentParameters` comes from what the game passed,
               filled in.
-          - **4b, without it**: `GameDxvk=0`, the loopback decoder off,
-            then measure the address space (milestone 4's last step).
-            Still to do on the game side: `CreateDevice` and `Reset`
-            themselves, with the present parameters filled in as DXVK
-            does; `IDirect3D9`'s count; `D3DRS_POINTSIZE_MAX`, which comes
-            from the caps; query `GetType` and `GetDataSize`; volume
-            levels; and the sync calls generated for objects that would
-            have no real object behind them.
+          - **4b, without it** (built 2026-12-02, bench-tested; run 23
+            next): `GameDxvk=0` (`gta-mode.ps1 -NoGameDxvk`). The proxy
+            loads no DXVK; its other exports are stubs with DXVK's
+            signatures. The command buffer goes to the host at every
+            flush and nothing decodes it in the game. Only with
+            `Host=present`, `GameDraws=0`, the host's answers, deferred
+            creates and staged locks, without `ShadowVerify`; otherwise
+            the reason is logged and DXVK is loaded.
+            - `CreateDevice` and `Reset` run DXVK's checks on the game
+              side (`CreateDeviceEx`, `ValidatePresentationParameters`),
+              fill the present parameters in as DXVK does
+              (`NormalizePresentParameters`), and take the host's answer.
+              `D3DRS_POINTSIZE_MAX` comes from the host's caps.
+            - `IDirect3D9` and the device count their references on the
+              game side. `Present` tells the game `D3D_OK` while the host
+              takes the stream, `D3DERR_DEVICELOST` once it's gone.
+              `GetContainer` comes from the wrappers. The interop query
+              gets the stub (`Interop=stub`, run 6).
+            - Every call that would still reach a real object (the
+              generated sync calls, cache and shadow misses) gets
+              `noReal`: `D3DERR_INVALIDCALL`, a null out pointer, or 0,
+              which is DXVK's answer for the cases that get there (a
+              level or swap chain that doesn't exist, a null size).
+              Each is logged once by name and counted at the end. The
+              getters GTA IV never calls (`GetType`, `GetDataSize`,
+              `GetStreamSourceFreq`, read-only locks, volume textures)
+              have no game-side answer yet.
+            - Bench (`test-proxy.ps1`'s `host-nodxvk`): proxytest runs
+              with no DXVK in its process. The only calls without a real
+              object are the three DXVK fails too, and the host has 0
+              errors.
+            - Then measure the address space (milestone 4's last step).
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and

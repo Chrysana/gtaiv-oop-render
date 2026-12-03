@@ -47,6 +47,11 @@ public:
             *ppvObj = this;
             return S_OK;
         }
+        if (!real_) {  // GameDxvk=0: no other interface (DXVK's answer for these)
+            *ppvObj = nullptr;
+            proxy::noteBypass(kInterfaceName, riid, E_NOINTERFACE);
+            return E_NOINTERFACE;
+        }
         const HRESULT hr = real_->QueryInterface(riid, ppvObj);
         proxy::noteBypass(kInterfaceName, riid, hr);
         return hr;
@@ -86,7 +91,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE GetFrontBufferData(IDirect3DSurface9* pDestSurface) override
-    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DSwapChain9::GetFrontBufferData); this read gets an undrawn picture"); } const HRESULT r_ = real_->GetFrontBufferData(proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), pDestSurface, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(4); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(4); if (sync_.active()) { if (proxy::lb::g_skipDraws) proxy::lb::stopSkippingDraws("the game reads the front buffer back (IDirect3DSwapChain9::GetFrontBufferData); this read gets an undrawn picture"); } if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSwapChain9::GetFrontBufferData"); const HRESULT r_ = real_->GetFrontBufferData(proxy::unwrap(pDestSurface)); if (proxy::cap::g_on && sync_.active()) capture_GetFrontBufferData(proxyHandle(), pDestSurface, static_cast<uint32_t>(r_)); return r_; }
     static void capture_GetBackBuffer(uint32_t h_, UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer, uint32_t r_)
     {
         if (h_ == proxy::lb::kNoHandle) {
@@ -102,9 +107,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9** ppBackBuffer) override;  // manual
     HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS* pRasterStatus) override
-    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); return real_->GetRasterStatus(pRasterStatus); }
+    { countCall(6); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(6); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSwapChain9::GetRasterStatus"); return real_->GetRasterStatus(pRasterStatus); }
     HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* pMode) override
-    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); return real_->GetDisplayMode(pMode); }
+    { countCall(7); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(7); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3DSwapChain9::GetDisplayMode"); return real_->GetDisplayMode(pMode); }
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** ppDevice) override
-    { countCall(8); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
+    { countCall(8); if (proxy::lb::g_enabled && !proxy::lb::g_verifyShadow) return proxy::gameSideDevice(ppDevice, proxyDevice()); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(8); if (!real_) return proxy::noReal("IDirect3DSwapChain9::GetDevice", ppDevice); const HRESULT r_ = real_->GetDevice(ppDevice); if (SUCCEEDED(r_)) { proxy::outDevice(ppDevice, proxyDevice()); } return r_; }
     HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPresentationParameters) override;  // manual

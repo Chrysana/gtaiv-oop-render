@@ -93,6 +93,12 @@ int wmain(int argc, wchar_t** argv)
     // No-draw (Host=present, GameDraws=0): the proxy's own DXVK doesn't draw, so
     // reading pixels back would find nothing; only the render host draws.
     const bool noDraw = loopback && proxySetting(argv[1], L"D3D9PROXY_GAME_DRAWS", L"GameDraws") == L"0";
+    // No DXVK in this process (GameDxvk=0, step 4c part 4b; with no-draw only):
+    // the proxy and the render host answer everything. Calls GTA IV never
+    // makes, which would need DXVK to answer (read-only locks, volume locks,
+    // GetType, GetDataSize, GetStreamSourceFreq), are left out.
+    const bool noDxvk = noDraw && proxySetting(argv[1], L"D3D9PROXY_GAME_DXVK", L"GameDxvk") == L"0";
+    if (noDxvk) std::printf("note  no DXVK: skipping read-only locks and the getters GTA IV never calls\n");
     // D3D9PROXY_TEST_FULLSCREEN=<Hz>: ask for fullscreen at that rate, as the
     // game without FusionFix does. Only with Host=present, where the proxy
     // keeps the real device windowed: never a real mode change on the bench.
@@ -127,7 +133,7 @@ int wmain(int argc, wchar_t** argv)
     {
         char interopMode[16] = "";
         GetEnvironmentVariableA("D3D9PROXY_INTEROP", interopMode, sizeof interopMode);
-        const bool stub = _stricmp(interopMode, "stub") == 0;
+        const bool stub = _stricmp(interopMode, "stub") == 0 || noDxvk;  // no DXVK: the stub, whatever the mode
         struct __declspec(novtable) IInterop : IUnknown {
             virtual void STDMETHODCALLTYPE GetInstanceHandle(void** instance) = 0;
             virtual void STDMETHODCALLTYPE GetPhysicalDeviceHandle(UINT adapter, void** physicalDevice) = 0;
@@ -383,8 +389,8 @@ int wmain(int argc, wchar_t** argv)
                 sb->Release();
             }
             UINT div = 0;
-            dev->GetStreamSourceFreq(i, &div);
-            if (div != 1) ok = false;
+            if (!noDxvk) dev->GetStreamSourceFreq(i, &div);
+            if (div != 1 && !noDxvk) ok = false;
         }
         IDirect3DIndexBuffer9* ib0 = nullptr;
         dev->GetIndices(&ib0);
@@ -462,7 +468,7 @@ int wmain(int argc, wchar_t** argv)
         q = nullptr;
         // (Occlusion: the x64 replay through Windows' D3D9 may not have timestamps.)
         const HRESULT hq = dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, &q);
-        CHECK(hq == D3D_OK && q && q->GetType() == D3DQUERYTYPE_OCCLUSION && q->GetDataSize() == sizeof(DWORD),
+        CHECK(hq == D3D_OK && q && (noDxvk || (q->GetType() == D3DQUERYTYPE_OCCLUSION && q->GetDataSize() == sizeof(DWORD))),
               "CreateQuery(occlusion): its type and data size");
         release(q);
         IDirect3DStateBlock9* sb = reinterpret_cast<IDirect3DStateBlock9*>(1);
@@ -579,9 +585,11 @@ int wmain(int argc, wchar_t** argv)
         tex->UnlockRect(0);
     }
     CHECK(SUCCEEDED(hr), "Texture::LockRect/UnlockRect");
-    hr = lvl1->LockRect(&lr, nullptr, D3DLOCK_READONLY);
-    if (SUCCEEDED(hr)) lvl1->UnlockRect();
-    CHECK(SUCCEEDED(hr), "Surface::LockRect (mip 1)");
+    if (!noDxvk) {
+        hr = lvl1->LockRect(&lr, nullptr, D3DLOCK_READONLY);
+        if (SUCCEEDED(hr)) lvl1->UnlockRect();
+        CHECK(SUCCEEDED(hr), "Surface::LockRect (mip 1)");
+    }
     {
         // Texture locks staged on the game side (milestone 4): a rect written
         // in part (one row of it left alone), a lock that writes nothing,
@@ -610,7 +618,8 @@ int wmain(int argc, wchar_t** argv)
             s1->UnlockRect();
         }
         bool ok = SUCCEEDED(hr) && SUCCEEDED(h2) && SUCCEEDED(h3) && SUCCEEDED(h4);
-        if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, D3DLOCK_READONLY))) {
+        if (noDxvk) {  // nothing to read back from: the locks themselves are checked
+        } else if (SUCCEEDED(tex->LockRect(0, &lr, nullptr, D3DLOCK_READONLY))) {
             const auto px = [&](int x, int y) { return static_cast<const uint8_t*>(lr.pBits)[y * lr.Pitch + x * 4]; };
             ok = ok && px(8, 8) == 0x40 && px(23, 15) == 0x40 && px(8, 11) == 0x80 && px(23, 11) == 0x80 &&
                  px(0, 0) == 0x80 && px(63, 63) == 0x80 && px(32, 32) == 0x50 && px(39, 39) == 0x50 &&
@@ -619,7 +628,8 @@ int wmain(int argc, wchar_t** argv)
         } else {
             ok = false;
         }
-        if (s1 && SUCCEEDED(s1->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+        if (noDxvk) {
+        } else if (s1 && SUCCEEDED(s1->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
             ok = ok && static_cast<const uint8_t*>(lr.pBits)[31 * lr.Pitch + 31 * 4] == 0x22;
             s1->UnlockRect();
         } else {
@@ -632,9 +642,11 @@ int wmain(int argc, wchar_t** argv)
         if (cubeOk && SUCCEEDED(cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, nullptr, 0))) {
             for (int y = 0; y < 4; ++y) std::memset(static_cast<char*>(lr.pBits) + y * lr.Pitch, 0x5A, 4 * 8);
             cube->UnlockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0);
-            cubeOk = SUCCEEDED(cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, nullptr, D3DLOCK_READONLY)) &&
-                     static_cast<const uint8_t*>(lr.pBits)[3 * lr.Pitch + 31] == 0x5A;
-            if (cubeOk) cube->UnlockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0);
+            if (!noDxvk) {
+                cubeOk = SUCCEEDED(cube->LockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, nullptr, D3DLOCK_READONLY)) &&
+                         static_cast<const uint8_t*>(lr.pBits)[3 * lr.Pitch + 31] == 0x5A;
+                if (cubeOk) cube->UnlockRect(D3DCUBEMAP_FACE_NEGATIVE_Y, 0);
+            }
         } else {
             cubeOk = false;
         }
@@ -693,24 +705,26 @@ int wmain(int argc, wchar_t** argv)
     release(bound);
     dev->SetTexture(1, nullptr);
     IDirect3DVolumeTexture9* vol = nullptr;
-    dev->CreateVolumeTexture(16, 16, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol, nullptr);
     IDirect3DVolume9* slice = nullptr;
-    if (vol) vol->GetVolumeLevel(0, &slice);
-    IDirect3DVolumeTexture9* volContainer = nullptr;
-    if (slice) slice->GetContainer(IID_IDirect3DVolumeTexture9, reinterpret_cast<void**>(&volContainer));
-    CHECK(vol && slice && volContainer == vol, "volume texture: volume's container is the volume-texture wrapper");
-    release(volContainer);
-    IDirect3DVolume9* slice2 = nullptr;
-    if (vol) vol->GetVolumeLevel(0, &slice2);
-    D3DVOLUME_DESC vd{};
-    if (slice2) slice2->GetDesc(&vd);
-    CHECK(slice2 == slice && vd.Width == 16 && vd.Height == 16 && vd.Depth == 4,
-          "GetVolumeLevel twice returns the same wrapper; Volume::GetDesc is 16x16x4");
-    release(slice2);
-    D3DLOCKED_BOX lb{};
-    hr = slice ? slice->LockBox(&lb, nullptr, 0) : E_FAIL;
-    if (SUCCEEDED(hr)) slice->UnlockBox();
-    CHECK(SUCCEEDED(hr), "Volume::LockBox");
+    if (!noDxvk) {  // volume textures aren't made on the game side, nor their locks staged (GTA IV has none)
+        dev->CreateVolumeTexture(16, 16, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &vol, nullptr);
+        if (vol) vol->GetVolumeLevel(0, &slice);
+        IDirect3DVolumeTexture9* volContainer = nullptr;
+        if (slice) slice->GetContainer(IID_IDirect3DVolumeTexture9, reinterpret_cast<void**>(&volContainer));
+        CHECK(vol && slice && volContainer == vol, "volume texture: volume's container is the volume-texture wrapper");
+        release(volContainer);
+        IDirect3DVolume9* slice2 = nullptr;
+        if (vol) vol->GetVolumeLevel(0, &slice2);
+        D3DVOLUME_DESC vd{};
+        if (slice2) slice2->GetDesc(&vd);
+        CHECK(slice2 == slice && vd.Width == 16 && vd.Height == 16 && vd.Depth == 4,
+              "GetVolumeLevel twice returns the same wrapper; Volume::GetDesc is 16x16x4");
+        release(slice2);
+        D3DLOCKED_BOX lb{};
+        hr = slice ? slice->LockBox(&lb, nullptr, 0) : E_FAIL;
+        if (SUCCEEDED(hr)) slice->UnlockBox();
+        CHECK(SUCCEEDED(hr), "Volume::LockBox");
+    }
 
     // --- buffers, declarations, draws
     IDirect3DVertexBuffer9* vb = nullptr;
@@ -762,7 +776,8 @@ int wmain(int argc, wchar_t** argv)
         } else {
             ok = false;
         }
-        if (ok && SUCCEEDED(mvb->Lock(0, 0, &p, D3DLOCK_READONLY))) {
+        if (noDxvk) {
+        } else if (ok && SUCCEEDED(mvb->Lock(0, 0, &p, D3DLOCK_READONLY))) {
             const auto* b = static_cast<const uint8_t*>(p);
             ok = b[0] == 0x11 && b[1023] == 0x11 && b[1024] == 0x77 && b[1279] == 0x77 && b[1280] == 0x11 &&
                  b[2047] == 0x11 && b[3071] == 0x11 && b[3072] == 0x33 && b[4095] == 0x33;
@@ -804,7 +819,8 @@ int wmain(int argc, wchar_t** argv)
         } else {
             ok = false;
         }
-        if (ok && SUCCEEDED(table->LockRect(0, &tr, nullptr, D3DLOCK_READONLY))) {
+        // (No DXVK: an ordinary lock reads the proxy's copy the same way.)
+        if (ok && SUCCEEDED(table->LockRect(0, &tr, nullptr, noDxvk ? 0 : D3DLOCK_READONLY))) {
             ok = *at(2, 2) == 99.0f && *at(3, 2) == 35 * 1.5f && *at(5, 7) == 117 * 1.5f;
             table->UnlockRect(0);
         } else {
@@ -1262,7 +1278,7 @@ int wmain(int argc, wchar_t** argv)
         CHECK(objBlock && t3 == cube && fvfNow == kFvf, "a recorded block binds its texture and FVF again");
         release(t3);
         IDirect3DVertexDeclaration9* declNow = nullptr;  // the FVF replaced it (verify mode compares)
-        dev->GetVertexDeclaration(&declNow);
+        if (!noDxvk) dev->GetVertexDeclaration(&declNow);  // DXVK's own declaration for the FVF
         release(declNow);
         dev->SetTexture(3, nullptr);
         release(objBlock);
@@ -1288,23 +1304,27 @@ int wmain(int argc, wchar_t** argv)
         release(all);
 
         // A texture only a state block holds: the game's last Release frees
-        // its wrapper, and Apply binds the real texture again.
-        IDirect3DTexture9* held = nullptr;
-        dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &held, nullptr);
-        dev->BeginStateBlock();
-        dev->SetTexture(5, held);
-        IDirect3DStateBlock9* holder = nullptr;
-        dev->EndStateBlock(&holder);
-        const ULONG heldLeft = held ? held->Release() : 1;
-        held = nullptr;
-        if (holder) holder->Apply();
-        IDirect3DBaseTexture9* t5 = nullptr;
-        dev->GetTexture(5, &t5);
-        CHECK(heldLeft == 0 && t5 && t5->GetType() == D3DRTYPE_TEXTURE,
-              "a texture only a state block holds comes back after Apply");
-        dev->SetTexture(5, nullptr);
-        release(t5);
-        release(holder);
+        // its wrapper, and Apply binds the real texture again. (Not without
+        // DXVK: the game side would have to keep the wrapper for the block;
+        // GTA IV never asks for a texture back like this.)
+        if (!noDxvk) {
+            IDirect3DTexture9* held = nullptr;
+            dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &held, nullptr);
+            dev->BeginStateBlock();
+            dev->SetTexture(5, held);
+            IDirect3DStateBlock9* holder = nullptr;
+            dev->EndStateBlock(&holder);
+            const ULONG heldLeft = held ? held->Release() : 1;
+            held = nullptr;
+            if (holder) holder->Apply();
+            IDirect3DBaseTexture9* t5 = nullptr;
+            dev->GetTexture(5, &t5);
+            CHECK(heldLeft == 0 && t5 && t5->GetType() == D3DRTYPE_TEXTURE,
+                  "a texture only a state block holds comes back after Apply");
+            dev->SetTexture(5, nullptr);
+            release(t5);
+            release(holder);
+        }
         release(block);
     }
 
@@ -1429,7 +1449,7 @@ int wmain(int argc, wchar_t** argv)
 
     // --- no-draw: a read-back turns the proxy's own drawing back on (it logs
     // that), and the read still works.
-    if (noDraw) {
+    if (noDraw && !noDxvk) {
         IDirect3DSurface9 *bb = nullptr, *sys = nullptr;
         D3DSURFACE_DESC d{};
         if (SUCCEEDED(sc1->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb) bb->GetDesc(&d);

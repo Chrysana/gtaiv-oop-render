@@ -56,7 +56,7 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override;  // manual
     ULONG STDMETHODCALLTYPE Release() override;  // manual
     HRESULT STDMETHODCALLTYPE RegisterSoftwareDevice(void* pInitializeFunction) override
-    { countCall(3); return real_->RegisterSoftwareDevice(pInitializeFunction); }
+    { countCall(3); if (!real_) return proxy::noRealValue<HRESULT>("IDirect3D9::RegisterSoftwareDevice"); return real_->RegisterSoftwareDevice(pInitializeFunction); }
     UINT STDMETHODCALLTYPE GetAdapterCount() override;  // manual
     HRESULT STDMETHODCALLTYPE GetAdapterIdentifier(UINT Adapter, DWORD Flags, D3DADAPTER_IDENTIFIER9* pIdentifier) override;  // manual
     UINT STDMETHODCALLTYPE GetAdapterModeCount(UINT Adapter, D3DFORMAT Format) override;  // manual
