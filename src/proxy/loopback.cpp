@@ -241,6 +241,82 @@ void execute(Op op, Reader& r)
         hr = dev->CreateVertexDeclaration(elements, &d);
         return created(op, out, hr, d);
     }
+    // Part 4a (deferred_creates.cpp): queries, state blocks, and the objects the
+    // device already has (texture levels, the swap chain, its back buffers, the
+    // automatic depth stencil), bound to wrappers the game side made.
+    case Op::Cap_IDirect3DDevice9_CreateQuery:
+    case Op::Cap_IDirect3DDevice9_CreateStateBlock: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto type = r.get<DWORD>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        void* o = nullptr;
+        hr = op == Op::Cap_IDirect3DDevice9_CreateQuery
+                 ? dev->CreateQuery(static_cast<D3DQUERYTYPE>(type), reinterpret_cast<IDirect3DQuery9**>(&o))
+                 : dev->CreateStateBlock(static_cast<D3DSTATEBLOCKTYPE>(type), reinterpret_cast<IDirect3DStateBlock9**>(&o));
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DDevice9_EndStateBlock: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DStateBlock9* o = nullptr;
+        hr = dev->EndStateBlock(&o);
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DDevice9_GetSwapChain: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        const auto index = r.get<UINT>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DSwapChain9* o = nullptr;
+        hr = dev->GetSwapChain(index, &o);
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DDevice9_GetDepthStencilSurface: {
+        auto* dev = r.object<IDirect3DDevice9>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!dev || r.bad()) return staleHandle(op);
+        IDirect3DSurface9* o = nullptr;
+        hr = dev->GetDepthStencilSurface(&o);
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DSwapChain9_GetBackBuffer: {
+        auto* chain = r.object<IDirect3DSwapChain9>();
+        const auto index = r.get<UINT>();
+        const auto type = r.get<D3DBACKBUFFER_TYPE>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!chain || r.bad()) return staleHandle(op);
+        IDirect3DSurface9* o = nullptr;
+        hr = chain->GetBackBuffer(index, type, &o);
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DTexture9_GetSurfaceLevel: {
+        auto* t = r.object<IDirect3DTexture9>();
+        const auto level = r.get<UINT>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!t || r.bad()) return staleHandle(op);
+        IDirect3DSurface9* o = nullptr;
+        hr = t->GetSurfaceLevel(level, &o);
+        return created(op, out, hr, o);
+    }
+    case Op::Cap_IDirect3DCubeTexture9_GetCubeMapSurface: {
+        auto* t = r.object<IDirect3DCubeTexture9>();
+        const auto face = r.get<D3DCUBEMAP_FACES>();
+        const auto level = r.get<UINT>();
+        r.get<uint32_t>();
+        const auto out = r.get<uint32_t>();
+        if (!t || r.bad()) return staleHandle(op);
+        IDirect3DSurface9* o = nullptr;
+        hr = t->GetCubeMapSurface(face, level, &o);
+        return created(op, out, hr, o);
+    }
     // Hand-written commands (wrappers.cpp encodes them).
     case Op::Ref_AddRef:
     case Op::Ref_Release: {

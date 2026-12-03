@@ -292,6 +292,170 @@ void Shadow::invalidate()
     static_cast<ShadowState&>(*this) = ShadowState{};
 }
 
+namespace {
+
+constexpr DWORD kZero = 0x00000000, kOne = 0x3F800000;  // 0.0f and 1.0f as DWORDs
+
+// DXVK's D3D9DeviceEx::ResetState, render states (ZENABLE apart: it depends
+// on the automatic depth stencil, and POINTSIZE_MAX on the GPU).
+const struct {
+    D3DRENDERSTATETYPE state;
+    DWORD value;
+} kDefaultRenderStates[] = {
+    {D3DRS_SEPARATEALPHABLENDENABLE, FALSE},
+    {D3DRS_ALPHABLENDENABLE, FALSE},
+    {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+    {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD},
+    {D3DRS_DESTBLEND, D3DBLEND_ZERO},
+    {D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO},
+    {D3DRS_COLORWRITEENABLE, 0xF},
+    {D3DRS_COLORWRITEENABLE1, 0xF},
+    {D3DRS_COLORWRITEENABLE2, 0xF},
+    {D3DRS_COLORWRITEENABLE3, 0xF},
+    {D3DRS_SRCBLEND, D3DBLEND_ONE},
+    {D3DRS_SRCBLENDALPHA, D3DBLEND_ONE},
+    {D3DRS_BLENDFACTOR, 0xFFFFFFFF},
+    {D3DRS_ZFUNC, D3DCMP_LESSEQUAL},
+    {D3DRS_TWOSIDEDSTENCILMODE, FALSE},
+    {D3DRS_ZWRITEENABLE, TRUE},
+    {D3DRS_STENCILENABLE, FALSE},
+    {D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP},
+    {D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP},
+    {D3DRS_STENCILPASS, D3DSTENCILOP_KEEP},
+    {D3DRS_STENCILFUNC, D3DCMP_ALWAYS},
+    {D3DRS_CCW_STENCILFAIL, D3DSTENCILOP_KEEP},
+    {D3DRS_CCW_STENCILZFAIL, D3DSTENCILOP_KEEP},
+    {D3DRS_CCW_STENCILPASS, D3DSTENCILOP_KEEP},
+    {D3DRS_CCW_STENCILFUNC, D3DCMP_ALWAYS},
+    {D3DRS_STENCILMASK, 0xFFFFFFFF},
+    {D3DRS_STENCILWRITEMASK, 0xFFFFFFFF},
+    {D3DRS_STENCILREF, 0},
+    {D3DRS_FILLMODE, D3DFILL_SOLID},
+    {D3DRS_CULLMODE, D3DCULL_CCW},
+    {D3DRS_DEPTHBIAS, kZero},
+    {D3DRS_SLOPESCALEDEPTHBIAS, kZero},
+    {D3DRS_SCISSORTESTENABLE, FALSE},
+    {D3DRS_ALPHATESTENABLE, FALSE},
+    {D3DRS_ALPHAFUNC, D3DCMP_ALWAYS},
+    {D3DRS_ALPHAREF, 0},
+    {D3DRS_MULTISAMPLEMASK, 0xFFFFFFFF},
+    {D3DRS_TEXTUREFACTOR, 0xFFFFFFFF},
+    {D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1},
+    {D3DRS_SPECULARMATERIALSOURCE, D3DMCS_COLOR2},
+    {D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL},
+    {D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL},
+    {D3DRS_LIGHTING, TRUE},
+    {D3DRS_COLORVERTEX, TRUE},
+    {D3DRS_LOCALVIEWER, TRUE},
+    {D3DRS_RANGEFOGENABLE, FALSE},
+    {D3DRS_NORMALIZENORMALS, FALSE},
+    {D3DRS_SPECULARENABLE, FALSE},
+    {D3DRS_AMBIENT, 0},
+    {D3DRS_FOGENABLE, FALSE},
+    {D3DRS_FOGCOLOR, 0},
+    {D3DRS_FOGTABLEMODE, D3DFOG_NONE},
+    {D3DRS_FOGSTART, kZero},
+    {D3DRS_FOGEND, kOne},
+    {D3DRS_FOGDENSITY, kOne},
+    {D3DRS_FOGVERTEXMODE, D3DFOG_NONE},
+    {D3DRS_CLIPPLANEENABLE, 0},
+    {D3DRS_POINTSPRITEENABLE, FALSE},
+    {D3DRS_POINTSCALEENABLE, FALSE},
+    {D3DRS_POINTSCALE_A, kOne},
+    {D3DRS_POINTSCALE_B, kZero},
+    {D3DRS_POINTSCALE_C, kZero},
+    {D3DRS_POINTSIZE, kOne},
+    {D3DRS_POINTSIZE_MIN, kOne},
+    {D3DRS_SRGBWRITEENABLE, 0},
+    {D3DRS_SHADEMODE, D3DSHADE_GOURAUD},
+    {D3DRS_VERTEXBLEND, D3DVBF_DISABLE},
+    {D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE},
+    {D3DRS_TWEENFACTOR, kZero},
+    {D3DRS_LASTPIXEL, TRUE},
+    {D3DRS_DITHERENABLE, FALSE},
+    {D3DRS_WRAP0, 0},
+    {D3DRS_WRAP1, 0},
+    {D3DRS_WRAP2, 0},
+    {D3DRS_WRAP3, 0},
+    {D3DRS_WRAP4, 0},
+    {D3DRS_WRAP5, 0},
+    {D3DRS_WRAP6, 0},
+    {D3DRS_WRAP7, 0},
+    {D3DRS_CLIPPING, TRUE},
+    {D3DRS_MULTISAMPLEANTIALIAS, TRUE},
+    {D3DRS_PATCHEDGESTYLE, D3DPATCHEDGE_DISCRETE},
+    {D3DRS_DEBUGMONITORTOKEN, D3DDMT_ENABLE},
+    {D3DRS_POSITIONDEGREE, D3DDEGREE_CUBIC},
+    {D3DRS_NORMALDEGREE, D3DDEGREE_LINEAR},
+    {D3DRS_ANTIALIASEDLINEENABLE, FALSE},
+    {D3DRS_MINTESSELLATIONLEVEL, kOne},
+    {D3DRS_MAXTESSELLATIONLEVEL, kOne},
+    {D3DRS_ADAPTIVETESS_X, kZero},
+    {D3DRS_ADAPTIVETESS_Y, kZero},
+    {D3DRS_ADAPTIVETESS_Z, kOne},
+    {D3DRS_ADAPTIVETESS_W, kZero},
+    {D3DRS_ENABLEADAPTIVETESSELLATION, FALSE},
+    {D3DRS_WRAP8, 0},
+    {D3DRS_WRAP9, 0},
+    {D3DRS_WRAP10, 0},
+    {D3DRS_WRAP11, 0},
+    {D3DRS_WRAP12, 0},
+    {D3DRS_WRAP13, 0},
+    {D3DRS_WRAP14, 0},
+    {D3DRS_WRAP15, 0},
+};
+
+}  // namespace
+
+void Shadow::resetToDefaults(bool atCreate, WrapperCore* backBuffer, WrapperCore* depth)
+{
+    if (atCreate) {
+        // A new device: whatever DXVK doesn't set below starts at 0, and
+        // nothing is bound.
+        static_cast<ShadowState&>(*this) = ShadowState{};
+        for (auto& s : renderStates) s = {0, true};
+        for (auto& row : stageStates)
+            for (auto& s : row) s = {0, true};
+        fvf = {0, true};  // no declaration set: GetFVF is 0
+        decl = vertexShader = pixelShader = {nullptr, true};
+    }
+    for (const auto& d : kDefaultRenderStates) renderStates[d.state] = {d.value, true};
+    renderStates[D3DRS_ZENABLE] = {static_cast<DWORD>(depth ? D3DZB_TRUE : D3DZB_FALSE), true};
+    renderStates[D3DRS_POINTSIZE_MAX].known = false;
+    for (int i = 0; i < kStages; ++i) {
+        DwordSlot* s = stageStates[i];
+        const DWORD stage = static_cast<DWORD>(i);
+        s[D3DTSS_COLOROP] = {static_cast<DWORD>(i == 0 ? D3DTOP_MODULATE : D3DTOP_DISABLE), true};
+        s[D3DTSS_COLORARG1] = {D3DTA_TEXTURE, true};
+        s[D3DTSS_COLORARG2] = {D3DTA_CURRENT, true};
+        s[D3DTSS_ALPHAOP] = {static_cast<DWORD>(i == 0 ? D3DTOP_SELECTARG1 : D3DTOP_DISABLE), true};
+        s[D3DTSS_ALPHAARG1] = {D3DTA_TEXTURE, true};
+        s[D3DTSS_ALPHAARG2] = {D3DTA_CURRENT, true};
+        s[D3DTSS_BUMPENVMAT00] = s[D3DTSS_BUMPENVMAT01] = s[D3DTSS_BUMPENVMAT10] = s[D3DTSS_BUMPENVMAT11] = {kZero, true};
+        s[D3DTSS_TEXCOORDINDEX] = {stage, true};
+        s[D3DTSS_BUMPENVLSCALE] = s[D3DTSS_BUMPENVLOFFSET] = {kZero, true};
+        s[D3DTSS_TEXTURETRANSFORMFLAGS] = {D3DTTFF_DISABLE, true};
+        s[D3DTSS_COLORARG0] = s[D3DTSS_ALPHAARG0] = s[D3DTSS_RESULTARG] = {D3DTA_CURRENT, true};
+        s[D3DTSS_CONSTANT] = {0, true};
+    }
+    for (auto& s : samplerStates) {
+        s[D3DSAMP_ADDRESSU] = s[D3DSAMP_ADDRESSV] = s[D3DSAMP_ADDRESSW] = {D3DTADDRESS_WRAP, true};
+        s[D3DSAMP_BORDERCOLOR] = {0, true};
+        s[D3DSAMP_MAGFILTER] = s[D3DSAMP_MINFILTER] = {D3DTEXF_POINT, true};
+        s[D3DSAMP_MIPFILTER] = {D3DTEXF_NONE, true};
+        s[D3DSAMP_MIPMAPLODBIAS] = {kZero, true};
+        s[D3DSAMP_MAXMIPLEVEL] = {0, true};
+        s[D3DSAMP_MAXANISOTROPY] = {1, true};
+        s[D3DSAMP_SRGBTEXTURE] = s[D3DSAMP_ELEMENTINDEX] = s[D3DSAMP_DMAPOFFSET] = {0, true};
+    }
+    for (auto& t : textures) t = {nullptr, true};
+    for (auto& s : streams) s = {{nullptr, true}, 0, 0};
+    indices = {nullptr, true};
+    for (auto& t : targets) t = {nullptr, true};
+    depthStencil = {depth, true};
+    setRenderTarget(0, backBuffer ? static_cast<IDirect3DSurface9*>(objectOf(backBuffer)) : nullptr);
+}
+
 void Shadow::clearExceptTargets()
 {
     // State blocks don't hold render targets or the depth stencil.
@@ -455,6 +619,13 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetRenderState(D3DRENDERSTATETYPE s, DWO
 {
     countCall(kIdx_GetRenderState);
     if (!lb::g_enabled) return real_->GetRenderState(s, out);
+    // Part 4a, DXVK's rule: a state out of range fails, and one DXVK doesn't
+    // keep (0, or past D3DRS_BLENDOPALPHA) reads 0 whatever was set.
+    if (out && (static_cast<DWORD>(s) > 255 || (s < D3DRS_ZENABLE && s != 0))) return D3DERR_INVALIDCALL;
+    if (out && (s < D3DRS_ZENABLE || s > D3DRS_BLENDOPALPHA)) {
+        *out = 0;
+        return D3D_OK;
+    }
     char what[48];
     snprintf(what, sizeof what, "state %d", s);
     return answerDword(kIdx_GetRenderState,
@@ -467,6 +638,10 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetSamplerState(DWORD sampler, D3DSAMPLE
     countCall(kIdx_GetSamplerState);
     if (!lb::g_enabled) return real_->GetSamplerState(sampler, type, out);
     const int i = Shadow::samplerSlot(sampler);
+    if (i < 0 && out) {  // part 4a, DXVK's rule: no such sampler reads 0
+        *out = 0;
+        return D3D_OK;
+    }
     char what[48];
     snprintf(what, sizeof what, "sampler %lu type %d", sampler, type);
     return answerDword(kIdx_GetSamplerState,
@@ -516,6 +691,10 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::GetTexture(DWORD stage, IDirect3DBaseTex
     };
     if (!lb::g_enabled) return real();
     const int i = Shadow::samplerSlot(stage);
+    if (i < 0 && out) {  // part 4a, DXVK's rule: no such sampler has no texture
+        *out = nullptr;
+        return D3D_OK;
+    }
     char what[32];
     snprintf(what, sizeof what, "stage %lu", stage);
     return answerObject(kIdx_GetTexture, i >= 0 ? &shadow_.textures[i] : nullptr, out, D3D_OK, what, real);

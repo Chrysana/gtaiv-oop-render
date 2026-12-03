@@ -127,12 +127,20 @@ public:
     // ---- state blocks ----
     void beginRecording();  // logs a BeginStateBlock made while already recording
     void endRecording() { recording_ = false; }  // the recorded state waits for recordedStateBlock
+    bool recording() const { return recording_; }
     void recordedStateBlock(IDirect3DStateBlock9* block);                        // EndStateBlock returned it
     void createdStateBlock(D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9* block);  // CreateStateBlock returned it
     void applyStateBlock(const WrapperCore* block);
     void captureStateBlock(const WrapperCore* block);
 
     void invalidate();                  // Reset: every slot (the state blocks stay)
+    // Part 4a: the device's state after CreateDevice (atCreate: every slot is
+    // known from here) or a Reset (only the slots DXVK's ResetState and
+    // ResetSwapChain set; the shaders, the declaration and the FVF stay), as
+    // DXVK sets it. backBuffer becomes render target 0 (which sets the
+    // viewport and scissor rect to its size), depth the depth stencil (null
+    // without an automatic one). D3DRS_POINTSIZE_MAX depends on the GPU: unknown.
+    void resetToDefaults(bool atCreate, WrapperCore* backBuffer, WrapperCore* depth);
     void forget(const WrapperCore* c);  // a wrapper is being destroyed
 
     size_t stateBlocks() const { return blocks_.size(); }

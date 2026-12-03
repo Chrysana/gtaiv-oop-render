@@ -960,7 +960,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9** ppSB) override
-    { countCall(59); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(59); const HRESULT r_ = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().createdStateBlock(Type, *ppSB); } if (proxy::cap::g_on && sync_.active()) capture_CreateStateBlock(proxyHandle(), Type, ppSB, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(59); { HRESULT q_; if (proxy::creates::stateBlock(*this, Type, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(59); const HRESULT r_ = real_->CreateStateBlock(Type, ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().createdStateBlock(Type, *ppSB); } if (proxy::cap::g_on && sync_.active()) capture_CreateStateBlock(proxyHandle(), Type, ppSB, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE BeginStateBlock() override  // deferred in loopback mode
     {
         countCall(60);
@@ -989,7 +989,7 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** ppSB) override
-    { countCall(61); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(61); if (sync_.active()) { proxyDevice()->shadow().endRecording(); } const HRESULT r_ = real_->EndStateBlock(ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().recordedStateBlock(*ppSB); } if (proxy::cap::g_on && sync_.active()) capture_EndStateBlock(proxyHandle(), ppSB, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(61); { HRESULT q_; if (proxy::creates::endStateBlock(*this, ppSB, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(61); if (sync_.active()) { proxyDevice()->shadow().endRecording(); } const HRESULT r_ = real_->EndStateBlock(ppSB); if (SUCCEEDED(r_)) { proxy::wrapOut(ppSB, proxyDevice()); } if (sync_.active()) { if (SUCCEEDED(r_) && ppSB) proxyDevice()->shadow().recordedStateBlock(*ppSB); } if (proxy::cap::g_on && sync_.active()) capture_EndStateBlock(proxyHandle(), ppSB, static_cast<uint32_t>(r_)); return r_; }
     HRESULT STDMETHODCALLTYPE SetClipStatus(CONST D3DCLIPSTATUS9* pClipStatus) override  // deferred in loopback mode
     {
         countCall(62);
@@ -1626,4 +1626,4 @@ public:
         e_.reply(static_cast<HRESULT>(r_));
     }
     HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery) override
-    { countCall(118); proxy::lb::SyncScope sync_; if (sync_.active()) countSync(118); const HRESULT r_ = real_->CreateQuery(Type, ppQuery); if (SUCCEEDED(r_)) { proxy::wrapOut(ppQuery, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateQuery(proxyHandle(), Type, ppQuery, static_cast<uint32_t>(r_)); return r_; }
+    { countCall(118); { HRESULT q_; if (proxy::creates::query(*this, Type, ppQuery, &q_)) return q_; } proxy::lb::SyncScope sync_; if (sync_.active()) countSync(118); const HRESULT r_ = real_->CreateQuery(Type, ppQuery); if (SUCCEEDED(r_)) { proxy::wrapOut(ppQuery, proxyDevice()); } if (proxy::cap::g_on && sync_.active()) capture_CreateQuery(proxyHandle(), Type, ppQuery, static_cast<uint32_t>(r_)); return r_; }

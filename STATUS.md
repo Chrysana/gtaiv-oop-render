@@ -7,51 +7,68 @@ Last updated: 2026-12-02. For the plan and the detailed findings, see
 ## Resume here (2026-12-02)
 
 **Where it stopped:** step 4c (the game's DXVK not loaded at all), parts
-1–3 of 4 **tested in game** (runs 19, 20, 20b and 21). Part 4 is next.
+1–3 **tested in game** (runs 19, 20, 20b and 21). Part 4 is split in two:
+**4a is built and bench tested; run 22 tests it in game** (see "Run 22"
+below). 4b comes after.
 
-**Part 3, the host's answers (`HostAnswers`, on by default with
-`Host=present`; `HostAnswers=0` or `gta-mode.ps1 -NoHostAnswers` turns it
-off):**
-- IDirect3D9's 12 queries (`adapter.cpp`), the device's queries including
-  `TestCooperativeLevel` (`device_queries.cpp`) and `Reset` wait for the
-  host's reply, and the game gets the host's answer. The game's DXVK is
-  still asked, only to check against (the reply check, as before).
-- `Present` tells the game `D3D_OK`. The host's reply is checked and still
-  paces the game, and `Present` no longer counts as a sync call (it isn't
-  a round trip).
-- Query `GetData` doesn't ask the game's DXVK at all: whether a query is
-  done is only timing, so there's nothing to compare. The host's answer is
-  the only one, and the reply line counts these as "with nothing of the
-  game's to check".
-- If the host has no answer (it's gone, or it couldn't run the call), the
-  game falls back to its own DXVK's answer, counted as "no answer from the
-  host". `host::HostAnswer` (host.h) wraps the want-record-take sequence.
-- `GetFVF` with a declaration set is answered from the FVF worked out at
-  the deferred create, with DXVK's rule (`declarationFvf`,
-  `deferred_creates.cpp`: each element maps to FVF bits, any element
-  without one makes it 0). It isn't learned from DXVK any more. proxytest
-  checks three declarations against DXVK in pass-through and verify mode.
-- Until the host's first reply, a host answer may wait up to 30 s (the host
-  starts DXVK at the first `Direct3DCreate9`). The game now waits for that
-  at startup instead of carrying on in parallel. Bench: 121 host answers,
-  0.26 s waited in all, including the host's start.
-- **Run 21:** the only sync call left a frame is `GetData` (1 a frame,
-  waited 0.02–0.55 ms a frame in play); 0 mismatches; every Reset got
-  `0x00000000` from the host. See "Run 21" below.
+**Part 4a: nothing GTA IV calls needs the game's DXVK.** The DXVK is
+still loaded, but only so that verify mode can check every answer
+against it. Each of the sync calls run 21 still listed is now answered
+on the game side:
+- **Queries and state blocks** are created on the game side, like
+  textures (`creates::query`, `stateBlock`, `endStateBlock` in
+  `deferred_creates.cpp`). The calls that fail get DXVK's answers: the
+  `CreateQuery` support check and the types DXVK lacks, `CreateStateBlock`
+  while recording or of an unknown type, and `EndStateBlock` with nothing
+  recorded. Verify mode leaves the failing ones to DXVK, so they're
+  checked.
+- **Texture levels** (`GetSurfaceLevel`, `GetCubeMapSurface`) are made the
+  first time the game asks for one (`creates::level`, from `cache.cpp`):
+  the description is the top level's halved, and the level shares its
+  texture's count.
+- **The device's implicit objects** are made at `CreateDevice` and after
+  each successful `Reset` (`creates::implicitObjects`): the swap chain
+  (kept across a Reset if the game holds it), its back buffers and the
+  automatic depth stencil. Each has the getter's record that binds the
+  same handle on the decoder's and the host's side.
+- **The shadow starts from DXVK's defaults** (`Shadow::resetToDefaults`,
+  from DXVK's `ResetState`) at both points, so the first `Get` of each
+  state needs no call. Render target 0 is back buffer 0 and sets the
+  viewport and scissor. A Reset keeps the shaders, declaration and FVF.
+  `GetRenderState`, `GetSamplerState` and `GetTexture` follow DXVK's rules
+  for states and samplers out of range. `D3DRS_POINTSIZE_MAX` (from the
+  caps) is still learned.
+- **The device's count** is kept on the game side, by DXVK's rule: an
+  object counts once while the game holds it (0→1 adds a reference, 1→0
+  takes it away), and a texture's levels count with their texture.
+  `Release` asks DXVK only when the count reaches 0.
+- `QueryInterface(IDirect3DDevice9Ex)` is answered no.
+  `GetPresentParameters` on the implicit swap chain comes from what
+  `CreateDevice` or `Reset` was given, filled in.
+- **A new end-of-session line**, logged when the game releases IDirect3D9:
+  `sync calls since the start (each a call to the game's DXVK, or the
+  host's answer): ...`, every method that still made one, with counts.
+- **Bench:** all 11 modes pass. proxytest now reads every getter after
+  `CreateDevice` and after its `Reset`: render states 0–260, stage states,
+  samplers, textures, render targets, depth, viewport, scissor, streams
+  and indices. It also checks the device's count as objects come and go,
+  and the query and state-block calls that fail. Verify compares each
+  answer with DXVK: 0 mismatches. In loopback mode the sync calls left
+  are `Present` (proxytest has no host), `GetData`, the `Reset` itself and
+  a few one-offs that 4b will handle.
 
-**Next: part 4**: no DXVK loaded in the game and the loopback decoder off.
-That needs:
-- the swap chain and back-buffer wrappers made at `CreateDevice` and
-  `Reset` (with deferred records so the host binds the same handles);
-- `CreateDevice`'s and `Reset`'s filled-in present parameters worked out
-  on the game side;
-- every remaining sync path going to the host. Run 21's normal session
-  listed them: `CreateQuery` (the game makes 512 queries at startup and
-  again after each Reset), `CreateStateBlock`, `EndStateBlock`,
-  `GetSwapChain`, `GetBackBuffer`, `GetSurfaceLevel`, `QueryInterface`,
-  `Release`, and the shadow's first `Get` calls (`GetRenderTarget`,
-  `GetTexture`, `GetSamplerState`, `GetRenderState`), all at startup or
-  around a Reset, none a frame in play.
+**Next: 4b**: `GameDxvk=0` and the loopback decoder off. Still to do on
+the game side:
+- `CreateDevice` and `Reset` themselves, with the present parameters
+  filled in as DXVK does (`NormalizePresentParameters`: the window's size
+  when windowed, at least 1 back buffer, `D3DFMT_UNKNOWN` →
+  `X8R8G8B8`);
+- IDirect3D9's own `AddRef`/`Release`;
+- `D3DRS_POINTSIZE_MAX` from the caps;
+- query `GetType`/`GetDataSize`, volume levels, `GetSwapChain` with a bad
+  index;
+- guards for the generated sync calls when there's no real object;
+- the interop stub for SISCO (`Interop=stub`, run 6) as the default.
 
 Then measuring the address space.
 
@@ -100,11 +117,12 @@ writes and touches after Unlock, with the code address), `-NoDeferCreates`.
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
 | 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
-| 4c, step 4 (no DXVK in the game, then measuring) | Not started: next (see "Resume here") |
+| 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Built** (2026-12-02, bench: all modes pass, verify 0 mismatches): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against. To run in game: run 22 |
+| 4c, step 4b (no DXVK in the game, then measuring) | Not started: after run 22 (see "Resume here") |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
--NoGameDraws` (run 21's normal session). Run `.\tools\gta-mode.ps1 -Normal` before
+-NoGameDraws` (run 21's normal session, the build before 4a). Run `.\tools\gta-mode.ps1 -Normal` before
 normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -681,16 +699,46 @@ game's own `Reset` at startup.
 - The sync calls left outside play (startup and Resets) are part 4's list:
   see "Resume here".
 
+## Run 22 (nothing needs the game's DXVK, 4c part 4a): to do
+
+Two sessions, as run 21 (`gta-mode.ps1` installs the new build):
+1. **Verify:** `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
+   -NoGameDraws -Verify`. Load a save, drive for a couple of minutes,
+   change the resolution in the graphics menu and back (two Resets), then
+   quit from the menu. Look for:
+   - no `mismatch:` lines. Verify compares the defaults the shadow starts
+     from after `CreateDevice` and each Reset, the device's count, and the
+     swap chain, back buffers, depth stencil and texture levels with DXVK's;
+   - `deferred creates:` lines with queries, state blocks and surfaces,
+     and 0 descriptions differed;
+   - host 0 errors, no stale handles.
+2. **Normal:** the same without `-Verify`, ~3 minutes, with one
+   resolution change, quitting from the menu. Look for:
+   - the `sync calls since the start` line at the end. It should list
+     `GetData`, the Resets and a handful of startup calls. Whatever else
+     it lists is 4b's work;
+   - the shadow's "state unknown" list empty in play;
+   - `CreateQuery` gone (512 at startup and after each Reset in run 21);
+   - fps 58.5–60 in play, host 0 errors.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
-2. Step 4c part 4 (ROADMAP, step 4c; details in "Resume here" at the
-   top). Parts 1–3 are tested in game (runs 19, 20, 20b and 21).
+2. Step 4c part 4b (ROADMAP, step 4c; details in "Resume here" at the
+   top). Parts 1–3 are tested in game (runs 19, 20, 20b and 21); 4a is
+   built (run 22 to test it).
 3. Then milestone 4's last step: measure the address space freed
    (`AddrSpaceMon.exe` in `-Normal` against the no-DXVK mode).
 
 ## Open questions and loose ends
+
+- Windows' own D3D9 and DXVK differ on `GetVertexDeclaration` while an
+  FVF is set: DXVK returns a declaration it made for the FVF, Windows'
+  D3D9 none. It only matters to the x64 replay through Windows' D3D9
+  (proxytest reads the declaration at creation only). The replayer's
+  "returned in the capture but not on replay" message now names the
+  record, which is how this was found.
 
 - The very first proxy launch crashed once (0xC0000005, before the proxy
   logged anything), and a retry worked. It came back on 2026-11-27 before

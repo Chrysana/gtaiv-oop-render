@@ -152,15 +152,18 @@ foreach ($mode in $Modes) {
         if (-not ($log | Select-String "lock staging: keeping copies of format 114 textures")) {
             "FAIL  lock staging kept no copy of proxytest's R32F table"; $failures++
         }
-        # Creates answered on the game side (step 4c): textures, buffers, shaders and declarations all
+        # Creates answered on the game side (step 4c): textures, buffers, shaders, declarations, queries,
+        # state blocks and surfaces (levels, the swap chain's back buffers, the auto depth stencil) all
         # deferred, and DXVK's descriptions the same as the ones the game was given.
-        $made = ($log | Select-String "deferred creates: .*\(textures (\d+), buffers (\d+), shaders (\d+), declarations (\d+) this interval\), \d+ in all; \d+ bound to the game's DXVK \(\d+ released before that\), (\d+) descriptions differed").Matches
-        foreach ($i in 1..4) {
-            if (-not ($made | Where-Object { [int]$_.Groups[$i].Value -gt 0 })) {
-                "FAIL  no deferred creates of kind $(@('', 'texture', 'buffer', 'shader', 'declaration')[$i])"; $failures++
+        $made = @(($log | Select-String "deferred creates: .*\(textures (\d+), buffers (\d+), shaders (\d+), declarations (\d+), queries (\d+), state blocks (\d+), surfaces (\d+) this interval\), \d+ in all; \d+ bound to the game's DXVK \(\d+ released before that\), (\d+) descriptions differed").Matches)
+        if (-not $made) { "FAIL  no deferred-create stats in the log"; $failures++ }
+        else {
+            $kinds = @('', 'texture', 'buffer', 'shader', 'declaration', 'query', 'state block', 'surface')
+            foreach ($i in 1..7) {
+                if (-not ($made | Where-Object { [int]$_.Groups[$i].Value -gt 0 })) { "FAIL  no deferred creates of kind $($kinds[$i])"; $failures++ }
             }
+            if ($made | Where-Object { [int]$_.Groups[8].Value -gt 0 }) { "FAIL  a deferred create's description differed from DXVK's"; $failures++ }
         }
-        if ($made | Where-Object { [int]$_.Groups[5].Value -gt 0 }) { "FAIL  a deferred create's description differed from DXVK's"; $failures++ }
     }
     if ($mode -eq "watch") {
         if (-not ($log | Select-String "lock staging: watch on")) { "FAIL  the watch didn't start"; $failures++ }

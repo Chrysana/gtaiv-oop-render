@@ -127,6 +127,9 @@ void copyFilledIn(const D3DPRESENT_PARAMETERS& from, D3DPRESENT_PARAMETERS* to)
     to->BackBufferCount = from.BackBufferCount;
 }
 
+// Every sync call since the start, by method (defined with the report below).
+std::string syncTotals();
+
 }  // namespace
 
 // ---- utilities --------------------------------------------------------------
@@ -244,6 +247,7 @@ ULONG STDMETHODCALLTYPE Direct3D9Proxy::Release()
         // The game never releases its device at exit, only this: the totals go here too.
         if (lb::g_enabled) log("  %s; %s", cacheTotals().c_str(), refcountTotals().c_str());
         if (const std::string d = host::direct3DStats(false); !d.empty()) log("  %s", d.c_str());
+        if (lb::g_enabled) log("  %s", syncTotals().c_str());
         delete this;
     }
     return n;
@@ -297,6 +301,11 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
         if (lb::g_enabled) {
             lb::lock();
             cap::startDevice(wrapped->handle(), adapter, type, flags, hidden ? &recorded : pp);
+            // Part 4a: the implicit objects' wrappers, and the shadow from the device's defaults.
+            D3DPRESENT_PARAMETERS seen = *pp;
+            if (hidden && !seen.hDeviceWindow) seen.hDeviceWindow = gameWindow;
+            wrapped->setPresentParams(seen);
+            creates::implicitObjects(*wrapped, seen, true);
             // No-draw (3b): only once the host is there to draw instead.
             if (hidden && !host::gameDraws() && host::streaming() && !lb::g_skipDraws &&
                 !lb::g_drawsBack) {
@@ -324,7 +333,11 @@ HRESULT STDMETHODCALLTYPE Direct3D9Proxy::CreateDevice(UINT adapter, D3DDEVTYPE 
 Device9Proxy::Device9Proxy(IDirect3DDevice9* real, Direct3D9Proxy* parent) : real_(real), parent_(parent)
 {
     parent_->AddRef();
-    if (lb::g_enabled) handle_ = lb::allocHandle(real);
+    if (lb::g_enabled) {
+        handle_ = lb::allocHandle(real);
+        real->AddRef();
+        refs_ = static_cast<LONG>(real->Release());  // 1: no object of the device has a count yet
+    }
     findAutoDepthStencil();
     const std::wstring ini = moduleDir() + L"D3D9Proxy.ini";
     reportSeconds_ = std::max(1u, GetPrivateProfileIntW(L"Proxy", L"ReportSeconds", 10, ini.c_str()));
@@ -423,6 +436,13 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::QueryInterface(REFIID riid, void** out)
         *out = this;
         return S_OK;
     }
+    // Part 4a: DXVK's answer for a device that isn't extended (Direct3DCreate9
+    // makes none), on the game side. GTA IV asks once.
+    if (lb::g_enabled && riid == IID_IDirect3DDevice9Ex && !lb::g_verifyShadow) {
+        *out = nullptr;
+        noteBypass("IDirect3DDevice9 (answered on the game side)", riid, E_NOINTERFACE);
+        return E_NOINTERFACE;
+    }
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_QueryInterface);
     const HRESULT hr = real_->QueryInterface(riid, out);
@@ -430,18 +450,46 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::QueryInterface(REFIID riid, void** out)
     return hr;
 }
 
+// Loopback mode (part 4a): counted on the game side, with DXVK's rule (see
+// childRefs); the real AddRef/Release are commands that check the count. The
+// last Release is a sync call, so the device only goes once DXVK agrees.
 ULONG STDMETHODCALLTYPE Device9Proxy::AddRef()
 {
     countCall(kIdx_AddRef);
-    return real_->AddRef();
+    if (!lb::g_enabled || handle_ == lb::kNoHandle) return real_->AddRef();
+    lb::lock();
+    const LONG n = InterlockedIncrement(&refs_);
+    {
+        lb::Encoder e(lb::Op::Ref_AddRef, handle_, 4);
+        e.put(static_cast<uint32_t>(n));
+    }
+    lb::unlock();
+    return static_cast<ULONG>(n);
 }
 
 ULONG STDMETHODCALLTYPE Device9Proxy::Release()
 {
     countCall(kIdx_Release);
+    if (lb::g_enabled && handle_ != lb::kNoHandle) {
+        lb::lock();
+        const LONG n = InterlockedDecrement(&refs_);
+        if (n > 0) {
+            {
+                lb::Encoder e(lb::Op::Ref_Release, handle_, 4);
+                e.put(static_cast<uint32_t>(n));
+            }
+            lb::unlock();
+            return static_cast<ULONG>(n);
+        }
+        lb::unlock();
+    }
     lb::SyncScope sync;  // run queued commands before the device can go away
     if (sync.active()) countSync(kIdx_Release);
     const ULONG n = real_->Release();
+    if (sync.active()) {
+        checkDeferredRef("Release", handle_, 0, n);
+        refs_ = static_cast<LONG>(n);  // DXVK's, if they differ
+    }
     if (n == 0) delete this;
     return n;
 }
@@ -495,8 +543,17 @@ HRESULT STDMETHODCALLTYPE Device9Proxy::Reset(D3DPRESENT_PARAMETERS* pp)
         if (answer.take(&result)) log("  the host's answer: 0x%08lX", result);
     }
     if (lb::g_enabled) {
-        shadow_.invalidate();  // Reset puts every state back to its default
         shadow_.endRecording();
+        // Part 4a: the new implicit objects' wrappers, and the shadow back to
+        // the device's defaults; without deferred creates, every state unknown.
+        bool known = false;
+        if (SUCCEEDED(result) && pp) {
+            D3DPRESENT_PARAMETERS seen = *pp;
+            if (hidden_ && !seen.hDeviceWindow) seen.hDeviceWindow = gameWindow_;
+            setPresentParams(seen);
+            known = creates::implicitObjects(*this, seen, false);
+        }
+        if (!known) shadow_.invalidate();
     }
     return result;
 }
@@ -557,6 +614,25 @@ std::vector<StatsSource>& statsSources()
         return v;
     }();
     return sources;
+}
+
+// Part 4a: what still went to the game's DXVK directly over the whole run
+// (startup and Resets included, which the per-frame lines miss): what part
+// 4b has to answer without it.
+std::string syncTotals()
+{
+    struct Row {
+        unsigned n;
+        std::string name;
+    };
+    std::vector<Row> rows;
+    for (const StatsSource& src : statsSources())
+        for (int i = 0; i < src.count; ++i)
+            if (src.syncs[i]) rows.push_back({src.syncs[i], std::string(src.iface) + "::" + src.names[i]});
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.n > b.n; });
+    std::string s = "sync calls since the start (each a call to the game's DXVK, or the host's answer):";
+    for (size_t i = 0; i < rows.size(); ++i) s += (i ? ", " : " ") + rows[i].name + " " + std::to_string(rows[i].n);
+    return rows.empty() ? s + " none" : s;
 }
 
 }  // namespace

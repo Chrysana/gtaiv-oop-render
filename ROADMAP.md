@@ -749,8 +749,39 @@ the main menu renders.
           out at the deferred create with DXVK's rule (each element maps to
           FVF bits; any element without one makes it 0), not learned from
           DXVK. That leaves `GetData` as the one round trip a frame.
-       4. The game's DXVK not loaded, the loopback decoder off: then measure
-          the address space (milestone 4's last step).
+       4. **The game's DXVK not loaded**, in two halves:
+          - **4a, nothing GTA IV calls needs it** (built 2026-12-02, bench
+            tested; run 22 tests it in game). The game's DXVK is still
+            loaded, but only so that verify mode can check every answer
+            against it. What run 21 still asked DXVK:
+            - Queries and state blocks are created on the game side, like
+              textures (`CreateQuery`, `CreateStateBlock`, `EndStateBlock`).
+              The calls that fail get DXVK's answers: the support check
+              and the query types DXVK lacks, a state block while one is
+              being recorded, `EndStateBlock` with nothing recorded.
+            - Texture levels (`GetSurfaceLevel`, `GetCubeMapSurface`) are
+              made the first time the game asks for one, sharing their
+              texture's count.
+            - The swap chain, back buffers and automatic depth stencil
+              are made at `CreateDevice` and after each `Reset`, each with
+              the record that binds the same handle for the host (step 2's
+              note).
+            - The shadow starts from DXVK's defaults (`ResetState`) at
+              both, so the first `Get` of each state needs no call.
+            - The device's count is kept on the game side, from DXVK's
+              rule: an object counts once when the game's hold on it goes
+              from 0 to 1. `QueryInterface(IDirect3DDevice9Ex)` is
+              answered no.
+            - `GetPresentParameters` comes from what the game passed,
+              filled in.
+          - **4b, without it**: `GameDxvk=0`, the loopback decoder off,
+            then measure the address space (milestone 4's last step).
+            Still to do on the game side: `CreateDevice` and `Reset`
+            themselves, with the present parameters filled in as DXVK
+            does; `IDirect3D9`'s count; `D3DRS_POINTSIZE_MAX`, which comes
+            from the caps; query `GetType` and `GetDataSize`; volume
+            levels; and the sync calls generated for objects that would
+            have no real object behind them.
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and

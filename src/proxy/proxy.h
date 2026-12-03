@@ -215,9 +215,15 @@ HRESULT gameSideDevice(IDirect3DDevice9** pp, Device9Proxy* device);
 void* wrapContainer(void* real, REFIID riid, Device9Proxy* device);
 
 // Deferred creates (deferred_creates.cpp, step 4c): a wrapper with no real
-// object yet, a handle and a count of 1 (null if the handle table is full).
-// It's in the identity map under its own address until bindDeferred.
-WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device);
+// object yet, a handle and a count of `refs` (null if the handle table is
+// full). It's in the identity map under its own address until bindDeferred.
+WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device, LONG refs = 1);
+// Part 4a: a texture level made on the game side joins its texture's family
+// (it shares the texture's count and goes with it).
+void linkChild(WrapperCore* parent, WrapperCore* child);
+// Step 4c part 4a: the device's implicit swap chain that the game still holds
+// across a Reset (its wrapper wasn't dropped), or null.
+WrapperCore* liveImplicitSwapChain(Device9Proxy* device);
 // The decoder made a deferred create's real object: binds it to the wrapper.
 // Returns false (and logs) if the description predicted from the create's
 // arguments differs from the real one, which then replaces it. Caller holds
@@ -238,6 +244,23 @@ bool indexBuffer(Device9Proxy& d, UINT length, DWORD usage, D3DFORMAT format, D3
 bool vertexShader(Device9Proxy& d, const DWORD* function, IDirect3DVertexShader9** pp);
 bool pixelShader(Device9Proxy& d, const DWORD* function, IDirect3DPixelShader9** pp);
 bool vertexDeclaration(Device9Proxy& d, const D3DVERTEXELEMENT9* elements, IDirect3DVertexDeclaration9** pp);
+// Step 4c part 4a. Each true with the game's result in *hr, false to take the
+// sync path. A query (or, with a null pp, the support check), a state block
+// (D3DSBT_*), and the state block recorded since BeginStateBlock.
+bool query(Device9Proxy& d, D3DQUERYTYPE type, IDirect3DQuery9** pp, HRESULT* hr);
+bool stateBlock(Device9Proxy& d, D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9** pp, HRESULT* hr);
+bool endStateBlock(Device9Proxy& d, IDirect3DStateBlock9** pp, HRESULT* hr);
+// A texture level's surface (cube textures: `face`), made on the game side the
+// first time the game asks for it and kept in the texture's levels at `slot`
+// (cache.cpp). False if it can't be (the texture has no handle or no description).
+bool level(Device9Proxy& d, WrapperCore& texture, UINT face, UINT level, UINT slot);
+// After CreateDevice and every successful Reset: the device's implicit
+// objects get their wrappers on the game side, with the records that bind
+// them for whoever runs the stream: the swap chain (or the one the game still
+// holds), its back buffers, and the automatic depth stencil. Then the shadow
+// state starts from the device's defaults. `pp` is filled in (sizes, format,
+// back buffer count). False if deferred creates are off.
+bool implicitObjects(Device9Proxy& d, const D3DPRESENT_PARAMETERS& pp, bool atCreate);
 // The decoder ran one (loopback lock held): binds the wrapper, or (null) the
 // game released it before the create ran.
 void bound(WrapperCore* c, void* real);
@@ -308,6 +331,16 @@ public:
     // wrapper, learned from the first GetSwapChain(0) (cache.cpp); cleared
     // by dropImplicitWrappers before a Reset.
     WrapperCore*& cachedSwapChain() { return swapChain_; }
+    // Loopback mode: the device's public reference count, counted on the game
+    // side (step 4c part 4a) by DXVK's rule (D3D9DeviceChild): the game's own
+    // AddRef/Release, plus one for every object of the device whose count is
+    // above 0. wrappers.cpp calls this when a count leaves or reaches 0.
+    void childRefs(LONG delta) { InterlockedAdd(&refs_, delta); }
+    // The present parameters as the game sees them, filled in (sizes, format,
+    // back buffer count): from CreateDevice and every successful Reset. For
+    // the implicit swap chain's GetPresentParameters.
+    const D3DPRESENT_PARAMETERS& presentParams() const { return filledPP_; }
+    void setPresentParams(const D3DPRESENT_PARAMETERS& p) { filledPP_ = p; }
 
 #include "generated/IDirect3DDevice9.inc"
 
@@ -323,6 +356,8 @@ private:
     const void* autoDepth_ = nullptr;
     WrapperCore* swapChain_ = nullptr;
     uint32_t handle_ = lb::kNoHandle;  // loopback mode
+    LONG refs_ = 0;                    // loopback mode: see childRefs
+    D3DPRESENT_PARAMETERS filledPP_{};
     Shadow shadow_;
     Direct3D9Proxy* parent_;  // holds a reference for the device's lifetime
 

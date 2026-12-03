@@ -20,6 +20,8 @@ using proxy::lb::kNull;
 using proxy::lb::Op;
 using proxy::lb::opName;
 
+Op g_op{};  // the record being executed (for the messages)
+
 // ---- state ------------------------------------------------------------------------------
 
 HWND g_window;
@@ -160,7 +162,7 @@ public:
         if (!o) {
             if (SUCCEEDED(hr)) {
                 ++g_err.bindMismatch;
-                report("binding: handle %u was returned in the capture but not on replay", h);
+                report("binding: handle %u was returned in the capture but not on replay (%s)", h, opName(g_op));
             }
             return;
         }
@@ -697,6 +699,7 @@ void beforePresent(Op op, uint32_t handle)
 
 void executeOp(Op op, uint32_t handle, Reader& r)
 {
+    g_op = op;
     HRESULT hr = D3D_OK;
     switch (op) {
 #include "generated/decode.inc"

@@ -65,6 +65,23 @@ void checkRefs(WrapperCore* root, const char* op, LONG mine, ULONG real)
     root->refs = static_cast<LONG>(real);
 }
 
+// The device's count follows its objects' (DXVK's D3D9DeviceChild, step 4c
+// part 4a): an object whose count leaves 0 adds a reference to its device,
+// and one whose count reaches 0 releases it. `after` is the family's new
+// count, `delta` how much it changed by.
+void deviceFollows(WrapperCore* root, LONG after, LONG delta)
+{
+    if (!lb::g_enabled || !root->device || delta == 0) return;
+    const LONG before = after - delta;
+    if (before <= 0 && after > 0)
+        root->device->childRefs(1);
+    else if (before > 0 && after <= 0)
+        root->device->childRefs(-1);
+}
+
+// Adds one to a family's count (the game got another reference).
+void addFamilyRef(WrapperCore* root) { deviceFollows(root, InterlockedIncrement(&root->refs), 1); }
+
 // The current public count of a real object (it holds at least one reference).
 ULONG probeRefs(IUnknown* real)
 {
@@ -184,7 +201,7 @@ I* getOrWrap(I* real, Device9Proxy* device)
     // in loopback mode that reference is counted on the game side here.
     AcquireSRWLockShared(&g_lock);
     WrapperCore* found = findLocked(real);
-    if (found && found->kind == W::kKind && lb::g_enabled) InterlockedIncrement(&rootOf(found)->refs);
+    if (found && found->kind == W::kKind && lb::g_enabled) addFamilyRef(rootOf(found));
     ReleaseSRWLockShared(&g_lock);
     if (found && found->kind == W::kKind) return static_cast<I*>(static_cast<W*>(objectOf(found)));
 
@@ -225,7 +242,7 @@ I* getOrWrap(I* real, Device9Proxy* device)
     AcquireSRWLockExclusive(&g_lock);
     found = findLocked(real);
     if (found && found->kind == W::kKind) {  // another thread won the race
-        if (lb::g_enabled) InterlockedIncrement(&rootOf(found)->refs);
+        if (lb::g_enabled) addFamilyRef(rootOf(found));
         ReleaseSRWLockExclusive(&g_lock);
         delete w;
         return static_cast<I*>(static_cast<W*>(objectOf(found)));
@@ -236,23 +253,26 @@ I* getOrWrap(I* real, Device9Proxy* device)
     g_map[real] = &w->core_;
     if (lb::g_enabled) w->core_.handle = lb::allocHandle(real);
     countCreated(W::kKind);
+    bool linked = false;
     if (container) {
         if (WrapperCore* parent = findLocked(container)) {
             w->core_.parent = parent;
             w->core_.nextSibling = parent->firstChild;
             parent->firstChild = &w->core_;
-            if (lb::g_enabled) InterlockedIncrement(&rootOf(parent)->refs);  // the shared count went up
+            if (lb::g_enabled) addFamilyRef(rootOf(parent));  // the shared count went up
+            linked = true;
         } else {
             log("warning: %s %p belongs to texture %p, which has no wrapper", kindName(W::kKind), real, container);
         }
     }
+    if (!linked) deviceFollows(&w->core_, w->core_.refs, w->core_.refs);  // its count left 0 with the call
     ReleaseSRWLockExclusive(&g_lock);
     return static_cast<I*>(w);
 }
 
 // A deferred create's wrapper: no real object yet (see proxy.h).
 template <class W>
-WrapperCore* newDeferred(Device9Proxy* device)
+WrapperCore* newDeferred(Device9Proxy* device, LONG refs)
 {
     auto* w = new W(nullptr, device);
     const uint32_t h = lb::allocHandle(nullptr);
@@ -261,10 +281,11 @@ WrapperCore* newDeferred(Device9Proxy* device)
         return nullptr;
     }
     w->core_.handle = h;
-    w->core_.refs = 1;
+    w->core_.refs = refs;
     AcquireSRWLockExclusive(&g_lock);
     g_map[&w->core_] = &w->core_;
     countCreated(W::kKind);
+    deviceFollows(&w->core_, refs, refs);
     ReleaseSRWLockExclusive(&g_lock);
     return &w->core_;
 }
@@ -336,7 +357,11 @@ ULONG releaseWrapper(WrapperCore* core, IUnknown* real)
         AcquireSRWLockExclusive(&g_lock);
         const ULONG n = real->Release();
         WrapperCore* root = rootOf(core);
-        if (lb::g_enabled) checkRefs(root, "Release", InterlockedDecrement(&root->refs), n);
+        if (lb::g_enabled) {
+            const LONG mine = InterlockedDecrement(&root->refs);
+            deviceFollows(root, mine, -1);
+            checkRefs(root, "Release", mine, n);
+        }
         if (n == 0 && !root->implicit) destroyTreeLocked(root, freed);
         ReleaseSRWLockExclusive(&g_lock);
         for (uint32_t h : freed) lb::freeHandle(h);  // everything queued has run
@@ -346,6 +371,7 @@ ULONG releaseWrapper(WrapperCore* core, IUnknown* real)
     AcquireSRWLockExclusive(&g_lock);
     WrapperCore* root = rootOf(core);
     const LONG n = InterlockedDecrement(&root->refs);
+    deviceFollows(root, n, -1);
     const uint32_t h = core->handle;
     if (n == 0 && !root->implicit) destroyTreeLocked(root, freed);  // core may be gone now
     ReleaseSRWLockExclusive(&g_lock);
@@ -366,13 +392,17 @@ ULONG addRefWrapper(WrapperCore* core, IUnknown* real)
         const ULONG n = real->AddRef();
         AcquireSRWLockShared(&g_lock);
         WrapperCore* root = rootOf(core);
-        checkRefs(root, "AddRef", InterlockedIncrement(&root->refs), n);
+        const LONG mine = InterlockedIncrement(&root->refs);
+        deviceFollows(root, mine, 1);
+        checkRefs(root, "AddRef", mine, n);
         ReleaseSRWLockShared(&g_lock);
         lb::unlock();
         return n;
     }
     AcquireSRWLockShared(&g_lock);
-    const LONG n = InterlockedIncrement(&rootOf(core)->refs);
+    WrapperCore* root = rootOf(core);
+    const LONG n = InterlockedIncrement(&root->refs);
+    deviceFollows(root, n, 1);
     ReleaseSRWLockShared(&g_lock);
     {
         lb::Encoder e(lb::Op::Ref_AddRef, core->handle, 4);
@@ -417,18 +447,41 @@ std::string refcountStats()
     return line;
 }
 
-WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device)
+WrapperCore* newDeferredWrapper(Kind k, Device9Proxy* device, LONG refs)
 {
     switch (k) {
-    case Kind::Texture: return newDeferred<TextureProxy>(device);
-    case Kind::CubeTexture: return newDeferred<CubeTextureProxy>(device);
-    case Kind::VertexBuffer: return newDeferred<VertexBufferProxy>(device);
-    case Kind::IndexBuffer: return newDeferred<IndexBufferProxy>(device);
-    case Kind::VertexShader: return newDeferred<VertexShaderProxy>(device);
-    case Kind::PixelShader: return newDeferred<PixelShaderProxy>(device);
-    case Kind::VertexDeclaration: return newDeferred<VertexDeclarationProxy>(device);
+    case Kind::Texture: return newDeferred<TextureProxy>(device, refs);
+    case Kind::CubeTexture: return newDeferred<CubeTextureProxy>(device, refs);
+    case Kind::VertexBuffer: return newDeferred<VertexBufferProxy>(device, refs);
+    case Kind::IndexBuffer: return newDeferred<IndexBufferProxy>(device, refs);
+    case Kind::VertexShader: return newDeferred<VertexShaderProxy>(device, refs);
+    case Kind::PixelShader: return newDeferred<PixelShaderProxy>(device, refs);
+    case Kind::VertexDeclaration: return newDeferred<VertexDeclarationProxy>(device, refs);
+    case Kind::SwapChain: return newDeferred<SwapChainProxy>(device, refs);
+    case Kind::Surface: return newDeferred<SurfaceProxy>(device, refs);
+    case Kind::Query: return newDeferred<QueryProxy>(device, refs);
+    case Kind::StateBlock: return newDeferred<StateBlockProxy>(device, refs);
     default: return nullptr;
     }
+}
+
+void linkChild(WrapperCore* parent, WrapperCore* child)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    child->parent = parent;
+    child->nextSibling = parent->firstChild;
+    parent->firstChild = child;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+WrapperCore* liveImplicitSwapChain(Device9Proxy* device)
+{
+    AcquireSRWLockShared(&g_lock);
+    WrapperCore* found = nullptr;
+    for (const auto& [key, core] : g_map)
+        if (core->device == device && core->kind == Kind::SwapChain && core->implicit) found = core;
+    ReleaseSRWLockShared(&g_lock);
+    return found;
 }
 
 bool bindDeferred(WrapperCore* c, void* real)
@@ -440,6 +493,9 @@ bool bindDeferred(WrapperCore* c, void* real)
     case Kind::CubeTexture: fillCaches(probe, static_cast<IDirect3DCubeTexture9*>(real)); break;
     case Kind::VertexBuffer: fillCaches(probe, static_cast<IDirect3DVertexBuffer9*>(real)); break;
     case Kind::IndexBuffer: fillCaches(probe, static_cast<IDirect3DIndexBuffer9*>(real)); break;
+    case Kind::Surface:  // a back buffer, the automatic depth stencil or a texture level (part 4a)
+        if (c->descKnown) fillCaches(probe, static_cast<IDirect3DSurface9*>(real));
+        break;
     default: break;
     }
     const bool same = !probe.descKnown || (probe.levelSlots == c->levelSlots &&
@@ -490,6 +546,7 @@ void outDevice(IDirect3DDevice9** pp, Device9Proxy* device)
     if (!pp || !*pp) return;
     if (*pp == device->realDevice()) {
         *pp = device;  // the real call's AddRef already counts for the wrapper
+        if (lb::g_enabled) device->childRefs(1);  // and on the game side (part 4a)
         return;
     }
     log("warning: GetDevice returned device %p, not the wrapped device's %p; left unwrapped", static_cast<void*>(*pp),
@@ -507,7 +564,10 @@ HRESULT gameSideDevice(IDirect3DDevice9** pp, Device9Proxy* device)
 void* wrapContainer(void* real, REFIID riid, Device9Proxy* device)
 {
     if (!real) return nullptr;
-    if (real == device->realDevice()) return static_cast<IDirect3DDevice9*>(device);
+    if (real == device->realDevice()) {
+        if (lb::g_enabled) device->childRefs(1);  // GetContainer added a reference (part 4a)
+        return static_cast<IDirect3DDevice9*>(device);
+    }
     if (riid == IID_IDirect3DSwapChain9) return getOrWrap<SwapChainProxy>(static_cast<IDirect3DSwapChain9*>(real), device);
     if (riid == IID_IDirect3DBaseTexture9 || riid == IID_IDirect3DTexture9 || riid == IID_IDirect3DCubeTexture9 ||
         riid == IID_IDirect3DVolumeTexture9)
@@ -515,7 +575,7 @@ void* wrapContainer(void* real, REFIID riid, Device9Proxy* device)
     // Any other interface (e.g. IUnknown): use the existing wrapper if there is one.
     AcquireSRWLockShared(&g_lock);
     WrapperCore* found = findLocked(real);
-    if (found && lb::g_enabled) InterlockedIncrement(&rootOf(found)->refs);  // GetContainer added a reference
+    if (found && lb::g_enabled) addFamilyRef(rootOf(found));  // GetContainer added a reference
     ReleaseSRWLockShared(&g_lock);
     if (found) return objectOf(found);
     noteBypass("GetContainer", riid, S_OK);
@@ -633,6 +693,12 @@ HRESULT STDMETHODCALLTYPE SwapChainProxy::Present(CONST RECT* src, CONST RECT* d
 HRESULT STDMETHODCALLTYPE SwapChainProxy::GetPresentParameters(D3DPRESENT_PARAMETERS* out)
 {
     countCall(kIdx_GetPresentParameters);
+    // Part 4a: the implicit swap chain's, on the game side (as the game sees them).
+    if (lb::g_enabled && !lb::g_verifyShadow && core_.implicit && proxyDevice()->presentParams().BackBufferWidth) {
+        if (!out) return D3DERR_INVALIDCALL;
+        *out = proxyDevice()->presentParams();
+        return D3D_OK;
+    }
     lb::SyncScope sync;
     if (sync.active()) countSync(kIdx_GetPresentParameters);
     const HRESULT hr = real_->GetPresentParameters(out);

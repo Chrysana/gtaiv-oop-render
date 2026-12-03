@@ -247,6 +247,13 @@ FAST_PATHS = {
         "if (proxy::creates::pixelShader(*this, pFunction, ppShader)) return D3D_OK;",
     ("IDirect3DDevice9", "CreateVertexDeclaration"):
         "if (proxy::creates::vertexDeclaration(*this, pVertexElements, ppDecl)) return D3D_OK;",
+    # Part 4a: queries and state blocks too, with DXVK's answers to the calls that fail.
+    ("IDirect3DDevice9", "CreateQuery"):
+        "{ HRESULT q_; if (proxy::creates::query(*this, Type, ppQuery, &q_)) return q_; }",
+    ("IDirect3DDevice9", "CreateStateBlock"):
+        "{ HRESULT q_; if (proxy::creates::stateBlock(*this, Type, ppSB, &q_)) return q_; }",
+    ("IDirect3DDevice9", "EndStateBlock"):
+        "{ HRESULT q_; if (proxy::creates::endStateBlock(*this, ppSB, &q_)) return q_; }",
 }
 # GetDevice on every object: the device wrapper, answered on the game side (step 4c). With ShadowVerify
 # the device is asked, and outDevice checks its answer.

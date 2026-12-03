@@ -38,14 +38,16 @@ bool enabled()
     g_enabled = lb::g_enabled && _wtoi(v) != 0 ? 1 : 0;
     if (lb::g_enabled)
         log("deferred creates: %s",
-            g_enabled ? "on: textures, buffers, shaders and vertex declarations are created on the game side "
-                        "(DeferCreates=0 turns it off)"
+            g_enabled ? "on: textures, buffers, shaders, vertex declarations, queries, state blocks, texture "
+                        "levels and the device's swap chain, back buffers and depth stencil are made on the game "
+                        "side (DeferCreates=0 turns it off)"
                       : "off (DeferCreates=0): creates are sync calls");
     return g_enabled != 0;
 }
 
-// Under the loopback lock.
-enum Group { kTextures, kBuffers, kShaders, kDeclarations, kGroups };
+// Under the loopback lock. Surfaces: texture levels and the device's implicit
+// objects (part 4a), made on the game side and bound by a getter's record.
+enum Group { kTextures, kBuffers, kShaders, kDeclarations, kQueries, kStateBlocks, kSurfaces, kGroups };
 struct Counters {
     unsigned long long made[kGroups]{}, bound = 0, early = 0, differ = 0;
     unsigned long long codeBytes = 0;  // shader bytecode copied for GetFunction
@@ -87,6 +89,40 @@ void finish(lb::Encoder& e, const WrapperCore* c)
     e.put(c->handle);
 }
 
+// Holds the loopback lock: a create's game-side count and the device's
+// (wrappers.cpp, deviceFollows) change in the same order as the commands.
+struct Locked {
+    Locked() { lb::lock(); }
+    ~Locked() { lb::unlock(); }
+    Locked(const Locked&) = delete;
+    Locked& operator=(const Locked&) = delete;
+};
+
+// Part 4a: after a getter's record binds an object the device already has,
+// this gives back the reference that call adds there. The game side counts
+// only what the game holds (`told`: the family's count, unchanged).
+void giveBack(uint32_t handle, LONG told)
+{
+    lb::Encoder e(lb::Op::Ref_Release, handle, 4);
+    e.put(static_cast<uint32_t>(told));
+}
+
+// A surface the device already has (part 4a): a wrapper with a count of 0
+// and the description DXVK gives it, waiting for its getter's record.
+WrapperCore* surface(Device9Proxy& d, const D3DSURFACE_DESC& desc, bool implicit)
+{
+    WrapperCore* c = newDeferredWrapper(Kind::Surface, &d, 0);
+    if (!c) return nullptr;
+    c->implicit = implicit;
+    c->desc.surface = desc;
+    c->descKnown = true;
+    c->width = desc.Width;
+    c->height = desc.Height;
+    lb::setPending(c->handle, c);
+    ++g_total.made[kSurfaces];
+    return c;
+}
+
 }  // namespace
 
 bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
@@ -95,7 +131,8 @@ bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage,
     if (!pp || shared || !width || !height || !enabled()) return false;
     const uint32_t n = levelCount(width, height, levels, usage);
     if (!n) return false;
-    WrapperCore* c = start(d, Kind::Texture);
+    const Locked held;
+    WrapperCore* c = start(d,Kind::Texture);
     if (!c) return false;
     c->levelSlots = n;
     c->desc.surface = {format, D3DRTYPE_SURFACE, usage, pool, D3DMULTISAMPLE_NONE, 0, width, height};
@@ -122,7 +159,8 @@ bool cubeTexture(Device9Proxy& d, UINT edge, UINT levels, DWORD usage, D3DFORMAT
     if (!pp || shared || !edge || !enabled()) return false;
     const uint32_t n = levelCount(edge, edge, levels, usage);
     if (!n) return false;
-    WrapperCore* c = start(d, Kind::CubeTexture);
+    const Locked held;
+    WrapperCore* c = start(d,Kind::CubeTexture);
     if (!c) return false;
     c->levelSlots = 6 * n;
     c->desc.surface = {format, D3DRTYPE_SURFACE, usage, pool, D3DMULTISAMPLE_NONE, 0, edge, edge};
@@ -146,7 +184,8 @@ bool vertexBuffer(Device9Proxy& d, UINT length, DWORD usage, DWORD fvf, D3DPOOL 
                   HANDLE* shared)
 {
     if (!pp || shared || !length || !enabled()) return false;
-    WrapperCore* c = start(d, Kind::VertexBuffer);
+    const Locked held;
+    WrapperCore* c = start(d,Kind::VertexBuffer);
     if (!c) return false;
     c->desc.vertexBuffer = {D3DFMT_VERTEXDATA, D3DRTYPE_VERTEXBUFFER, usage, pool, length, fvf};
     c->descKnown = true;
@@ -169,7 +208,8 @@ bool indexBuffer(Device9Proxy& d, UINT length, DWORD usage, D3DFORMAT format, D3
 {
     if (!pp || shared || !length || (format != D3DFMT_INDEX16 && format != D3DFMT_INDEX32) || !enabled())
         return false;
-    WrapperCore* c = start(d, Kind::IndexBuffer);
+    const Locked held;
+    WrapperCore* c = start(d,Kind::IndexBuffer);
     if (!c) return false;
     c->desc.indexBuffer = {format, D3DRTYPE_INDEXBUFFER, usage, pool, length};
     c->descKnown = true;
@@ -193,7 +233,8 @@ bool shader(Device9Proxy& d, Kind kind, lb::Op op, const DWORD* function, I** pp
 {
     if (!pp || !function || !enabled()) return false;
     const auto n = static_cast<uint32_t>(cap::shaderBytes(function));
-    WrapperCore* c = start(d, kind);
+    const Locked held;
+    WrapperCore* c = start(d,kind);
     if (!c) return false;
     // A copy for GetFunction (cache.cpp): the game's DXVK keeps one too, and
     // won't be there in the end.
@@ -278,7 +319,8 @@ bool vertexDeclaration(Device9Proxy& d, const D3DVERTEXELEMENT9* elements, IDire
 {
     if (!pp || !elements || !enabled()) return false;
     const auto n = static_cast<uint32_t>(cap::declBytes(elements));
-    WrapperCore* c = start(d, Kind::VertexDeclaration);
+    const Locked held;
+    WrapperCore* c = start(d,Kind::VertexDeclaration);
     if (!c) return false;
     // 4c part 3: GetFVF is answered from this, not learned from DXVK.
     c->declFvf = declarationFvf(elements);
@@ -290,6 +332,172 @@ bool vertexDeclaration(Device9Proxy& d, const D3DVERTEXELEMENT9* elements, IDire
         ++g_total.made[kDeclarations];
     }
     *pp = static_cast<IDirect3DVertexDeclaration9*>(objectOf(c));
+    return true;
+}
+
+// ---- part 4a: the rest of what GTA IV makes or gets ------------------------------------
+
+bool query(Device9Proxy& d, D3DQUERYTYPE type, IDirect3DQuery9** pp, HRESULT* hr)
+{
+    if (!enabled()) return false;
+    // DXVK's D3D9Query::QuerySupported (VCACHE depends on the GPU: sync path).
+    const bool supported = type == D3DQUERYTYPE_EVENT || type == D3DQUERYTYPE_OCCLUSION ||
+                           type == D3DQUERYTYPE_TIMESTAMP || type == D3DQUERYTYPE_TIMESTAMPDISJOINT ||
+                           type == D3DQUERYTYPE_TIMESTAMPFREQ;
+    if (!supported || !pp) {
+        if (lb::g_verifyShadow || type == D3DQUERYTYPE_VCACHE) return false;  // DXVK answers (and checks it)
+        *hr = supported ? D3D_OK : D3DERR_NOTAVAILABLE;  // the support check, or a type DXVK doesn't have
+        return true;
+    }
+    const Locked held;
+    WrapperCore* c = start(d, Kind::Query);
+    if (!c) return false;
+    {
+        lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_CreateQuery, d.handle(), 12);
+        e.put(type);
+        finish(e, c);
+        ++g_total.made[kQueries];
+    }
+    *pp = static_cast<IDirect3DQuery9*>(objectOf(c));
+    *hr = D3D_OK;
+    return true;
+}
+
+bool stateBlock(Device9Proxy& d, D3DSTATEBLOCKTYPE type, IDirect3DStateBlock9** pp, HRESULT* hr)
+{
+    if (!enabled()) return false;
+    const Locked held;
+    // DXVK: none while a block is being recorded, and only the three types.
+    const bool valid = type == D3DSBT_ALL || type == D3DSBT_PIXELSTATE || type == D3DSBT_VERTEXSTATE;
+    if (d.shadow().recording() || !pp || !valid) {
+        if (lb::g_verifyShadow) return false;
+        if (pp && !d.shadow().recording()) *pp = nullptr;
+        *hr = D3DERR_INVALIDCALL;
+        return true;
+    }
+    WrapperCore* c = start(d, Kind::StateBlock);
+    if (!c) return false;
+    {
+        lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_CreateStateBlock, d.handle(), 12);
+        e.put(type);
+        finish(e, c);
+        ++g_total.made[kStateBlocks];
+    }
+    *pp = static_cast<IDirect3DStateBlock9*>(objectOf(c));
+    d.shadow().createdStateBlock(type, *pp);
+    *hr = D3D_OK;
+    return true;
+}
+
+bool endStateBlock(Device9Proxy& d, IDirect3DStateBlock9** pp, HRESULT* hr)
+{
+    if (!enabled()) return false;
+    const Locked held;
+    if (!pp || !d.shadow().recording()) {  // DXVK: nothing is being recorded
+        if (lb::g_verifyShadow) return false;
+        *hr = D3DERR_INVALIDCALL;
+        return true;
+    }
+    WrapperCore* c = start(d, Kind::StateBlock);
+    if (!c) return false;
+    {
+        lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_EndStateBlock, d.handle(), 8);
+        finish(e, c);
+        ++g_total.made[kStateBlocks];
+    }
+    *pp = static_cast<IDirect3DStateBlock9*>(objectOf(c));
+    d.shadow().endRecording();
+    d.shadow().recordedStateBlock(*pp);
+    *hr = D3D_OK;
+    return true;
+}
+
+bool level(Device9Proxy& d, WrapperCore& texture, UINT face, UINT level, UINT slot)
+{
+    if (!enabled() || texture.handle == lb::kNoHandle || !texture.descKnown || slot >= texture.levelSlots) return false;
+    const Locked held;
+    const D3DSURFACE_DESC& top = texture.desc.surface;
+    D3DSURFACE_DESC desc = top;
+    desc.Width = std::max(1u, top.Width >> level);
+    desc.Height = std::max(1u, top.Height >> level);
+    WrapperCore* c = surface(d, desc, false);
+    if (!c) return false;
+    linkChild(&texture, c);  // the level shares the texture's count
+    if (texture.kind == Kind::CubeTexture) {
+        lb::Encoder e(lb::Op::Cap_IDirect3DCubeTexture9_GetCubeMapSurface, texture.handle, 16);
+        e.put(face);
+        e.put(level);
+        finish(e, c);
+    } else {
+        lb::Encoder e(lb::Op::Cap_IDirect3DTexture9_GetSurfaceLevel, texture.handle, 12);
+        e.put(level);
+        finish(e, c);
+    }
+    giveBack(c->handle, texture.refs);
+    if (!texture.levels) texture.levels = new WrapperCore*[texture.levelSlots]();
+    texture.levels[slot] = c;
+    return true;
+}
+
+bool implicitObjects(Device9Proxy& d, const D3DPRESENT_PARAMETERS& pp, bool atCreate)
+{
+    if (!enabled() || d.handle() == lb::kNoHandle) return false;
+    const Locked held;
+    // The swap chain outlives a Reset (DXVK resets it in place): a wrapper the
+    // game still holds is kept, with its handle.
+    WrapperCore* chain = atCreate ? nullptr : liveImplicitSwapChain(&d);
+    if (!chain) {
+        chain = newDeferredWrapper(Kind::SwapChain, &d, 0);
+        if (!chain) return false;
+        chain->implicit = true;
+        lb::setPending(chain->handle, chain);
+        {
+            lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_GetSwapChain, d.handle(), 12);
+            e.put(0u);
+            finish(e, chain);
+        }
+        giveBack(chain->handle, 0);
+    }
+    d.cachedSwapChain() = chain;
+    delete[] chain->levels;  // its back buffers, by index (cache.cpp)
+    chain->levelSlots = D3DPRESENT_BACK_BUFFERS_MAX;
+    chain->levels = new WrapperCore*[chain->levelSlots]();
+
+    // DXVK's back buffers and automatic depth stencil (D3D9SwapChainEx::
+    // CreateBackBuffers, D3D9DeviceEx::ResetSwapChain).
+    const UINT width = std::max(pp.BackBufferWidth, 1u), height = std::max(pp.BackBufferHeight, 1u);
+    const UINT count = std::min<UINT>(std::max(pp.BackBufferCount, 1u), D3DPRESENT_BACK_BUFFERS_MAX);
+    WrapperCore* first = nullptr;
+    for (UINT i = 0; i < count; ++i) {
+        WrapperCore* b = surface(d,
+                                 {pp.BackBufferFormat, D3DRTYPE_SURFACE, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT,
+                                  pp.MultiSampleType, pp.MultiSampleQuality, width, height},
+                                 true);
+        if (!b) return false;
+        {
+            lb::Encoder e(lb::Op::Cap_IDirect3DSwapChain9_GetBackBuffer, chain->handle, 16);
+            e.put(i);
+            e.put(D3DBACKBUFFER_TYPE_MONO);
+            finish(e, b);
+        }
+        giveBack(b->handle, 0);
+        chain->levels[i] = b;
+        if (!first) first = b;
+    }
+    WrapperCore* depth = nullptr;
+    if (pp.EnableAutoDepthStencil) {
+        depth = surface(d,
+                        {pp.AutoDepthStencilFormat, D3DRTYPE_SURFACE, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT,
+                         pp.MultiSampleType, pp.MultiSampleQuality, width, height},
+                        true);
+        if (!depth) return false;
+        {
+            lb::Encoder e(lb::Op::Cap_IDirect3DDevice9_GetDepthStencilSurface, d.handle(), 8);
+            finish(e, depth);
+        }
+        giveBack(depth->handle, 0);
+    }
+    d.shadow().resetToDefaults(atCreate, first, depth);
     return true;
 }
 
@@ -316,14 +524,15 @@ std::string stats(double frames)
         all += t.made[i];
     }
     if (frames <= 0) frames = 1;
-    char line[480];
+    char line[640];
     snprintf(line, sizeof line,
-             "deferred creates: %.1f/frame (textures %llu, buffers %llu, shaders %llu, declarations %llu this "
-             "interval), %llu in all; %llu bound to the game's DXVK (%llu released before that), %llu "
-             "descriptions differed; %.1f KB of shader bytecode copied for GetFunction",
+             "deferred creates: %.1f/frame (textures %llu, buffers %llu, shaders %llu, declarations %llu, queries "
+             "%llu, state blocks %llu, surfaces %llu this interval), %llu in all; %llu bound to the game's DXVK (%llu "
+             "released before that), %llu descriptions differed; %.1f KB of shader bytecode copied for GetFunction",
              made / frames, t.made[kTextures] - r.made[kTextures], t.made[kBuffers] - r.made[kBuffers],
-             t.made[kShaders] - r.made[kShaders], t.made[kDeclarations] - r.made[kDeclarations], all, t.bound,
-             t.early, t.differ, t.codeBytes / 1024.0);
+             t.made[kShaders] - r.made[kShaders], t.made[kDeclarations] - r.made[kDeclarations],
+             t.made[kQueries] - r.made[kQueries], t.made[kStateBlocks] - r.made[kStateBlocks],
+             t.made[kSurfaces] - r.made[kSurfaces], all, t.bound, t.early, t.differ, t.codeBytes / 1024.0);
     return line;
 }
 

@@ -132,8 +132,17 @@ HRESULT answerObject(int idx, I** out, Slot slot, Keep keep, Real real)
 // GetSurfaceLevel & co.: slot is the level's index in the texture's levels
 // array. Only a level that lives as long as the texture is kept.
 template <class W, class I, class Real>
-HRESULT answerLevel(int idx, WrapperCore& c, UINT slot, I** out, Real real)
+HRESULT answerLevel(int idx, WrapperCore& c, UINT face, UINT level, UINT slot, I** out, Real real)
 {
+    // Part 4a: a texture's level surface is made on the game side the first
+    // time (creates::level), so this is a cache hit (in verify mode the device
+    // is asked too, and must return the same wrapper). Volumes aren't.
+    if (lb::g_enabled && out && slot < c.levelSlots && c.device &&
+        (W::kKind == Kind::Texture || W::kKind == Kind::CubeTexture)) {
+        lb::lock();
+        if (!c.levels || !c.levels[slot]) creates::level(*c.device, c, face, level, slot);
+        lb::unlock();
+    }
     return answerObject<W>(
         idx, out,
         [&](bool create) -> WrapperCore** {
@@ -327,7 +336,7 @@ HRESULT STDMETHODCALLTYPE VolumeTextureProxy::GetLevelDesc(UINT level, D3DVOLUME
 HRESULT STDMETHODCALLTYPE TextureProxy::GetSurfaceLevel(UINT level, IDirect3DSurface9** out)
 {
     countCall(kIdx_GetSurfaceLevel);
-    return answerLevel<TextureProxy>(kIdx_GetSurfaceLevel, core_, level, out, [&] {
+    return answerLevel<TextureProxy>(kIdx_GetSurfaceLevel, core_, 0, level, level, out, [&] {
         const HRESULT hr = real_->GetSurfaceLevel(level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetSurfaceLevel(proxyHandle(), level, out, static_cast<uint32_t>(hr));
@@ -341,7 +350,7 @@ HRESULT STDMETHODCALLTYPE CubeTextureProxy::GetCubeMapSurface(D3DCUBEMAP_FACES f
     countCall(kIdx_GetCubeMapSurface);
     const UINT levels = core_.levelSlots / 6;
     const UINT slot = static_cast<UINT>(face) < 6 && level < levels ? face * levels + level : ~0u;
-    return answerLevel<CubeTextureProxy>(kIdx_GetCubeMapSurface, core_, slot, out, [&] {
+    return answerLevel<CubeTextureProxy>(kIdx_GetCubeMapSurface, core_, face, level, slot, out, [&] {
         const HRESULT hr = real_->GetCubeMapSurface(face, level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetCubeMapSurface(proxyHandle(), face, level, out, static_cast<uint32_t>(hr));
@@ -352,7 +361,7 @@ HRESULT STDMETHODCALLTYPE CubeTextureProxy::GetCubeMapSurface(D3DCUBEMAP_FACES f
 HRESULT STDMETHODCALLTYPE VolumeTextureProxy::GetVolumeLevel(UINT level, IDirect3DVolume9** out)
 {
     countCall(kIdx_GetVolumeLevel);
-    return answerLevel<VolumeTextureProxy>(kIdx_GetVolumeLevel, core_, level, out, [&] {
+    return answerLevel<VolumeTextureProxy>(kIdx_GetVolumeLevel, core_, 0, level, level, out, [&] {
         const HRESULT hr = real_->GetVolumeLevel(level, out);
         if (SUCCEEDED(hr)) wrapOut(out, proxyDevice());
         if (cap::g_on) capture_GetVolumeLevel(proxyHandle(), level, out, static_cast<uint32_t>(hr));

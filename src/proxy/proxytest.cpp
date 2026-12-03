@@ -277,6 +277,218 @@ int wmain(int argc, wchar_t** argv)
               "GetCreationParameters: what CreateDevice was given");
     }
 
+    // --- the state a device starts with, and has again after a Reset (step 4c
+    // part 4a: the proxy sets its shadow to DXVK's defaults with no call to
+    // DXVK). Every getter is read; in verify mode each answer is also checked
+    // against DXVK's. Shaders, the declaration and the FVF survive a Reset.
+    const auto checkDefaults = [&](const char* when, bool atCreate) {
+        char what[200];
+        const auto say = [&](const char* s) {
+            std::snprintf(what, sizeof what, "%s: %s", when, s);
+            return what;
+        };
+        bool ok = true;
+        DWORD v = 0;
+        for (DWORD s = 0; s <= 260; ++s) {
+            v = 0xDEADBEEF;
+            const HRESULT h = dev->GetRenderState(static_cast<D3DRENDERSTATETYPE>(s), &v);
+            const bool invalid = s > 255 || (s > 0 && s < 7);
+            if (invalid ? h != D3DERR_INVALIDCALL : h != D3D_OK) ok = false;
+            if (!invalid && (s == 0 || s > D3DRS_BLENDOPALPHA) && v != 0) ok = false;
+        }
+        CHECK(ok, say("GetRenderState 0-260: 1-6 and above 255 fail, 0 and 210-255 read 0"));
+        const auto rs = [&](D3DRENDERSTATETYPE s) {
+            DWORD x = 0xDEADBEEF;
+            dev->GetRenderState(s, &x);
+            return x;
+        };
+        CHECK(rs(D3DRS_ZENABLE) == D3DZB_TRUE && rs(D3DRS_CULLMODE) == D3DCULL_CCW && rs(D3DRS_LIGHTING) == TRUE &&
+                  rs(D3DRS_COLORWRITEENABLE) == 0xF && rs(D3DRS_ALPHAREF) == 0 && rs(D3DRS_SRCBLEND) == D3DBLEND_ONE &&
+                  rs(D3DRS_ZFUNC) == D3DCMP_LESSEQUAL && rs(D3DRS_STENCILMASK) == 0xFFFFFFFF,
+              say("render states: DXVK's defaults (z on with the auto depth stencil, cull CCW, lighting on)"));
+        ok = true;
+        for (DWORD st = 0; st < 8; ++st)
+            for (DWORD t = 1; t <= D3DTSS_CONSTANT; ++t)
+                if (FAILED(dev->GetTextureStageState(st, static_cast<D3DTEXTURESTAGESTATETYPE>(t), &v))) ok = false;
+        const auto tss = [&](DWORD st, D3DTEXTURESTAGESTATETYPE t) {
+            DWORD x = 0xDEADBEEF;
+            dev->GetTextureStageState(st, t, &x);
+            return x;
+        };
+        CHECK(ok && tss(0, D3DTSS_COLOROP) == D3DTOP_MODULATE && tss(1, D3DTSS_COLOROP) == D3DTOP_DISABLE &&
+                  tss(0, D3DTSS_ALPHAOP) == D3DTOP_SELECTARG1 && tss(3, D3DTSS_TEXCOORDINDEX) == 3 &&
+                  tss(2, D3DTSS_COLORARG1) == D3DTA_TEXTURE,
+              say("texture stage states: DXVK's defaults"));
+        ok = true;
+        const DWORD samplers[] = {0, 1, 7, 15, D3DDMAPSAMPLER, D3DVERTEXTEXTURESAMPLER0, D3DVERTEXTEXTURESAMPLER3};
+        for (DWORD s : samplers) {
+            for (DWORD t = 1; t <= D3DSAMP_DMAPOFFSET; ++t)
+                if (FAILED(dev->GetSamplerState(s, static_cast<D3DSAMPLERSTATETYPE>(t), &v))) ok = false;
+            DWORD u = 0, mag = 0, mip = 1, aniso = 0;
+            dev->GetSamplerState(s, D3DSAMP_ADDRESSU, &u);
+            dev->GetSamplerState(s, D3DSAMP_MAGFILTER, &mag);
+            dev->GetSamplerState(s, D3DSAMP_MIPFILTER, &mip);
+            dev->GetSamplerState(s, D3DSAMP_MAXANISOTROPY, &aniso);
+            if (u != D3DTADDRESS_WRAP || mag != D3DTEXF_POINT || mip != D3DTEXF_NONE || aniso != 1) ok = false;
+            IDirect3DBaseTexture9* t = reinterpret_cast<IDirect3DBaseTexture9*>(1);
+            if (FAILED(dev->GetTexture(s, &t)) || t) ok = false;
+            if (t && t != reinterpret_cast<IDirect3DBaseTexture9*>(1)) t->Release();
+        }
+        CHECK(ok, say("samplers: wrap, point, no mips, anisotropy 1, no texture"));
+        {
+            // A sampler D3D9 doesn't have (16): DXVK reads 0 and no texture.
+            DWORD bad = 0xDEADBEEF;
+            IDirect3DBaseTexture9* t = reinterpret_cast<IDirect3DBaseTexture9*>(1);
+            const HRESULT h1 = dev->GetSamplerState(16, D3DSAMP_ADDRESSU, &bad), h2 = dev->GetTexture(16, &t);
+            CHECK(h1 == D3D_OK && bad == 0 && h2 == D3D_OK && !t, say("sampler 16: reads 0 and no texture"));
+        }
+        IDirect3DSurface9 *rt = nullptr, *bb = nullptr, *ds = nullptr;
+        dev->GetRenderTarget(0, &rt);
+        dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
+        dev->GetDepthStencilSurface(&ds);
+        D3DSURFACE_DESC bd{}, dd{};
+        if (bb) bb->GetDesc(&bd);
+        if (ds) ds->GetDesc(&dd);
+        CHECK(rt && rt == bb && bd.Usage == D3DUSAGE_RENDERTARGET && bd.Pool == D3DPOOL_DEFAULT && bd.Width &&
+                  bd.Format == pp.BackBufferFormat,
+              say("render target 0 is back buffer 0, described as DXVK does"));
+        CHECK(ds && dd.Usage == D3DUSAGE_DEPTHSTENCIL && dd.Format == pp.AutoDepthStencilFormat &&
+                  dd.Width == bd.Width && dd.Height == bd.Height,
+              say("the auto depth stencil is the depth surface, the back buffer's size"));
+        ok = true;
+        for (DWORD i = 1; i < 4; ++i) {
+            IDirect3DSurface9* none = nullptr;
+            if (dev->GetRenderTarget(i, &none) != D3DERR_NOTFOUND || none) ok = false;
+            release(none);
+        }
+        CHECK(ok, say("render targets 1-3: not found"));
+        release(rt);
+        release(bb);
+        release(ds);
+        D3DVIEWPORT9 vp{};
+        RECT sr{};
+        dev->GetViewport(&vp);
+        dev->GetScissorRect(&sr);
+        CHECK(vp.X == 0 && vp.Y == 0 && vp.Width == bd.Width && vp.Height == bd.Height && vp.MinZ == 0.0f &&
+                  vp.MaxZ == 1.0f && sr.left == 0 && sr.top == 0 && sr.right == LONG(bd.Width) &&
+                  sr.bottom == LONG(bd.Height),
+              say("viewport and scissor: the back buffer"));
+        ok = true;
+        for (UINT i = 0; i < 16; ++i) {
+            IDirect3DVertexBuffer9* sb = nullptr;
+            UINT off = 1, stride = 1;
+            dev->GetStreamSource(i, &sb, &off, &stride);
+            if (sb) {
+                ok = false;
+                sb->Release();
+            }
+            UINT div = 0;
+            dev->GetStreamSourceFreq(i, &div);
+            if (div != 1) ok = false;
+        }
+        IDirect3DIndexBuffer9* ib0 = nullptr;
+        dev->GetIndices(&ib0);
+        if (ib0) {
+            ok = false;
+            ib0->Release();
+        }
+        CHECK(ok, say("no streams (frequency 1) and no indices"));
+        // Shaders, declaration and FVF: none at creation; a Reset leaves them.
+        IDirect3DVertexShader9* vs = nullptr;
+        IDirect3DPixelShader9* ps = nullptr;
+        IDirect3DVertexDeclaration9* vd = nullptr;
+        DWORD fvf = 0xDEADBEEF;
+        dev->GetVertexShader(&vs);
+        dev->GetPixelShader(&ps);
+        // (After the Reset an FVF is set: DXVK then gives its own declaration
+        // for it, Windows' D3D9 none, and the x64 replay would differ.)
+        if (atCreate) dev->GetVertexDeclaration(&vd);
+        dev->GetFVF(&fvf);
+        if (atCreate) CHECK(!vs && !ps && !vd && fvf == 0, say("no shaders, declaration or FVF"));
+        release(vs);
+        release(ps);
+        release(vd);
+    };
+    checkDefaults("after CreateDevice", true);
+
+    // --- the device's count: DXVK counts each object the program holds once
+    // (part 4a: the proxy counts on the game side, from the same rule).
+    {
+        const auto count = [&] {
+            dev->AddRef();
+            return dev->Release();
+        };
+        const ULONG base = count();
+        IDirect3DTexture9* t = nullptr;
+        dev->CreateTexture(16, 16, 2, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr);
+        const ULONG withTex = count();
+        IDirect3DSurface9 *l0 = nullptr, *l1 = nullptr;
+        if (t) {
+            t->GetSurfaceLevel(0, &l0);
+            t->GetSurfaceLevel(1, &l1);
+        }
+        const ULONG withLevels = count();
+        IDirect3DSwapChain9* sc = nullptr;
+        dev->GetSwapChain(0, &sc);
+        const ULONG withChain = count();
+        IDirect3DSurface9* bb = nullptr;
+        if (sc) sc->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb);
+        const ULONG withBb = count();
+        release(bb);
+        release(sc);
+        release(t);
+        const ULONG levelsOnly = count();  // the levels keep their texture
+        release(l0);
+        release(l1);
+        const ULONG after = count();
+        std::printf("      device count: %lu, texture %lu, levels %lu, swap chain %lu, back buffer %lu, "
+                    "levels only %lu, after %lu\n",
+                    base, withTex, withLevels, withChain, withBb, levelsOnly, after);
+        CHECK(withTex == base + 1 && withLevels == base + 1 && withChain == base + 2 && withBb == base + 3 &&
+                  levelsOnly == base + 1 && after == base,
+              "device count: one per object held (a texture and its levels count once)");
+    }
+
+    // --- query and state-block creates, as DXVK answers them (part 4a: on the
+    // game side, with no call to DXVK)
+    {
+        IDirect3DQuery9* q = reinterpret_cast<IDirect3DQuery9*>(1);
+        CHECK(dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, nullptr) == D3D_OK &&
+                  dev->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, nullptr) == D3D_OK &&
+                  dev->CreateQuery(D3DQUERYTYPE_VERTEXSTATS, nullptr) == D3DERR_NOTAVAILABLE &&
+                  dev->CreateQuery(D3DQUERYTYPE_PIPELINETIMINGS, &q) == D3DERR_NOTAVAILABLE &&
+                  q == reinterpret_cast<IDirect3DQuery9*>(1),
+              "CreateQuery: support checks, and a type DXVK lacks leaves the pointer alone");
+        q = nullptr;
+        // (Occlusion: the x64 replay through Windows' D3D9 may not have timestamps.)
+        const HRESULT hq = dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, &q);
+        CHECK(hq == D3D_OK && q && q->GetType() == D3DQUERYTYPE_OCCLUSION && q->GetDataSize() == sizeof(DWORD),
+              "CreateQuery(occlusion): its type and data size");
+        release(q);
+        IDirect3DStateBlock9* sb = reinterpret_cast<IDirect3DStateBlock9*>(1);
+        CHECK(dev->CreateStateBlock(static_cast<D3DSTATEBLOCKTYPE>(7), &sb) == D3DERR_INVALIDCALL && !sb,
+              "CreateStateBlock of a type D3D9 doesn't have fails, the pointer cleared");
+        sb = reinterpret_cast<IDirect3DStateBlock9*>(1);
+        CHECK(dev->EndStateBlock(&sb) == D3DERR_INVALIDCALL && sb == reinterpret_cast<IDirect3DStateBlock9*>(1) &&
+                  dev->EndStateBlock(nullptr) == D3DERR_INVALIDCALL,
+              "EndStateBlock with nothing recorded fails, the pointer left alone");
+        dev->BeginStateBlock();
+        sb = reinterpret_cast<IDirect3DStateBlock9*>(1);
+        const HRESULT during = dev->CreateStateBlock(D3DSBT_ALL, &sb);
+        IDirect3DStateBlock9* rec = nullptr;
+        const HRESULT end = dev->EndStateBlock(&rec);
+        CHECK(during == D3DERR_INVALIDCALL && sb == reinterpret_cast<IDirect3DStateBlock9*>(1) && end == D3D_OK && rec,
+              "CreateStateBlock while recording fails, the pointer left alone; the recording still ends");
+        release(rec);
+        IDirect3DStateBlock9* pix = nullptr;
+        CHECK(SUCCEEDED(dev->CreateStateBlock(D3DSBT_PIXELSTATE, &pix)) && pix, "CreateStateBlock(pixel state)");
+        release(pix);
+        // GTA IV asks whether the device is an IDirect3DDevice9Ex: it isn't.
+        void* ex = reinterpret_cast<void*>(1);
+        CHECK(dev->QueryInterface(IID_IDirect3DDevice9Ex, &ex) == E_NOINTERFACE && !ex,
+              "Device::QueryInterface(IDirect3DDevice9Ex): no");
+    }
+
     // --- top-level identity
     IDirect3D9* parent = nullptr;
     dev->GetDirect3D(&parent);
@@ -1159,6 +1371,7 @@ int wmain(int argc, wchar_t** argv)
             release(ds1);
             hr = dev->Reset(&pp);
             CHECK(SUCCEEDED(hr), "Reset after releasing DEFAULT-pool resources");
+            if (SUCCEEDED(hr)) checkDefaults("after Reset", false);
             dev->CreateVertexBuffer(3 * sizeof(Vertex), D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_DEFAULT, &vb, nullptr);
             if (SUCCEEDED(vb->Lock(0, 0, &data, D3DLOCK_DISCARD))) {
                 const Vertex tri[3] = {{320, 50, 0.5f, 1, 0xFFFF00FF}, {560, 400, 0.5f, 1, 0xFF00FFFF}, {80, 400, 0.5f, 1, 0xFFFFFF00}};
