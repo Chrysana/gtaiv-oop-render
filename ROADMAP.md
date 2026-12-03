@@ -735,8 +735,9 @@ the main menu renders.
           buffer wrappers will have to be made at `CreateDevice` and `Reset`
           instead, with a deferred record of each so that the host binds the
           same handles.
-       3. **The host's answers** (`HostAnswers`, host.h; **built**,
-          2026-12-02, bench: 0 differ). IDirect3D9's queries, the device's
+       3. **The host's answers** (`HostAnswers`, host.h; **tested in
+          game**, run 21, 2026-12-02: 0 differ, every Reset answered
+          D3D_OK by the host, `GetData` the only sync call a frame). IDirect3D9's queries, the device's
           queries (`TestCooperativeLevel` among them) and `Reset` wait for
           the host's reply and the game gets the host's answer; the game's
           DXVK is still asked, only to check against. `Present` tells the

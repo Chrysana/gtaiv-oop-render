@@ -6,10 +6,8 @@ Last updated: 2026-12-02. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-02)
 
-**Where it stopped:** step 4c (the game's DXVK not loaded at all), part 3
-of 4 **built and bench-tested**, not yet run in game. Parts 1 and 2 are
-tested in game (runs 19, 20 and 20b). The bench (`.\tools\test-proxy.ps1`)
-passes in every mode, and both presets build with no warnings.
+**Where it stopped:** step 4c (the game's DXVK not loaded at all), parts
+1–3 of 4 **tested in game** (runs 19, 20, 20b and 21). Part 4 is next.
 
 **Part 3, the host's answers (`HostAnswers`, on by default with
 `Host=present`; `HostAnswers=0` or `gta-mode.ps1 -NoHostAnswers` turns it
@@ -37,15 +35,25 @@ off):**
   starts DXVK at the first `Direct3DCreate9`). The game now waits for that
   at startup instead of carrying on in parallel. Bench: 121 host answers,
   0.26 s waited in all, including the host's start.
-- Expected in game: the only sync call left a frame is `GetData`.
+- **Run 21:** the only sync call left a frame is `GetData` (1 a frame,
+  waited 0.02–0.55 ms a frame in play); 0 mismatches; every Reset got
+  `0x00000000` from the host. See "Run 21" below.
 
-**Next: run 21 in game** (see "Run 21" below), then **part 4**: no DXVK
-loaded in the game and the loopback decoder off. That needs the swap chain
-and back-buffer wrappers made at `CreateDevice` and `Reset` (with deferred
-records so the host binds the same handles), `CreateDevice`'s and
-`Reset`'s filled-in present parameters worked out on the game side, and
-every remaining sync path going to the host. Then measuring the address
-space.
+**Next: part 4**: no DXVK loaded in the game and the loopback decoder off.
+That needs:
+- the swap chain and back-buffer wrappers made at `CreateDevice` and
+  `Reset` (with deferred records so the host binds the same handles);
+- `CreateDevice`'s and `Reset`'s filled-in present parameters worked out
+  on the game side;
+- every remaining sync path going to the host. Run 21's normal session
+  listed them: `CreateQuery` (the game makes 512 queries at startup and
+  again after each Reset), `CreateStateBlock`, `EndStateBlock`,
+  `GetSwapChain`, `GetBackBuffer`, `GetSurfaceLevel`, `QueryInterface`,
+  `Release`, and the shadow's first `Get` calls (`GetRenderTarget`,
+  `GetTexture`, `GetSamplerState`, `GetRenderState`), all at startup or
+  around a Reset, none a frame in play.
+
+Then measuring the address space.
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -91,12 +99,12 @@ writes and touches after Unlock, with the code address), `-NoDeferCreates`.
 | 4c, step 1: creates on the game side (`deferred_creates.cpp`) | **Tested in game** (run 19, 2026-12-01: 72,650 creates, 0 descriptions differed, 58.8–63.3 fps): textures, cube textures, buffers, shaders and vertex declarations get a wrapper at once (handle, description from the arguments); the create goes into the stream as the capture's record, the loopback decoder makes the real object and binds it, checking the description (bench: 0 differ). `DeferCreates=0` (`gta-mode.ps1 -NoDeferCreates`) turns it off |
 | 3: fullscreen shown borderless (`Host=present`) | **Built** (2026-11-28): when the game asks for fullscreen, its window becomes borderless over its monitor (no mode change) and the host keeps to the asked-for refresh rate. For the test package (the base game asks for fullscreen); `host-present-fullscreen` in `test-proxy.ps1` |
 | Test package (`tools\make-test-package.ps1`) | **Built** (2026-11-28): a .zip for a tester with the plain Steam game (Nvidia, no FusionFix): baseline and render-host sessions with AddrSpaceMon, results zipped on their Desktop, game folder put back. Self-tested before zipping |
-| 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Built** (2026-12-02, bench: all modes pass, 0 differ): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it); `Present` tells the game `D3D_OK`; query `GetData` asks only the host; `GetFVF` from the FVF worked out at the declaration's create. To run in game: run 21 |
-| 4c, step 4 (no DXVK in the game, then measuring) | Not started: after run 21 (see "Resume here") |
+| 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
+| 4c, step 4 (no DXVK in the game, then measuring) | Not started: next (see "Resume here") |
 | 5–6 | Not started |
 
 **Game folder right now:** `-Dev -Loopback -RenderHost -Present
--NoGameDraws -Verify` (run 20b). Run `.\tools\gta-mode.ps1 -Normal` before
+-NoGameDraws` (run 21's normal session). Run `.\tools\gta-mode.ps1 -Normal` before
 normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -634,32 +642,51 @@ both D3D_OK. Alt-tab in borderless mode doesn't make one.
   RenderHost 10,778 frames in 190 s, busy 45–63% in play, **0 errors**.
   fps 59–60 except the 10-second intervals with a Reset (56.0 and 54.4).
 
-## Run 21 (the host's answers, 4c part 3): to do
+## Run 21 (the host's answers, 4c part 3): done, 2026-12-02
 
-Two sessions, as run 20:
-1. **Verify:** `.\tools\gta-mode.ps1 -Dev -Loopback -RenderHost -Present
-   -NoGameDraws -Verify`. Load a save, drive for a couple of minutes,
-   change the resolution in the graphics menu and back (two Resets), then
-   quit from the menu. Look for: no `mismatch:` lines; `GetFVF` gone from
-   the shadow's "state unknown" list (it's worked out at the create now,
-   and verify compares it with DXVK); `IDirect3D9 answers from the host:
-   ... 0 differ`; after each `Reset`, `the host's answer: 0x00000000`.
-2. **Normal:** the same without `-Verify`, ~3 minutes, with one resolution
-   change. Look for: **the only sync call a frame is `GetData`**
-   (`Present` gone from the list); the replies line's "the host's answers"
-   (about 1 a frame, `GetData`) and no "no answer from the host"; fps
-   (59.5–60 before); host 0 errors.
-- Also: how long startup takes now that the game waits for the host's
-  answers (the time from `Direct3DCreate9` to `CreateDevice`'s `actual:`
-  line in the log; run 20 for comparison).
+`-Dev -Loopback -RenderHost -Present -NoGameDraws`, two sessions: verify
+(~3 minutes) and normal (~4 minutes). Each changed the resolution in the
+graphics menu and back, two mid-game `Reset`s per session, plus the
+game's own `Reset` at startup.
+- **Every `Reset` got `the host's answer: 0x00000000`** (3 a session), and
+  the host's DXVK reset its swap chain each time. fps dipped only in the
+  10-second intervals with a Reset (52.7–55.1).
+- **IDirect3D9 answers from the host: 4,128 checked, 0 differ** in each
+  session, the device's `GetDeviceCaps` (27) and `GetDisplayMode` (14)
+  among them. No "no answer from the host" anywhere.
+- **Verify:** 0 `mismatch:` lines; 1,021,669 cached answers and 2.6 million
+  AddRef/Release checked against DXVK, 0 mismatches; the shadow checked
+  ~300 answers a frame, 0 mismatches. `GetFVF` is no longer in the
+  shadow's "state unknown" list, and verify compared the FVF worked out at
+  the create with DXVK's every frame: 0 mismatches. 127,173 deferred
+  creates, 0 descriptions differed.
+- **Normal: the only sync call a frame is `GetData` (1.0)**; `Present` is
+  gone from the list. 2 replies a frame (`Present` and `GetData`), the
+  game never waited for the host to catch up (paced 0.00 ms a frame).
+  Waiting for `GetData`'s answer cost 0.02–0.55 ms a frame in play.
+  1.37 million answers from the cache and 6.2 million refcounts checked, 0
+  mismatches; 125,425 deferred creates, 0 descriptions differed.
+- fps 58.5–60.0 in play. The host: 14,041 frames in 242 s, busy 45–68% in
+  play, **0 errors**. Only the usual startup `BeginStateBlock` deferred
+  failure; no stale handles.
+- **Startup:** from `Direct3DCreate9` to `CreateDevice`'s `actual:` took
+  2.25 s (verify) and 1.79 s (normal). About 1.5 s of it is starting the
+  host, which run 20 had too; `CreateDevice` itself took 0.05–0.07 s.
+  Run 20's logs were overwritten, so there's no exact comparison. In the
+  first 10 seconds (loading) the game waited 2.0–2.2 s in all for the
+  host's answers (11.8–22.1 a frame, max 0.6 s for the first one while the
+  host started its DXVK). Most of that is `GetData` polls during loading,
+  which now wait for the host's GPU work rather than the game's no-draw
+  DXVK. Loading ran at 60.6 fps (normal), so the wait didn't show.
+- The sync calls left outside play (startup and Resets) are part 4's list:
+  see "Resume here".
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
 2. Step 4c part 4 (ROADMAP, step 4c; details in "Resume here" at the
-   top). Parts 1 and 2 are tested in game (runs 19, 20 and 20b); part 3 is
-   built (run 21 to test it).
+   top). Parts 1–3 are tested in game (runs 19, 20, 20b and 21).
 3. Then milestone 4's last step: measure the address space freed
    (`AddrSpaceMon.exe` in `-Normal` against the no-DXVK mode).
 

@@ -142,7 +142,7 @@
       "name": "Resources out of the game",
       "weight": 20,
       "works": "The render host answers every IDirect3D9 and device query the game makes the same as the game's own DXVK (4,051 of 4,051).",
-      "next": "The game's DXVK not loaded at all (step 4c): creates and the object getters are answered on the game side, and Present, GetData, Reset and the queries take the host's answers (built, to test in game); next, no DXVK loaded.",
+      "next": "The game's DXVK not loaded at all (step 4c): creates and the object getters are answered on the game side, and Present, GetData, Reset and the queries take the host's answers (tested in game); next, no DXVK loaded.",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",
