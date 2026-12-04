@@ -6,8 +6,13 @@ Last updated: 2026-12-04. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-04)
 
-**Where it stopped:** **5c is built and bench-tested; its in-game check is
-run 27** (plan below, "Run 27"). The render host never outlives the game:
+**Where it stopped:** **5c is done** (run 27, in game, 2026-12-04). The
+render host never outlives the game. Run 27a: `GTAIV.exe` ended in Task
+Manager with the host working; the host logged `stopped: the game exited`
+and its whole summary (6,894 frames, 0 errors) and exited. Run 27b: the
+host hung at frame 3600, `GTAIV.exe` was ended ~18 s later, and 10 s after
+that the host logged `the game exited 10 s ago and the host is still here
+(replaying, frame 3600): stuck; ending it (code 261)` and went. In short:
 - **How:** a thread in the host (`watchGame`, host `main.cpp`) waits on the
   game's process. The main loop already stops when the game exits (`stopped:
   the game exited`, then its summary). If it hasn't finished `--exit-grace`
@@ -103,7 +108,7 @@ normal game, and the log says why:
   (`Real=`), for the release's plain-game install to set. The host dying
   *after* it was ready is 5b.
 
-**Next:** run 27 (5c in game), then 5d's in-game checks (fullscreen, focus,
+**Next:** 5d's in-game checks (fullscreen, focus,
 Windows events) and 5e (the host never outlives the game:
 a job object).
 
@@ -216,14 +221,15 @@ the game.
 | **Milestone 4** | **Complete** (2026-12-03): the game runs with no DXVK and no GPU driver in its process, and gets ~1.7 GB of its address space back |
 | 5a: the host can't start → the game's own DXVK (`host.cpp`, `loopback.cpp`) | **Tested in game** (run 25, 2026-12-03): a host that exits during its start, and one that hangs (ended after 15 s); each time the game ran as normal on FusionFix's DXVK, the reason logged. Bench: missing, exits, hangs. The host starts at the GameDxvk=0 decision and must say `Ready` within `HostStartSeconds`; otherwise pass-through on `Real=` |
 | 5b: the host stops mid-game → a message and a clean exit (`host.cpp`, host `main.cpp`) | **Tested in game** (run 26, 2026-12-04): ended, hung and crashed hosts each gave the right reason, code 91 and no host left. The message comes from `RenderHost.exe --message` (in the game's process its OK took no clicks), and the game ends once it's up: in run 26d the game's window went as the message came, and the mouse worked. The host logs crashes and writes `RenderHost.dmp`, and exits with 260 on a lost device. Bench: 20 modes |
-| 5c: the host never outlives the game (host `main.cpp`, `watchGame`) | **Built** (2026-12-04), bench-tested: the host's watchdog thread ends it (code 261, logged) if it's still there 10 s (`--exit-grace`) after the game went; a working host goes at once with its summary. Not a job object: that would kill it at every game exit, before its summary. In game: run 27 |
-| 5 | Started: queries and Reset through the host (tested), 5a and 5b done, 5c and 5d built |
+| 5c: the host never outlives the game (host `main.cpp`, `watchGame`) | **Tested in game** (run 27, 2026-12-04): the game ended from Task Manager with the host working (it stopped with its summary) and with it hung (it ended itself 10 s later, code 261, logged). Bench-tested: the host's watchdog thread ends it (code 261, logged) if it's still there 10 s (`--exit-grace`) after the game went; a working host goes at once with its summary. Not a job object: that would kill it at every game exit, before its summary |
+| 5 | Started: queries and Reset through the host (tested), 5a, 5b and 5c done, 5d built |
 | 6 | Not started |
 
-**Game folder right now:** run 26's last session, 26d (`-Dev -Loopback
+**Game folder right now:** run 27's last session, 27b (`-Dev -Loopback
 -RenderHost -Present -NoGameDraws -NoGameDxvk -HostArgs "--fail-after 3600
-hang"`), unless `-Normal` was run after it: the host hangs about a minute
-in, every time. Run `.\tools\gta-mode.ps1 -Normal` before normal
+hang" -HostHangSeconds 120`), unless `-Normal` was run after it: the host
+hangs about a minute in, every time, and the game then stays frozen for 2
+minutes. Run `.\tools\gta-mode.ps1 -Normal` before normal
 play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -1108,7 +1114,17 @@ noting: whether the message is in front and the mouse can reach it
 (GTA IV clips and hides the cursor; the proxy lets the clip go), and
 whether the game's window minimized.
 
-## Run 27 (the host never outlives the game, 5c): to do
+## Run 27 (the host never outlives the game, 5c): done, 2026-12-04
+
+**Results** (`captures\runs\27a`, `27b`). **A:** the host logged `stopped:
+the game exited; 116.7 s` at 17:07:20.561, then its summary (6,894 frames,
+0 errors), and exited with nothing from its watchdog. **B:** the host hung
+at frame 3600 (17:09:53.127); `GTAIV.exe` was ended about 18 s later, and at
+17:10:21.493 the host logged `the game exited 10 s ago and the host is
+still here (replaying, frame 3600): stuck; ending it (code 261)`. The
+proxy's log ends mid-report in both, as a killed game's does.
+
+The plan, as it was:
 
 Two short sessions, each ended by ending `GTAIV.exe` in Task Manager
 (Ctrl+Shift+Esc, the Details tab, End task). Both with no DXVK in the game.
@@ -1141,8 +1157,8 @@ Manager after `GTAIV.exe` went.
 4. Milestone 5: drafted in ROADMAP.md (2026-12-03), steps 5a–5e. 5a (the
    game falls back to its own DXVK when the host can't start) is done
    (run 25). 5b (a clean exit when the host dies) is done (run 26). 5c
-   (the host never outlives the game) is built and bench-tested (run 27
-   next).
+   (the host never outlives the game) is done (run 27). Next: 5d's
+   in-game checks, then 5e.
 5. The Nexus page (the mod is to be called **Headroom**): a plan in
    `docs/nexus-page.md` (2026-12-03), with what it
    needs first and the decisions made (name, permissions, AI disclosure).

@@ -972,14 +972,16 @@ Steps, roughly in order of what a public release needs:
       `-crashes`, `-devicelost`, `-stalls` (the host's `--fail-after
       <n> hang|crash|device-lost`), each checking the reason, exit code
       91, no host left and the host's log (and dump).
-- [ ] **5c. The host never outlives the game.** It already exits when the
+- [x] **5c. The host never outlives the game.** It already exits when the
       game does (it waits on the game's process). Make it certain: the
       proxy puts the host in a job object that kills it when the game's
       last handle closes, so a game crash or Task Manager kill can't leave
       a `RenderHost.exe` behind holding the GPU. In game: end `GTAIV.exe`
       from Task Manager and check the host is gone, and its log says why.
 
-      **Built (2026-12-04), bench-tested; in game next (run 27).** Not a
+      **Done (run 27, 2026-12-04).** In game, `GTAIV.exe` ended from Task
+      Manager: with the host working it stopped with its summary; with it
+      hung it ended itself 10 s later, code 261, logged. Not a
       job object after all: one that kills the host when the game's last
       handle closes would kill it at every game exit, normal ones too,
       before it writes its summary. The host already stops when the game
