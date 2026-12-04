@@ -1,16 +1,19 @@
 # Status and next steps
 
-Last updated: 2026-12-02. For the plan and the detailed findings, see
+Last updated: 2026-12-03. For the plan and the detailed findings, see
 [ROADMAP.md](ROADMAP.md). For how to build and use each tool, see
 [README.md](README.md).
 
-## Resume here (2026-12-02)
+## Resume here (2026-12-03)
 
-**Where it stopped:** step 4c (the game's DXVK not loaded at all) is
-**done: all its parts are tested in game** (runs 19–23). **In run 23 the
-game ran a normal session with no DXVK and no GPU driver in its process.**
-Against run 22, peak address space use fell from 3,523 to 1,879 MB, and the
-lowest largest free block rose from 431 to 1,948 MB (see "Run 23" below).
+**Where it stopped:** **milestone 4 is complete.** Run 24 measured it: the
+same 14-minute route, played as the game normally runs and with no DXVK in
+the game. **Peak address space use fell from 3,638 to 1,943 MB (−1,695 MB),
+and the lowest largest free block rose from 331 to 1,890 MB.** With DXVK in
+the game, the largest free block fell below 500 MB at 81 s and SISCO's brake
+cut its budget from 4000 to 2133 MB; without it, the largest free block never
+went below 1,890 MB and SISCO kept 4000 MB all session (see "Run 24" below).
+Step 4c (the game's DXVK not loaded at all) was tested in runs 19–23.
 
 **Part 4b: no DXVK in the game** (`GameDxvk=0`, `gta-mode.ps1
 -NoGameDxvk`):
@@ -59,14 +62,12 @@ lowest largest free block rose from 431 to 1,948 MB (see "Run 23" below).
   read-only locks, volume textures, `GetType`, `GetDataSize`,
   `GetStreamSourceFreq`, and a texture only a state block holds.
 
-**Next:** run 24, milestone 4's last step: measuring the address space
-properly (see "Run 24" below). **Started 2026-12-02 but not done:**
-session A (the baseline) hit a GPU hang (the driver, not us), then
-stuttered; it gets redone after a reboot. The same long session, played as the game
-normally runs (`-Normal -Diag`) and with `-NoGameDxvk`. Run 23 against run
-22 is a first look, but run 22 isn't the normal game (DXVK drew nothing
-there) and the two sessions weren't the same route. `tools\save-run.ps1`
-keeps each session's logs, and `tools\compare-addrspace.py` compares two.
+**Next:** milestone 5 (sync points and lifecycle). Much of it already
+works in game (Reset through the host, runs 20b–23; query `GetData` from the
+host; GTA IV makes no read-backs), so the first step is to list what's left:
+device loss and the host going away (a clean message and exit instead of a
+dead screen), alt-tab in exclusive fullscreen, and the getters GTA IV never
+calls (see "Open questions" below).
 
 **Waiting on:** the Nvidia tester's results. `GTAIV-render-test-fbe79cc.zip`
 went out first; `GTAIV-render-test-8654031.zip` (with lock staging, kept
@@ -117,11 +118,13 @@ the game.
 | 4c, step 3: the host's answers (`HostAnswers`, host.h) | **Tested in game** (run 21, 2026-12-02): IDirect3D9's and the device's queries, `TestCooperativeLevel` and `Reset` take the host's answer (the game's DXVK checks it, 0 differ); `Present` tells the game `D3D_OK`; query `GetData` asks only the host and is the only sync call left a frame; `GetFVF` from the FVF worked out at the declaration's create (verify: 0 mismatches) |
 | 4c, step 4a: nothing GTA IV calls needs the game's DXVK | **Tested in game** (run 22, 2026-12-02: the only sync calls in a 6-minute session are `GetData`, the host-answered `GetDeviceCaps`, `GetDisplayMode` and `Reset`, and the last `Release`; verify 0 mismatches over 1.53 million cached answers): queries, state blocks, texture levels and the device's swap chain, back buffers and depth stencil made on the game side; the shadow starts from DXVK's defaults at `CreateDevice` and each `Reset`; the device's count kept on the game side. The game's DXVK is still loaded, to check against |
 | 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Tested in game** (run 23, 2026-12-02: a 5-minute session with two Resets, no DXVK or GPU driver in the game process, no call that needed a real object, host 0 errors, ~60 fps; peak address space 1,879 MB against run 22's 3,523). The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
+| 4: measuring the address space (run 24) | **Done** (2026-12-03): the same 14-minute route, normal game against no DXVK in the game. Peak use 3,638 → 1,943 MB, lowest largest free block 331 → 1,890 MB; the GPU driver's 747 MB and ~930 MB of unrecorded memory gone; SISCO's brake (budget 4000 → 2133 MB) not needed |
+| **Milestone 4** | **Complete** (2026-12-03): the game runs with no DXVK and no GPU driver in its process, and gets ~1.7 GB of its address space back |
 | 5–6 | Not started |
 
-**Game folder right now:** `-Normal -Diag` (run 24's session A: the
-player's setup plus AddrSpaceDiag). Run `.\tools\gta-mode.ps1 -Normal` before
-normal play.
+**Game folder right now:** run 24's session B (`-Dev -Loopback -RenderHost
+-Present -NoGameDraws -NoGameDxvk`, the proxy as `vulkan.dll`). Run
+`.\tools\gta-mode.ps1 -Normal` before normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
@@ -794,7 +797,7 @@ at the end. **The game ran with no DXVK in its process.**
     `python -I tools\compare-addrspace.py captures\runs\22 captures\runs\23`
     gives the table above.
 
-## Run 24 (measuring the address space, milestone 4's last step): to do
+## Run 24 (measuring the address space, milestone 4's last step): done, 2026-12-03
 
 Two sessions of the same play, each from a fresh start: the game as it
 normally runs, then with no DXVK in the game. AddrSpaceDiag runs in both.
@@ -832,28 +835,59 @@ this short, it shows the baseline: 3,152 MB used and a 759 MB largest free
 block at 71 s (run 23: 1,643 MB and 2,043 MB at 60 s), with the GPU
 driver at 762 MB and unrecorded memory at 727 MB.
 
-**Where it stands (2026-12-02, stopped for the night):** session A still
-to do, after a reboot. The game folder is in `-Normal -Diag`, so session A
-needs no setup: start the game, play the route, quit,
-`.\tools\save-run.ps1 24a`. Then session B as above.
+**Run 24 itself (2026-12-03, after a reboot):** both sessions played the
+same route, 845 s (A) and 864 s (B), quit from the menu, saved as
+`captures\runs\24a` and `24b`. `python -I tools\compare-addrspace.py
+captures\runs\24a captures\runs\24b`:
 
-What to look for (`python -I tools\compare-addrspace.py captures\runs\24a
-captures\runs\24b`):
-- Peak use and the lowest largest free block, and when each session's
-  largest free block first fell below 1,500, 1,000 and 500 MB.
-- **SISCO's brake** in A (`brake held at ... budget 4000 -> ...`) and
-  none in B. With no brake, SISCO keeps its 4000 MB budget, so the game's
-  own share may grow in B: that's the point, more streaming.
-- The driver and unrecorded categories at 0 and near 0 in B, as in run 23.
+| Over the session | 24a (normal game) | 24b (no DXVK in the game) | Difference |
+|---|---|---|---|
+| Peak used | 3,638 MB | 1,943 MB | **−1,695 MB** |
+| Lowest largest free block | 331 MB | **1,890 MB** | +1,559 MB |
+| Lowest free | 458 MB | 2,153 MB | +1,695 MB |
+| Peak: Game | 1,095 MB | 1,356 MB | +261 MB |
+| Peak: GPU driver | 747 MB | 0 MB | −747 MB |
+| Peak: Renderer (DXVK, or our proxy) | 374 MB | 99 MB | −275 MB |
+| Peak: Unrecorded | 1,000 MB | 67 MB | −933 MB |
+| Peak: Mods | 121 MB | 106 MB | −16 MB |
+| Peak: Other (Steam, Social Club) | 154 MB | 168 MB | +14 MB |
+| Peak: Windows code | 94 MB | 87 MB | −7 MB |
+| Largest free block first below 1,500 / 1,000 / 500 MB | 20 / 61 / 81 s | never | |
+
+- **Timeline:** A reached 3,567 MB used and a 427 MB largest free block
+  by minute 2, and stayed at 3,600–3,640 MB and 331–363 MB for the rest.
+  B levelled off at ~1,936 MB used and a 1,890 MB largest free block from
+  minute 3.
+- **SISCO:** in A its brake held at 73 s (budget 4000 → 2645 MB, largest
+  free 506 MB), stepped down four more times to 2133 MB by 281 s, and set
+  that as its ceiling at 20:34 ("address space flat, world pressing"). In B
+  it logged no brake: the budget stayed at 4000 MB all session.
+- **The game's own share grew by 261 MB in B**, with SISCO's budget not
+  cut: more of the world streamed in, which is the point. B still used
+  1,700 MB less in all.
+- **The driver and "unrecorded" left together again** (747 + 933 MB), as in
+  run 23. Our proxy in B peaked at 99 MB (64 MB of it the ring).
+- **B, the host:** 0 errors over 51,913 frames in 866.6 s (447 GB of
+  stream), 60 fps in nearly every interval, busy 5–62%. The usual startup
+  `BeginStateBlock` deferred failure only. The proxy never waited for ring
+  space and made no call that needed a real object. Sync calls over the
+  session: `GetData` 54,363, `GetDeviceCaps` 8, `GetDisplayMode` 3,
+  `Reset` 1, `Release` 1. IDirect3D9: 4,037 answers from the host alone.
+- **On screen (the user):** A hitched at the start (loading assets and
+  shaders, the first launch after a reboot), then very smooth. B didn't
+  hitch at all, likely because A had already pulled the game's files into
+  Windows' file cache, so the start of the two isn't a fair comparison.
+- **Milestone 4 is complete.**
 
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
    step 4: done as 4c part 1 (run 19).
 2. ~~Step 4c part 4b~~: tested in game (run 23).
-3. Milestone 4's last step: measure the address space freed. Prepared
-   (`-Normal -Diag`, `save-run.ps1`, `compare-addrspace.py`); run 24
-   measures it.
+3. ~~Milestone 4's last step~~: measured in run 24 (2026-12-03), milestone
+   4 complete.
+4. Milestone 5: list what's left of sync points and lifecycle (see
+   "Resume here").
 
 ## Open questions and loose ends
 

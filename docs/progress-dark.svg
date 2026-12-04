@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="576" viewBox="0 0 880 576" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-<title id="t">Progress: about 72% of the roadmap (estimate)</title>
-<desc id="d">Milestone 0, Measure the address space: 100%, done; Milestone 1, Pass-through D3D9 proxy: 100%, done; Milestone 2, Command stream, in one process: 100%, done; Milestone 3, Out-of-process render host: 100%, done; Milestone 4, Resources out of the game: 83%, in progress; Milestone 5, Sync points and lifecycle: 0%, not started; Milestone 6, Performance, compatibility, release: 0%, not started</desc>
+<title id="t">Progress: about 75% of the roadmap (estimate)</title>
+<desc id="d">Milestone 0, Measure the address space: 100%, done; Milestone 1, Pass-through D3D9 proxy: 100%, done; Milestone 2, Command stream, in one process: 100%, done; Milestone 3, Out-of-process render host: 100%, done; Milestone 4, Resources out of the game: 100%, done; Milestone 5, Sync points and lifecycle: 0%, not started; Milestone 6, Performance, compatibility, release: 0%, not started</desc>
 <rect x="0.5" y="0.5" width="879" height="575" rx="12" fill="#191919" stroke="rgba(255,255,255,0.10)"/>
 <text x="28" y="44" font-size="18" font-weight="600" fill="#efefef">Progress</text>
-<text x="28" y="66" font-size="13" fill="#9c9c9c">Out-of-process rendering for GTA IV · updated 2026-12-02</text>
-<text x="28" y="148" font-size="56" font-weight="600" fill="#efefef">72%</text>
+<text x="28" y="66" font-size="13" fill="#9c9c9c">Out-of-process rendering for GTA IV · updated 2026-12-03</text>
+<text x="28" y="148" font-size="56" font-weight="600" fill="#efefef">75%</text>
 <text x="28" y="174" font-size="13" fill="#9c9c9c">of the roadmap (estimate)</text>
 <rect x="28" y="190" width="240" height="8" rx="4" fill="#1f3248"/>
-<rect x="28" y="190" width="172" height="8" rx="4" fill="#338ced"/>
+<rect x="28" y="190" width="180" height="8" rx="4" fill="#338ced"/>
 <rect x="300" y="92" width="268" height="66" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.10)"/>
 <text x="316" y="122" font-size="22" font-weight="600" fill="#efefef">60 fps</text>
 <text x="316" y="144" font-size="12.5" fill="#9c9c9c">in game, through the command buffer</text>
 <rect x="584" y="92" width="268" height="66" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.10)"/>
-<text x="600" y="122" font-size="22" font-weight="600" fill="#efefef">~1.2 GB</text>
-<text x="600" y="144" font-size="12.5" fill="#9c9c9c">used by the renderer, to move out</text>
+<text x="600" y="122" font-size="22" font-weight="600" fill="#efefef">1.7 GB</text>
+<text x="600" y="144" font-size="12.5" fill="#9c9c9c">of the game&#x27;s address space freed</text>
 <rect x="300" y="174" width="268" height="66" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.10)"/>
 <text x="316" y="204" font-size="22" font-weight="600" fill="#efefef">31,832</text>
 <text x="316" y="226" font-size="12.5" fill="#9c9c9c">game frames mirrored live in a 64-bit process</text>
 <rect x="584" y="174" width="268" height="66" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.10)"/>
-<text x="600" y="204" font-size="22" font-weight="600" fill="#efefef">4 of 7</text>
+<text x="600" y="204" font-size="22" font-weight="600" fill="#efefef">5 of 7</text>
 <text x="600" y="226" font-size="12.5" fill="#9c9c9c">milestones complete</text>
 <line x1="28" y1="262" x2="852" y2="262" stroke="#303030"/>
 <text x="28" y="294" font-size="14" font-weight="600" fill="#efefef">Milestones</text>
@@ -49,9 +49,9 @@
 <text x="28" y="441" font-size="13" fill="#9c9c9c">4</text>
 <text x="50" y="441" font-size="14" fill="#efefef">Resources out of the game</text>
 <rect x="372" y="432" width="300" height="8" rx="4" fill="#1f3248"/>
-<rect x="372" y="432" width="250" height="8" rx="4" fill="#338ced"/>
-<text x="724" y="441" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#efefef">83%</text>
-<text x="740" y="441" font-size="13" fill="#9c9c9c">◐ in progress</text>
+<rect x="372" y="432" width="300" height="8" rx="4" fill="#338ced"/>
+<text x="724" y="441" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#efefef">100%</text>
+<text x="740" y="441" font-size="13" fill="#9c9c9c">✓ done</text>
 <text x="28" y="471" font-size="13" fill="#9c9c9c">5</text>
 <text x="50" y="471" font-size="14" fill="#efefef">Sync points and lifecycle</text>
 <rect x="372" y="462" width="300" height="8" rx="4" fill="#1f3248"/>

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "note": "Edit this file, then run: python -I tools/gen_progress.py. Step states: done (works, tested in the game or against its data), built (works outside the game, not yet tested in it), todo. Each milestone's weight is its share of the whole project. A stat value of {milestones_done} is filled in by the script.",
   "credit": {
     "done": 1.0,
@@ -12,8 +12,8 @@
       "label": "in game, through the command buffer"
     },
     {
-      "value": "~1.2 GB",
-      "label": "used by the renderer, to move out"
+      "value": "1.7 GB",
+      "label": "of the game's address space freed"
     },
     {
       "value": "31,832",
@@ -141,8 +141,8 @@
       "id": "4",
       "name": "Resources out of the game",
       "weight": 20,
-      "works": "The game runs with no DXVK and no GPU driver in its process: the render host makes the devices, answers every query and draws every frame.",
-      "next": "Measuring the address space freed: a long session with DXVK in the game against the same session without it. First look (run 23, no DXVK or GPU driver in the game): peak use 1,879 MB against 3,523 MB with DXVK loaded.",
+      "works": "The game runs with no DXVK and no GPU driver in its process: the render host makes the devices, answers every query and draws every frame. Over the same 14-minute route, peak address space use fell from 3,638 to 1,943 MB and the largest free block never went below 1,890 MB (331 MB in the normal game).",
+      "next": "-",
       "steps": [
         {
           "name": "the host answers IDirect3D9's queries",
@@ -166,7 +166,7 @@
         },
         {
           "name": "measure the address space freed",
-          "state": "todo"
+          "state": "done"
         }
       ]
     },

@@ -810,7 +810,8 @@ the main menu renders.
               with no DXVK in its process. The only calls without a real
               object are the three DXVK fails too, and the host has 0
               errors.
-            - Then measure the address space (milestone 4's last step).
+            - Then measure the address space (milestone 4's last step):
+              **done**, run 24, 2026-12-03 (below, under milestone 4).
 - [x] **Step 1, the live mirror** (2026-11-27). The proxy side is
       `host.cpp` and the ring layout is `ring.h`: 64 MB by default, one
       writer and one reader, an event each way, the same layout on x86 and
@@ -864,6 +865,14 @@ actually frees address space.
       targets, depth surfaces,
       default-pool surfaces that aren't dynamic, and read-only locks still
       go to the game's DXVK.
+- [x] **The address space freed** (run 24, 2026-12-03; milestone 4
+      complete). The same 14-minute route, played as the game normally
+      runs and with no DXVK in the game (step 4c): peak use 3,638 →
+      1,943 MB, the lowest largest free block 331 → 1,890 MB. The GPU
+      driver (747 MB) and the unrecorded memory (~930 MB, the driver's,
+      mapped by the kernel) leave the game. SISCO's address-space brake,
+      which cut its streaming budget from 4000 to 2133 MB in the normal
+      game, never fires, and the game's own share grew by 261 MB.
 
 ### 5. Sync points and lifecycle
 Queries, `GetRenderTargetData`, `Reset`, device loss, alt-tab, resolution
