@@ -212,7 +212,7 @@
       "name": "Performance, compatibility, release",
       "weight": 15,
       "works": "-",
-      "next": "Frame times close to in-process; works with FusionFix and SISCO; an installer and a public release.",
+      "next": "Frame times close to in-process; tested with popular mods (FusionFix, SISCO, DXVK, ReShade, ENB, trainers, texture packs); an installer and a public release.",
       "steps": [
         {
           "name": "frame-time parity",
@@ -223,7 +223,7 @@
           "state": "todo"
         },
         {
-          "name": "FusionFix and SISCO compatibility",
+          "name": "compatibility with popular mods",
           "state": "todo"
         },
         {

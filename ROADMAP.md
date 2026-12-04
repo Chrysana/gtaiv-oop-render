@@ -985,7 +985,10 @@ GTA IV is CPU-bound and makes many draw calls, so the per-call encode cost has
 to be tiny: batching, and no system call per D3D9 call. Compare frame times
 with the in-process path. Test with FusionFix and SISCO. SISCO sizes its
 budget from free address space, so coordinate with its author once there are
-results.
+results. Then the other big mods: the test list, grouped by how each reaches
+the game, is in `docs/nexus-page.md` ("Compatibility testing"). Measure the
+plain game too (Windows' Direct3D 9, not DXVK, in the game), the comparison
+milestone 0 planned and never ran.
 
 - **Beyond 60 fps (late addition).** 60 fps is the target: the engine has
   known oddities at higher frame rates. Players will still run at 120 fps or

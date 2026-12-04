@@ -21,7 +21,7 @@ itself. See [ROADMAP.md](ROADMAP.md) for the plan and the reasoning.
 | **3. Out-of-process render host** | ✅ done | RenderHost.exe, a 64-bit process, draws every frame the player sees through x64 DXVK at 60 fps, with the game's DXVK profile; the game's own DXVK draws nothing (0.5% GPU against the host's 28%). The host answers the game's sync calls (0 mismatches) and paces the game. | - |
 | **4. Resources out of the game** | ✅ done | The game runs with no DXVK and no GPU driver in its process: the render host makes the devices, answers every query and draws every frame. Over the same 14-minute route, peak address space use fell from 3,638 to 1,943 MB and the largest free block never went below 1,890 MB (331 MB in the normal game). | - |
 | **5. Sync points and lifecycle** | 🚧 in progress (39%) | Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset. | 5a: the game falls back to its own DXVK when the render host can't start. Then a clear message and a clean exit when the host dies (5b), and no host left behind (5c). |
-| **6. Performance, compatibility, release** | ⬜ not started | - | Frame times close to in-process; works with FusionFix and SISCO; an installer and a public release. |
+| **6. Performance, compatibility, release** | ⬜ not started | - | Frame times close to in-process; tested with popular mods (FusionFix, SISCO, DXVK, ReShade, ENB, trainers, texture packs); an installer and a public release. |
 
 *Updated 2026-12-03. How the estimate works: `docs/progress.json`.*
 <!-- progress:end -->

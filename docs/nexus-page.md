@@ -47,17 +47,32 @@ images, 5 videos and 8 articles carry the visuals instead of the description.
 ## Outline
 
 **Name:** Headroom. **About this mod** (Nexus's one-line summary): "Runs GTA
-IV's renderer in a separate 64-bit process, giving the game about 1.7 GB of
-its 4 GB back."
+IV's renderer in a separate 64-bit process, giving the game up to about
+1.7 GB of its 4 GB back." (1.7 GB is the DXVK figure; see #4 for the plain
+game's.)
+
+**The two setups the page has to speak to.** GTA IV is a native Direct3D 9
+game; DXVK is only there when a mod puts it there:
+- **Plain game:** Windows' Direct3D 9 runtime and the graphics driver's
+  Direct3D 9 part run inside the game. Headroom moves both out, and goes
+  in as `d3d9.dll`.
+- **Modded with DXVK** (FusionFix, or a standalone DXVK mod): DXVK and the
+  driver's Vulkan part run inside the game. Headroom moves both out. With
+  FusionFix it goes in as `vulkan.dll`; with a standalone DXVK mod, in
+  place of that mod's `d3d9.dll`.
+In both cases the frames are drawn by DXVK x64 in `RenderHost.exe`. For
+a plain-game player that's a change of renderer as well (see #6).
 
 1. **Banner**, and the fact strip: Game (any version in principle;
    tested on the Complete Edition 1.2.0.59), Install (a few files),
    Requires (64-bit Windows 10/11, a Vulkan GPU; DXVK x64 included).
 2. **What it does.** GTA IV is a 32-bit game: 4 GB of address space, at
-   most, for everything. The graphics driver and DXVK live inside those
-   4 GB, about 1.7 GB of it in a long session. This mod moves them into a
-   separate 64-bit process that draws every frame, so the game gets that
-   space back. It looks and plays the same.
+   most, for everything. Whatever draws the game lives inside those 4 GB
+   too: on a plain install, Windows' Direct3D 9 and the graphics driver;
+   with FusionFix or another DXVK mod, DXVK and the driver. In a long
+   session with DXVK that's about 1.7 GB. This mod moves the renderer and
+   the driver into a separate 64-bit process that draws every frame, so
+   the game gets that space back either way. It looks and plays the same.
 3. **What the problem looks like.** Running out of address space: SISCO's
    brake cutting the streaming budget (the world thins out), out-of-memory
    crashes with big mod setups.
@@ -70,9 +85,22 @@ its 4 GB back."
    The machine named (RX 9070 XT, FusionFix + SISCO), plus the Nvidia
    tester's numbers once they're in, and "the driver's share differs by
    GPU and driver".
+   **The plain game's figure is still to measure.** Run 24 compared
+   FusionFix's DXVK with Headroom. The page also needs the plain game:
+   Windows' Direct3D 9 and the driver's Direct3D 9 part, against Headroom
+   (milestone 0 listed this comparison and never ran it). Two sources:
+   a session on this PC with FusionFix's renderer set to Direct3D 9 (SISCO
+   off: it doesn't support Direct3D 9), and the Nvidia tester's package,
+   whose baseline session is the plain Steam game. Then say both numbers,
+   or the smaller one if they differ a lot.
 5. **How it was tested.** The same save and route, AddrSpaceDiag's
    snapshots every 10 s, how many runs. Frame times (milestone 6).
 6. **What you give up.** Kept honest and near the top half:
+   - **on a plain install, the renderer changes:** frames come from DXVK
+     (Vulkan) instead of Windows' Direct3D 9. That needs a Vulkan GPU,
+     and DXVK's usual behaviour comes with it (shaders compiled the first
+     time they're seen; its GTA IV settings are included). Most GTA IV
+     players already use DXVK for its performance, but it's a change;
    - the Steam overlay (and with it Steam's screenshot key) doesn't show
      in game; Steam's fps counter still does;
    - anything that hooks Direct3D inside the game (overlays, ReShade,
@@ -80,13 +108,10 @@ its 4 GB back."
      `RenderHost.exe` instead (to test: RTSS, ReShade);
    - one more process, using part of one CPU core;
    - frame-time cost (milestone 6's number).
-7. **Compatibility.** FusionFix: yes. SISCO: yes, and it gains the most
-   (its brake stops firing). Each other popular mod tested or listed as
-   unknown. Two to look at closely: upscaler mods that hook the renderer
-   inside the game (a DLSS/FSR mod that requires FusionFix turns up in
-   searches), and RTX Remix (gta4-rtx), which replaces the renderer
-   itself, so the two can't run together. Linux, Proton and Steam Deck:
-   unknown until tested.
+7. **Compatibility.** A table from the test list below: each mod tested,
+   with "works", "works, with a note", "doesn't work (why)" or "not
+   tested". FusionFix: yes. SISCO: yes, and it gains the most (its brake
+   stops firing). Linux, Proton and Steam Deck: unknown until tested.
    **Game versions:** the proxy doesn't touch the game's code, only its
    Direct3D 9 calls, so any version should work; say that it has only
    been tested on the Complete Edition. Without FusionFix the proxy goes
@@ -106,6 +131,59 @@ its 4 GB back."
 12. **How it was made.** Said plainly: planned and tested by a person
     (the author), coded with AI (Claude). Every claim on the page comes
     from in-game test runs, and the logs and method are on GitHub.
+
+## Compatibility testing: the big mods
+
+Picked from Nexus's most-endorsed GTA IV mods (checked 2026-12-03), grouped
+by how each reaches the game, since that decides whether Headroom can work
+with it. Each gets a session with Headroom (`-NoGameDxvk`) and, where it
+matters, AddrSpaceDiag.
+
+**1. Renderer and graphics mods (the real risk).** They hook Direct3D 9
+inside the game, or are the renderer themselves. With Headroom there's no
+device in the game for them to hook.
+- **FusionFix** (mod 716): tested since milestone 1. Its shaders and
+  effects come through the game's own calls, so they work.
+- **DLSS-IV** (by ChunkLeChuck, SISCO's author): native DLSS, FSR and XeSS,
+  frame generation and HDR; needs FusionFix. It must reach the GPU's own
+  images, most likely through DXVK's interop, as SISCO does, and the
+  proxy's interop stub has no real Vulkan objects to give it. Expect it
+  not to work in the game process. Worth raising with the author
+  together with SISCO: it could only work running inside the host.
+- **Standalone DXVK mods:** "GTA4 DXVK" (DIRECREEP, one of the three most
+  endorsed) and "DXVK GPLAsync" (ValentynL). Both are a `d3d9.dll` in the
+  game folder: the same file Headroom takes on an install without
+  FusionFix. Headroom brings its own DXVK, so it replaces them; test that,
+  and whether the host should read the player's `dxvk.conf`.
+- **ReShade presets** ("Photorealistic Visuals", "Cinematic IVisuals"):
+  ReShade is a `d3d9.dll` (or `dxgi.dll`) in the game folder and hooks the
+  device there. To test: ReShade x64 loaded in `RenderHost.exe` instead,
+  in front of its DXVK. If that works, ReShade presets keep working, and
+  the page can say how to set it up.
+- **ENB** ("iCEnhancer 3.0 Natural", "Excellent ENB"): ENB's GTA IV
+  `d3d9.dll` is 32-bit only and made for the game's own process. Expect it
+  not to work; test to be sure, and say so plainly.
+- **RTX Remix** (gta4-rtx; "Rivers of Blood" ships an RTX Remix version):
+  Remix is the renderer itself, so it can't run with Headroom. Say so.
+
+**2. Script and gameplay mods (should just work).** ASI or script mods
+that use the game's own functions and don't touch Direct3D: "Liberty's
+Legacy Trainer" (the most endorsed), "Simple Native Trainer", "Liberty City
+Customs", "Realistic Handling and Physics". A trainer's menu is drawn by
+the game, so it should show. A short session each: load, open the menu or
+use the feature, drive.
+
+**3. Texture and model packs (where Headroom should shine).** No hooks,
+just bigger assets, which fill the address space faster: "Warcaco Graphics
+Mod" (874 MB of textures), "Higher Resolution Vehicle Pack" and "Higher
+Resolution Miscellaneous Pack" (Ash735). A run-24-style comparison with one
+of them installed is the page's best evidence: the normal game against
+Headroom with a heavy pack, as SISCO's page measured with its doubled
+texture pack.
+
+**4. Data mods (low risk).** Timecycles ("DayL's Natural Timecycle"), sound
+("GTA 4 Sound Overhaul"), saves: nothing for Headroom to touch. One check
+that a timecycle's look is unchanged is enough.
 
 **Optional file:** AddrSpaceMon, the live monitor, so players can watch
 their own address space with and without the mod. It's the most convincing
@@ -131,11 +209,16 @@ thing the page can offer: the claim checked on the player's own PC.
   uncapped, compatibility checks, and the install story (which file goes
   where, with and without FusionFix).
 - **The Nvidia tester's results,** so the page doesn't rest on one AMD PC.
+- **The plain game's figure** (#4): Windows' Direct3D 9 against Headroom.
+- **The compatibility tests** above, and the heavy-texture-pack
+  comparison.
 - **SISCO's author:** SISCO's page says GTA IV's own renderer isn't
   supported and DXVK is required. With this mod, SISCO's DXVK check is
   answered by the proxy's stub. Show the author run 24 (their brake never
   fires) before the page claims SISCO compatibility. ROADMAP milestone 6
-  already plans to coordinate with them.
+  already plans to coordinate with them. They also wrote DLSS-IV, which
+  likely can't work with Headroom as things stand (see the compatibility
+  tests): one conversation covers both.
 - **FusionFix:** no contact expected (decided 2026-12-03). The proxy
   installs as `vulkan.dll`, the file FusionFix's renderer switcher loads,
   replacing their DXVK, as SISCO did. So the installer and the page have to
@@ -158,8 +241,9 @@ thing the page can offer: the claim checked on the player's own PC.
 - **AI disclosure:** yes, plainly: human planning and testing, AI coded.
   Also set Nexus's AI permission field to match, and check Nexus's
   current rules for anything else they ask of AI-made mods.
-- **Contacting authors:** SISCO's author, yes (with run 24's results).
-  FusionFix's team, no.
+- **Contacting authors:** SISCO's author (also DLSS-IV's), yes, once
+  Headroom is ready to release, with run 24's results. FusionFix's team,
+  no.
 
 ## The name: Headroom (decided 2026-12-03)
 
