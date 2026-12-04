@@ -6,15 +6,14 @@ Last updated: 2026-12-04. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-04)
 
-**Where it stopped:** **5b passed run 26 in game except for one thing:
-the message box's OK took no mouse clicks** (Space worked). Each time
-(host ended in Task Manager, hung, crashed) the reason was right, the game
-ended with code 91 after OK, and no `RenderHost.exe` was left. The fix is
-built and bench-tested: **the message is now shown by `RenderHost.exe
---message`, a process of its own, and the game ends as soon as its window
-is up**. Its in-game check is **run 26d** (one session, plan below, "Run
-26"). With no DXVK in the game, the render host stopping mid-game ends the
-game cleanly with a message:
+**Where it stopped:** **5b is done** (run 26, in game, 2026-12-04). With no
+DXVK in the game, the render host stopping mid-game ends the game cleanly
+with a message. Sessions A to C (host ended in Task Manager, hung,
+crashed) each gave the right reason, code 91 and no host left, but the
+message box, shown in the game's process, took no mouse clicks. **Run 26d
+checked the fix: the message now comes from `RenderHost.exe --message`, a
+process of its own; the game's window went and the message came at the
+same moment, and the mouse clicked OK.** Next is 5c. In short:
 - **What counts:** the host exits (any code), crashes (an exception code;
   it logs where and writes `RenderHost.dmp` next to its log), says its GPU
   device was lost (its own `Present` says lost, windowed, so it's the GPU:
@@ -81,7 +80,7 @@ normal game, and the log says why:
   (`Real=`), for the release's plain-game install to set. The host dying
   *after* it was ready is 5b.
 
-**Next:** run 26d (the message from its own process, in game), then 5c (the host never outlives the game:
+**Next:** 5c (the host never outlives the game:
 a job object).
 
 **Before that, milestone 4 was completed.** Run 24 measured it: the
@@ -192,14 +191,14 @@ the game.
 | 4: measuring the address space (run 24) | **Done** (2026-12-03): the same 14-minute route, normal game against no DXVK in the game. Peak use 3,638 → 1,943 MB, lowest largest free block 331 → 1,890 MB; the GPU driver's 747 MB and ~930 MB of unrecorded memory gone; SISCO's brake (budget 4000 → 2133 MB) not needed |
 | **Milestone 4** | **Complete** (2026-12-03): the game runs with no DXVK and no GPU driver in its process, and gets ~1.7 GB of its address space back |
 | 5a: the host can't start → the game's own DXVK (`host.cpp`, `loopback.cpp`) | **Tested in game** (run 25, 2026-12-03): a host that exits during its start, and one that hangs (ended after 15 s); each time the game ran as normal on FusionFix's DXVK, the reason logged. Bench: missing, exits, hangs. The host starts at the GameDxvk=0 decision and must say `Ready` within `HostStartSeconds`; otherwise pass-through on `Real=` |
-| 5b: the host stops mid-game → a message and a clean exit (`host.cpp`, host `main.cpp`) | **Tested in game** (run 26, 2026-12-04) but for the mouse: ended, hung and crashed hosts each gave the right reason, code 91 and no host left; the box's OK took Space but no clicks. Now the message comes from `RenderHost.exe --message` and the game ends once it's up (bench: 20 modes). The host logs crashes and writes `RenderHost.dmp`, and exits with 260 on a lost device. In game: run 26d |
-| 5 | Started: queries and Reset through the host (tested), 5a done, 5b and 5d built |
+| 5b: the host stops mid-game → a message and a clean exit (`host.cpp`, host `main.cpp`) | **Tested in game** (run 26, 2026-12-04): ended, hung and crashed hosts each gave the right reason, code 91 and no host left. The message comes from `RenderHost.exe --message` (in the game's process its OK took no clicks), and the game ends once it's up: in run 26d the game's window went as the message came, and the mouse worked. The host logs crashes and writes `RenderHost.dmp`, and exits with 260 on a lost device. Bench: 20 modes |
+| 5 | Started: queries and Reset through the host (tested), 5a and 5b done, 5d built |
 | 6 | Not started |
 
-**Game folder right now:** run 26's last session, C (`-Dev -Loopback
+**Game folder right now:** run 26's last session, 26d (`-Dev -Loopback
 -RenderHost -Present -NoGameDraws -NoGameDxvk -HostArgs "--fail-after 3600
-crash"`), unless `-Normal` was run after it: the host crashes about a
-minute in, every time. Run `.\tools\gta-mode.ps1 -Normal` before normal
+hang"`), unless `-Normal` was run after it: the host hangs about a minute
+in, every time. Run `.\tools\gta-mode.ps1 -Normal` before normal
 play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
@@ -1001,7 +1000,7 @@ wasn't saved; A was played twice more to be sure, both smooth.
   left as it is.
 - **5a is done.**
 
-## Run 26 (the host stops mid-game, 5b): A, B, C done; 26d to do
+## Run 26 (the host stops mid-game, 5b): done
 
 **So far** (`captures\runs\26a`, `26b`): **A passed.** `RenderHost.exe`
 was ended in Task Manager at 16:01:15. The proxy logged `the render host
@@ -1026,7 +1025,17 @@ did nothing; Space pressed it. Fixed by showing it from `RenderHost.exe
 --message` and ending the game once it's up (see "Resume here"). Run 26d
 checks that in game.
 
-**Run 26d (to do), one session:** `.\tools\gta-mode.ps1 -Dev -Loopback
+**Run 26d passed** (`26d`). The host hung at frame 3600 (16:22:09.835);
+the proxy noticed 10.1 s later, ended the host (0.3 s), and the message's
+window was up 2.1 s after that (`showing the message (RenderHost.exe
+--message, pid 38644)`), with `the game exits (code 91)` in the same
+millisecond. On screen: the game stayed frozen until then, then closed as
+the message opened, at the same moment; the mouse clicked OK. So from the
+hang to the message took ~12.5 s: the 10 s limit, then ~2 s for the
+message process to start (the game, frozen, stays up in that time, which
+is the point: the screen is never empty). Not worth shortening now.
+
+The plan for 26d, as it was, one session: `.\tools\gta-mode.ps1 -Dev -Loopback
 -RenderHost -Present -NoGameDraws -NoGameDxvk -HostArgs "--fail-after 3600
 hang"` (installs the new build). Load the save and play; about 65 s after
 launch the game freezes for ~10 s. Then **the game's window should vanish

@@ -925,7 +925,7 @@ Steps, roughly in order of what a public release needs:
       `-hostfails` (a D3D9 that isn't there) and `-hosthangs`
       (`--hang-at-start`, a 2 s limit), each checking that proxytest runs
       on its own DXVK and no `RenderHost.exe` is left.
-- [ ] **5b. The host dies or hangs mid-game: a clear message and a clean
+- [x] **5b. The host dies or hangs mid-game: a clear message and a clean
       exit.** Instead of a frozen screen: the game's window leaves its
       borderless fullscreen (so the message can be seen), a message box
       says the renderer stopped and why (the host's exit code, or "hung"),
@@ -937,8 +937,8 @@ Steps, roughly in order of what a public release needs:
       `RenderHost.exe` from Task Manager mid-session. Optional: a real
       driver reset with `dxcap -forcetdr` (Windows SDK graphics tools).
 
-      **Tested in game (run 26, 2026-12-04) but for the mouse; the fix
-      is built, in game next (run 26d).** In run 26 an ended, a hung and
+      **Done (run 26, 2026-12-04).** Run 26d: the game's window went as
+      the message came, and the mouse clicked OK. In run 26's first sessions an ended, a hung and
       a crashed host each gave the right reason, exit code 91 and no host
       left, but the message box (in the game's process) showed the cursor
       and took no clicks; Space pressed OK. GTA IV reads the mouse through
