@@ -904,7 +904,7 @@ wrong:
 
 Steps, roughly in order of what a public release needs:
 
-- [ ] **5a. The host can't start: the game runs on its own DXVK.** Today
+- [x] **5a. The host can't start: the game runs on its own DXVK.** Today
       `decideGameDxvk` picks `GameDxvk=0` at the first export call, and the
       host starts later, at the first `Direct3DCreate9`. Start the host at
       that decision instead, and if it can't start (missing, refused, or
@@ -912,7 +912,7 @@ Steps, roughly in order of what a public release needs:
       the normal game, with the reason logged. Bench: a `test-proxy.ps1`
       mode with a bad `HostPath`.
 
-      **Built (2026-12-03), bench-tested; run 25 checks it in game.** With
+      **Done (2026-12-03), tested in game in run 25.** With
       `GameDxvk=0`, `decideGameDxvk` starts the host at the first export
       call and `host::start()` waits for its `Ready` (its DXVK loaded, its
       IDirect3D9 made), up to `HostStartSeconds` (default 15). The ring

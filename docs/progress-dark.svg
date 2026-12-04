@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="576" viewBox="0 0 880 576" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
 <title id="t">Progress: about 80% of the roadmap (estimate)</title>
-<desc id="d">Milestone 0, Measure the address space: 100%, done; Milestone 1, Pass-through D3D9 proxy: 100%, done; Milestone 2, Command stream, in one process: 100%, done; Milestone 3, Out-of-process render host: 100%, done; Milestone 4, Resources out of the game: 100%, done; Milestone 5, Sync points and lifecycle: 50%, in progress; Milestone 6, Performance, compatibility, release: 0%, not started</desc>
+<desc id="d">Milestone 0, Measure the address space: 100%, done; Milestone 1, Pass-through D3D9 proxy: 100%, done; Milestone 2, Command stream, in one process: 100%, done; Milestone 3, Out-of-process render host: 100%, done; Milestone 4, Resources out of the game: 100%, done; Milestone 5, Sync points and lifecycle: 54%, in progress; Milestone 6, Performance, compatibility, release: 0%, not started</desc>
 <rect x="0.5" y="0.5" width="879" height="575" rx="12" fill="#191919" stroke="rgba(255,255,255,0.10)"/>
 <text x="28" y="44" font-size="18" font-weight="600" fill="#efefef">Progress</text>
 <text x="28" y="66" font-size="13" fill="#9c9c9c">Out-of-process rendering for GTA IV · updated 2026-12-03</text>
 <text x="28" y="148" font-size="56" font-weight="600" fill="#efefef">80%</text>
 <text x="28" y="174" font-size="13" fill="#9c9c9c">of the roadmap (estimate)</text>
 <rect x="28" y="190" width="240" height="8" rx="4" fill="#1f3248"/>
-<rect x="28" y="190" width="192" height="8" rx="4" fill="#338ced"/>
+<rect x="28" y="190" width="193" height="8" rx="4" fill="#338ced"/>
 <rect x="300" y="92" width="268" height="66" rx="8" fill="#0b0b0b" stroke="rgba(255,255,255,0.10)"/>
 <text x="316" y="122" font-size="22" font-weight="600" fill="#efefef">60 fps</text>
 <text x="316" y="144" font-size="12.5" fill="#9c9c9c">in game, through the command buffer</text>
@@ -55,8 +55,8 @@
 <text x="28" y="471" font-size="13" fill="#9c9c9c">5</text>
 <text x="50" y="471" font-size="14" fill="#efefef">Sync points and lifecycle</text>
 <rect x="372" y="462" width="300" height="8" rx="4" fill="#1f3248"/>
-<rect x="372" y="462" width="150" height="8" rx="4" fill="#338ced"/>
-<text x="724" y="471" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#efefef">50%</text>
+<rect x="372" y="462" width="161" height="8" rx="4" fill="#338ced"/>
+<text x="724" y="471" font-size="13" text-anchor="end" style="font-variant-numeric: tabular-nums" fill="#efefef">54%</text>
 <text x="740" y="471" font-size="13" fill="#9c9c9c">◐ in progress</text>
 <text x="28" y="501" font-size="13" fill="#9c9c9c">6</text>
 <text x="50" y="501" font-size="14" fill="#efefef">Performance, compatibility, release</text>
