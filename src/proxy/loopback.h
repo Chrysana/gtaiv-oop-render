@@ -62,7 +62,8 @@ extern bool g_verifyShadow;
 // calls before it would load DXVK. Milestone 5a: init() starts the render
 // host there and then, and if it isn't ready (host.h, HostStartSeconds) the
 // game's DXVK is loaded after all and the proxy runs pass-through: the
-// normal game, without the host.
+// normal game, without the host. Milestone 5b: if the host stops later, the
+// game ends with a message (host.h).
 extern bool g_gameDxvk;
 void init();            // reads the mode; logs it
 

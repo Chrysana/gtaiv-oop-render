@@ -936,6 +936,31 @@ Steps, roughly in order of what a public release needs:
       reset". Bench: kill the host during a proxytest run. In game: end
       `RenderHost.exe` from Task Manager mid-session. Optional: a real
       driver reset with `dxcap -forcetdr` (Windows SDK graphics tools).
+
+      **Built (2026-12-03), bench-tested; in game next (run 26).** With
+      `GameDxvk=0`, the host stopping is the end of the game: it exits,
+      crashes, says its device was lost, or gets nothing done (reads
+      nothing, answers nothing) for `HostHangSeconds` (default 10; 30
+      before its first frame) while the game waits for it. With
+      `GameDxvk=0` those waits (`Present` pacing, the host's answers, ring
+      space) have no time limit of their own: they last as long as the
+      host gets on with it. Then the proxy ends the host if it's still
+      there, minimizes the game's window, shows a message on a thread of
+      its own (the reason from the host's exit code, that progress since
+      the last save is lost, where the logs are) and ends the game with
+      `TerminateProcess` (code 91): other game threads are stuck in D3D
+      calls, so a normal exit's teardown could hang. The host logs a
+      crash's exception and module offset, writes `RenderHost.dmp`, and
+      exits with the exception's code. A `Present` of its own that says
+      `D3DERR_DEVICELOST` (with `TestCooperativeLevel` agreeing),
+      `DEVICEHUNG` or `DEVICEREMOVED` makes it exit at once with code 260:
+      its device is windowed, so that's the GPU, not focus. Whether DXVK
+      reports a real driver reset that way is untested; if it crashes or
+      hangs instead, those are caught too. With the game's DXVK loaded
+      nothing changes: the game carries on. Bench: `host-nodxvk-quits`,
+      `-crashes`, `-devicelost`, `-stalls` (the host's `--fail-after
+      <n> hang|crash|device-lost`), each checking the reason, exit code
+      91, no host left and the host's log (and dump).
 - [ ] **5c. The host never outlives the game.** It already exits when the
       game does (it waits on the game's process). Make it certain: the
       proxy puts the host in a job object that kills it when the game's

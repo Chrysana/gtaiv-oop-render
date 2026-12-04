@@ -6,6 +6,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -23,6 +24,7 @@ bool g_gameDraws = true;  // GameDraws=0: the game's DXVK stops drawing (step 3b
 bool g_hostAnswers = true;  // HostAnswers (step 4c part 3): the game takes the host's answers
 unsigned g_framesAhead = 2;
 unsigned g_startSeconds = 15;  // HostStartSeconds: how long start() waits for the host to be ready
+unsigned g_hangSeconds = 10;   // HostHangSeconds: this long without progress while waiting for it, and it's hung
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
 Replies g_replies = Replies::Check;
@@ -33,8 +35,8 @@ HANDLE g_replyMapping, g_replyDataEvent, g_replySpaceEvent;
 ring::Header* g_replyRing;
 bool g_streaming = false;
 bool g_started = false;  // one host per game process
+bool g_closing = false;  // close() is running: the game is done with the host
 
-constexpr ULONGLONG kStallLimitMs = 10000;
 constexpr ULONGLONG kReplyWaitLimitMs = 5000;
 constexpr ULONGLONG kFirstReplyWaitLimitMs = 30000;  // CreateDevice: the host is still starting (DXVK, the device)
 constexpr size_t kMaxPending = 100000;  // check mode: more than this outstanding means the replies stopped
@@ -86,6 +88,7 @@ std::deque<Pending> g_pending;
 uint32_t g_nextSeq = 1;
 unsigned g_presentsOut = 0;  // Present records whose reply hasn't come back yet
 bool g_pacing = true;        // present: the game waits for the host (off after a long wait)
+bool g_presented = false;    // a Present reply has come back: the host's device is up
 
 // answer(): the reply to the record sent after wantAnswer().
 bool g_wantNext = false;
@@ -179,7 +182,10 @@ void check(const lb::Reply& r, const uint8_t* data, uint32_t n)
     }
     const Pending p = std::move(g_pending.front());
     g_pending.pop_front();
-    if (isPresentOp(p.op) && g_presentsOut) --g_presentsOut;
+    if (isPresentOp(p.op)) {
+        if (g_presentsOut) --g_presentsOut;
+        g_presented = true;
+    }
     const float ms = static_cast<float>(std::max(0.0, seconds(static_cast<LONG64>(r.doneTime) - p.sent)) * 1000.0);
     bothStats([&](ReplyStats& s) { ++s.received; });
     g_rInterval.ms.push_back(ms);
@@ -292,8 +298,53 @@ void poll()
 
 bool hostGone();
 
+// No DXVK in the game (GameDxvk=0): the host is the game's only renderer, so
+// if it stops mid-game the game can't carry on (milestone 5b).
+bool onlyRenderer() { return !lb::g_gameDxvk; }
+
+// How long the host has gone without reading the stream or replying. A wait
+// for the host makes one and asks idleMs() as it goes: the host has work
+// waiting then, so no progress means it's stuck.
+class Progress {
+public:
+    Progress() : read_(reads()), replies_(replied()), since_(GetTickCount64()) {}
+    ULONGLONG idleMs()
+    {
+        const uint64_t r = reads(), w = replied();
+        const ULONGLONG t = GetTickCount64();
+        if (r != read_ || w != replies_) {
+            read_ = r;
+            replies_ = w;
+            since_ = t;
+        }
+        return t - since_;
+    }
+
+private:
+    static uint64_t reads() { return g_ring->read.load(std::memory_order_acquire); }
+    static uint64_t replied() { return g_replyRing->written.load(std::memory_order_acquire); }
+    uint64_t read_, replies_;
+    ULONGLONG since_;
+};
+
+void disconnect(const char* why);
+
+// True (after disconnecting, which with no DXVK in the game ends it) once the
+// host has made no progress for HostHangSeconds; before its device is up
+// (started=false), for at least 30 s.
+bool hung(Progress& progress, bool started)
+{
+    const ULONGLONG limit = started ? g_hangSeconds * 1000ull : std::max(g_hangSeconds * 1000ull, kFirstReplyWaitLimitMs);
+    if (progress.idleMs() <= limit) return false;
+    char why[128];
+    snprintf(why, sizeof why, "it stopped responding (nothing read or answered for %llu s)", limit / 1000);
+    disconnect(why);
+    return true;
+}
+
 // Present: waits while the host is more than g_framesAhead frames behind.
 // The first frame may take long (the host starts DXVK and builds pipelines).
+// With no DXVK in the game it waits as long as the host is getting on with it.
 void pace()
 {
     if (!g_pacing || g_presentsOut <= g_framesAhead) return;
@@ -302,9 +353,12 @@ void pace()
     const ULONGLONG wait = first ? kFirstReplyWaitLimitMs : kPaceLimitMs;
     first = false;
     const ULONGLONG limit = GetTickCount64() + wait;
+    Progress progress;
     while (g_checking && g_presentsOut > g_framesAhead) {
         if (hostGone()) break;
-        if (GetTickCount64() > limit) {
+        if (onlyRenderer()) {
+            if (hung(progress, g_presented)) break;
+        } else if (GetTickCount64() > limit) {
             log("host: the render host is %u frames behind after %llu s; the game stops waiting for it", g_presentsOut,
                 wait / 1000);
             g_pacing = false;
@@ -329,13 +383,88 @@ bool hostExited(DWORD* code)
     return true;
 }
 
+// Why the host exited, from its exit code.
+void describeExit(DWORD code, char* why, size_t size)
+{
+    if (code == ring::kHostExitDeviceLost)
+        snprintf(why, size, "its graphics device was lost (most likely a graphics driver reset)");
+    else if ((code & 0xF0000000u) == 0xC0000000u || code == 0x80000003u)
+        snprintf(why, size, "it crashed (exception 0x%08lX)", code);
+    else if (code > 0xFFFF)
+        snprintf(why, size, "it exited (code 0x%08lX)", code);
+    else
+        snprintf(why, size, "it exited (code %lu)", code);
+}
+
+// The message box, on a thread of its own: the thread that noticed may be the
+// game's window thread, and a message box there would run the game's window
+// procedure while the stream is half written. This one waits without
+// dispatching anything, holding the proxy's lock, so the game stands still.
+DWORD WINAPI showMessage(void* text)
+{
+    MessageBoxW(nullptr, static_cast<const wchar_t*>(text), L"GTA IV: the renderer stopped",
+                MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    return 0;
+}
+
+BOOL CALLBACK minimizeOurs(HWND w, LPARAM)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w)) ShowWindowAsync(w, SW_MINIMIZE);  // posted: never waits
+    return TRUE;
+}
+
+// Milestone 5b: the host stopped mid-game and there's no DXVK in the game, so
+// nothing can draw. The host is ended if it's still there (a hung one holds
+// the GPU and its swap chain on the game's window), the game's window is
+// minimized (it's borderless over the screen), a message says what happened,
+// and the game exits. TerminateProcess, not ExitProcess: other game threads
+// are stuck in D3D calls, and the game's DLLs would run their teardown with
+// them stuck. The game's progress since its last save is lost either way.
+[[noreturn]] void endGame(const char* why)
+{
+    log("host: the render host stopped mid-game: %s. With no DXVK in the game (GameDxvk=0) the game can't carry "
+        "on: ending it",
+        why);
+    if (g_process && WaitForSingleObject(g_process, 0) == WAIT_TIMEOUT) {
+        TerminateProcess(g_process, 255);
+        log("host: ended RenderHost.exe (%s)",
+            WaitForSingleObject(g_process, 5000) == WAIT_OBJECT_0 ? "it's gone" : "still there after 5 s");
+    }
+    if (setting(L"D3D9PROXY_HOST_LOST_MESSAGE", L"HostLostMessage", L"1") != L"0") {
+        ClipCursor(nullptr);
+        EnumWindows(minimizeOurs, 0);
+        const std::wstring hostDir = g_path.substr(0, g_path.find_last_of(L'\\') + 1);
+        wchar_t reason[160];
+        MultiByteToWideChar(CP_UTF8, 0, why, -1, reason, _countof(reason));
+        static wchar_t text[2048];
+        swprintf_s(text,
+                   L"The render host (RenderHost.exe), which draws GTA IV, has stopped: %s.\n\n"
+                   L"GTA IV can't carry on without it and will close. Progress since your last save is lost.\n\n"
+                   L"The logs say more: D3D9Proxy.log in\n%s\nand RenderHost.log in\n%s",
+                   reason, moduleDir().c_str(), hostDir.c_str());
+        log("host: showing the message");
+        if (HANDLE t = CreateThread(nullptr, 0, showMessage, text, 0, nullptr)) {
+            WaitForSingleObject(t, INFINITE);
+            CloseHandle(t);
+        }
+    } else {
+        log("host: no message (HostLostMessage=0)");
+    }
+    log("host: the game exits (code %u)", ring::kGameExitHostLost);
+    TerminateProcess(GetCurrentProcess(), ring::kGameExitHostLost);
+    for (;;) Sleep(INFINITE);  // TerminateProcess on itself doesn't return
+}
+
 void disconnect(const char* why)
 {
     if (!g_streaming) return;
     g_streaming = false;
     g_ring->writerClosed.store(1, std::memory_order_release);
     SetEvent(g_dataEvent);
-    log("host: stopped streaming after %.1f MB: %s. The game carries on; see RenderHost.log",
+    if (onlyRenderer() && !g_closing) endGame(why);
+    log("host: stopped streaming after %.1f MB: the render host stopped: %s. The game carries on; see RenderHost.log",
         g_total.bytes / 1048576.0, why);
     stopChecking("the stream stopped");
     lb::stopSkippingDraws("the render host is gone");
@@ -345,14 +474,20 @@ void disconnect(const char* why)
 bool hostGone()
 {
     DWORD code = 0;
+    char why[128];
     if (hostExited(&code)) {
-        char why[96];
-        snprintf(why, sizeof why, "the render host exited (code %lu)", code);
+        describeExit(code, why, sizeof why);
         disconnect(why);
         return true;
     }
     if (g_ring->reader.load(std::memory_order_acquire) == static_cast<uint32_t>(ring::Reader::Gone)) {
-        disconnect("the render host stopped reading");
+        // It's on its way out: with no DXVK in the game, its exit code says more for the message.
+        if (onlyRenderer() && !g_closing && WaitForSingleObject(g_process, 2000) == WAIT_OBJECT_0 &&
+            hostExited(&code))
+            describeExit(code, why, sizeof why);
+        else
+            snprintf(why, sizeof why, "it stopped reading");
+        disconnect(why);
         return true;
     }
     return false;
@@ -450,6 +585,8 @@ bool configure()
         GetPrivateProfileIntW(L"Proxy", L"HostFramesAhead", 2, (moduleDir() + L"D3D9Proxy.ini").c_str()), 1, 8);
     g_startSeconds =
         std::clamp(_wtoi(setting(L"D3D9PROXY_HOST_START_SECONDS", L"HostStartSeconds", L"15").c_str()), 1, 120);
+    g_hangSeconds =
+        std::clamp(_wtoi(setting(L"D3D9PROXY_HOST_HANG_SECONDS", L"HostHangSeconds", L"10").c_str()), 2, 300);
     const std::wstring draws = setting(L"D3D9PROXY_GAME_DRAWS", L"GameDraws", L"1");
     g_gameDraws = draws != L"0";
     if (!g_gameDraws && !g_present) {
@@ -518,8 +655,9 @@ bool start()
     }
     g_streaming = true;
     g_checking = g_replies != Replies::Off;
-    log("host: started RenderHost.exe (pid %lu), ready after %llu ms, streaming through a %llu MB ring",
-        pi.dwProcessId, GetTickCount64() - t0, g_capacity >> 20);
+    log("host: started RenderHost.exe (pid %lu), ready after %llu ms, streaming through a %llu MB ring (hung if it "
+        "gets nothing done for %u s while the game waits for it)",
+        pi.dwProcessId, GetTickCount64() - t0, g_capacity >> 20, g_hangSeconds);
     return true;
 }
 
@@ -528,7 +666,7 @@ bool write(const uint8_t* p, size_t n)
     if (!g_streaming) return false;
     if (hostGone()) return false;
     LONG64 waitStart = 0;
-    ULONGLONG stalledSince = 0;
+    std::optional<Progress> progress;  // while the ring is full
     while (n) {
         const uint64_t room = ring::room(g_ring);
         if (room == 0) {
@@ -537,17 +675,14 @@ bool write(const uint8_t* p, size_t n)
                 ++g_interval.waits;
                 ++g_total.waits;
             }
-            if (!stalledSince) stalledSince = GetTickCount64();
-            if (GetTickCount64() - stalledSince > kStallLimitMs) {
-                disconnect("the render host read nothing for 10 s");
-                return false;
-            }
+            if (!progress) progress.emplace();
+            if (hung(*progress, true)) return false;
             if (hostGone()) return false;
             poll();  // the host may be waiting for room for its replies
             WaitForSingleObject(g_spaceEvent, 50);
             continue;
         }
-        stalledSince = 0;
+        progress.reset();
         const size_t chunk = static_cast<size_t>(std::min<uint64_t>(n, room));
         ring::put(g_ring, p, chunk);
         SetEvent(g_dataEvent);
@@ -641,9 +776,12 @@ bool answer(HRESULT* hr, void* data, uint32_t size)
     const ULONGLONG wait = g_rTotal.received ? kReplyWaitLimitMs : kFirstReplyWaitLimitMs;
     const ULONGLONG limit = GetTickCount64() + wait;
     poll();
+    Progress progress;
     while (g_checking && g_answer.seq != seq) {
         if (hostGone()) break;
-        if (GetTickCount64() > limit) {
+        if (onlyRenderer()) {  // no answer of the game's to fall back on: as long as the host gets on with it
+            if (hung(progress, g_rTotal.received > 0)) break;
+        } else if (GetTickCount64() > limit) {
             log("host replies: no answer from the host in %llu s; the game uses its own", wait / 1000);
             break;
         }
@@ -668,6 +806,7 @@ bool answer(HRESULT* hr, void* data, uint32_t size)
 void close()
 {
     if (!g_streaming) return;
+    g_closing = true;  // the host going now is no reason to end the game (and this may be DllMain)
     // The last replies: the host still has to run what's in the ring.
     const ULONGLONG limit = GetTickCount64() + 2000;
     while (g_checking && !g_pending.empty() && GetTickCount64() < limit && !hostGone()) {

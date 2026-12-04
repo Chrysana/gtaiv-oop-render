@@ -6,7 +6,31 @@ Last updated: 2026-12-03. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-03)
 
-**Where it stopped:** **milestone 5 started: 5a is done** (run 25, in
+**Where it stopped:** **5b is built and bench-tested; its in-game check
+is run 26** (plan below, "Run 26"). With no DXVK in the game, the render
+host stopping mid-game ends the game cleanly with a message:
+- **What counts:** the host exits (any code), crashes (an exception code;
+  it logs where and writes `RenderHost.dmp` next to its log), says its GPU
+  device was lost (its own `Present` says lost, windowed, so it's the GPU:
+  exit code 260), or gets nothing done (reads nothing, answers nothing)
+  for `HostHangSeconds` (default 10; 30 before its first frame) while the
+  game waits for it. With `GameDxvk=0` the game's waits (pacing, the
+  host's answers, ring space) no longer give up after 5 s: they last as
+  long as the host gets on with it.
+- **Then** (`host.cpp`, `endGame`): the proxy ends the host if it's still
+  there, minimizes the game's window, shows a message box on a thread of
+  its own (the reason, progress since the last save lost, where the logs
+  are), then `TerminateProcess` with code 91. `HostLostMessage=0` leaves
+  the box out (bench). With the game's DXVK loaded nothing changes.
+- **Bench:** 19 modes pass. The four new ones, `host-nodxvk-quits`,
+  `-crashes`, `-devicelost` and `-stalls`, use the host's `--fail-after
+  <n> hang|crash|device-lost` (and `--quit-after`). The message box itself
+  is only seen in game.
+- **Untested:** whether DXVK reports a real driver reset as a lost device
+  (if it crashes or hangs instead, that's caught too). Optional in game:
+  `dxcap -forcetdr`.
+
+**Before that, 5a was done** (run 25, in
 game). If the render host can't start, the game runs on its own DXVK, the
 normal game, and the log says why:
 - **When:** with `GameDxvk=0` the host starts at the first export call
@@ -35,8 +59,8 @@ normal game, and the log says why:
   (`Real=`), for the release's plain-game install to set. The host dying
   *after* it was ready is 5b.
 
-**Next:** 5b, a clear message and a clean exit when the host dies or hangs
-mid-game (ROADMAP). No game needed until its in-game check.
+**Next:** run 26 (5b in game), then 5c (the host never outlives the game:
+a job object).
 
 **Before that, milestone 4 was completed.** Run 24 measured it: the
 same 14-minute route, played as the game normally runs and with no DXVK in
@@ -146,7 +170,8 @@ the game.
 | 4: measuring the address space (run 24) | **Done** (2026-12-03): the same 14-minute route, normal game against no DXVK in the game. Peak use 3,638 → 1,943 MB, lowest largest free block 331 → 1,890 MB; the GPU driver's 747 MB and ~930 MB of unrecorded memory gone; SISCO's brake (budget 4000 → 2133 MB) not needed |
 | **Milestone 4** | **Complete** (2026-12-03): the game runs with no DXVK and no GPU driver in its process, and gets ~1.7 GB of its address space back |
 | 5a: the host can't start → the game's own DXVK (`host.cpp`, `loopback.cpp`) | **Tested in game** (run 25, 2026-12-03): a host that exits during its start, and one that hangs (ended after 15 s); each time the game ran as normal on FusionFix's DXVK, the reason logged. Bench: missing, exits, hangs. The host starts at the GameDxvk=0 decision and must say `Ready` within `HostStartSeconds`; otherwise pass-through on `Real=` |
-| 5 | Started: queries and Reset through the host (tested), 5a done, 5d built |
+| 5b: the host stops mid-game → a message and a clean exit (`host.cpp`, host `main.cpp`) | **Built** (2026-12-03), bench-tested (quits, crashes, device lost, stalls): with `GameDxvk=0`, the host is ended if still there, the game's window minimized, a message box gives the reason from the host's exit code, and the game ends (code 91). The host logs crashes and writes `RenderHost.dmp`, and exits with 260 on a lost device. In game: run 26 |
+| 5 | Started: queries and Reset through the host (tested), 5a done, 5b and 5d built |
 | 6 | Not started |
 
 **Game folder right now:** run 25's session B (`-Dev -Loopback -RenderHost
@@ -159,10 +184,10 @@ in `crashdumps\`).
 
 **Build state:** both presets build with no warnings. The generated code in
 `src/proxy/generated/` is current (`python -I tools\gen_d3d9_wrappers.py`).
-`.\tools\test-proxy.ps1` passes in every mode (15), including `host` and
+`.\tools\test-proxy.ps1` passes in every mode (19), including `host` and
 `host-wait` (the render host's replies, 0 mismatches), `host-nodxvk`
-(no DXVK in proxytest's process) and the three `host-nodxvk-*` modes where
-the host can't start (5a).
+(no DXVK in proxytest's process), the three `host-nodxvk-*` modes where
+the host can't start (5a) and the four where it stops mid-game (5b).
 
 **Repository:** public at https://github.com/Chrysana/gtaiv-oop-render
 (branch `main`, MIT with the Commons Clause). When a step's state changes,
@@ -953,6 +978,38 @@ wasn't saved; A was played twice more to be sure, both smooth.
   left as it is.
 - **5a is done.**
 
+## Run 26 (the host stops mid-game, 5b): to do
+
+A short check that the game ends cleanly, with a message, when the render
+host stops mid-game. Each session: load the save, drive until things look
+normal, then make the host stop. After the message, click OK: the game
+should close. Before each `save-run.ps1`, note what the screen did (froze,
+minimized, how long until the message).
+1. **Session A, the host is ended:** `.\tools\gta-mode.ps1 -Dev -Loopback
+   -RenderHost -Present -NoGameDraws -NoGameDxvk` (no `-HostArgs`). In
+   game, open Task Manager (Ctrl+Shift+Esc) and end `RenderHost.exe` (on
+   the Details tab; End task, not End process tree). The
+   message should come at once: `has stopped: it exited (code 1)`. Then
+   `.\tools\save-run.ps1 26a`.
+2. **Session B, the host hangs:** the same with `-HostArgs "--fail-after
+   6000 hang"` (frame 6000: about a minute in, menus included). The game
+   should freeze for ~10 s, then the message: `it stopped responding
+   (nothing read or answered for 10 s)`. Task Manager afterwards: no
+   `RenderHost.exe`, no `GTAIV.exe`. Then `.\tools\save-run.ps1 26b`.
+3. **Session C, the host crashes (optional):** `-HostArgs "--fail-after
+   6000 crash"`: `it crashed (exception 0xC0000005)`, and
+   `renderhost\RenderHost.dmp` in the game folder. Then
+   `.\tools\save-run.ps1 26c`.
+4. `.\tools\gta-mode.ps1 -Normal` before normal play.
+
+What the logs should say (`D3D9Proxy.log`): `host: the render host stopped
+mid-game: <why>. With no DXVK in the game (GameDxvk=0) the game can't
+carry on: ending it`, then (B) `host: ended RenderHost.exe (it's gone)`,
+`host: showing the message` and `host: the game exits (code 91)`. Worth
+noting: whether the message is in front and the mouse can reach it
+(GTA IV clips and hides the cursor; the proxy lets the clip go), and
+whether the game's window minimized.
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
@@ -962,9 +1019,9 @@ wasn't saved; A was played twice more to be sure, both smooth.
    4 complete.
 4. Milestone 5: drafted in ROADMAP.md (2026-12-03), steps 5a–5e. 5a (the
    game falls back to its own DXVK when the host can't start) is done
-   (run 25). 5b (a clean exit when the host
-   dies) and 5c (the host never outlives the game) need no game until
-   their in-game checks.
+   (run 25). 5b (a clean exit when the host dies) is built and
+   bench-tested (run 26 next). 5c (the host never outlives the game)
+   needs no game until its in-game check.
 5. The Nexus page (the mod is to be called **Headroom**): a plan in
    `docs/nexus-page.md` (2026-12-03), with what it
    needs first and the decisions made (name, permissions, AI disclosure).

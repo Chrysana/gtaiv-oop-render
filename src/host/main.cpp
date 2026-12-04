@@ -17,12 +17,19 @@
 //                           (1-based, relative paths next to this exe); may be given several times
 //     --quit-after <n>      stop after n presents, as if the host had died (tests the game's fallback)
 //     --hang-at-start       never say it's ready, as if it hung starting (tests the proxy's start limit)
+//     --fail-after <n> <how>  after n presents, fail as it might mid-game (tests milestone 5b): hang
+//                           (stop reading and replying), crash (an access violation) or device-lost
+//                           (as if its GPU device was lost)
 //
 // It exits when the game closes the stream or exits. The exit code is the
-// replayer's error count (at most 255).
+// replayer's error count (at most 255). Milestone 5b: if its GPU device is
+// lost it exits at once with ring::kHostExitDeviceLost, and if it crashes it
+// logs where, writes RenderHost.dmp next to its log and exits with the
+// exception's code, so the proxy can tell the player which it was.
 
 #include <windows.h>
 #include <d3d9.h>
+#include <dbghelp.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -95,6 +102,60 @@ LONG64 now()
     return t.QuadPart;
 }
 
+// A crash, on any thread (DXVK's too): where, a small dump, and out with the
+// exception's code at once (no Windows error report holding the process).
+std::wstring g_dumpPath;
+LONG WINAPI onCrash(EXCEPTION_POINTERS* e)
+{
+    const DWORD code = e->ExceptionRecord->ExceptionCode;
+    const auto at = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
+    HMODULE module = nullptr;
+    wchar_t path[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(at), &module))
+        GetModuleFileNameW(module, path, _countof(path));
+    const wchar_t* name = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+    log("crashed: exception 0x%08lX at %ls+0x%llX (thread %lu); writing %ls", code, name,
+        static_cast<unsigned long long>(at - reinterpret_cast<uintptr_t>(module)), GetCurrentThreadId(),
+        g_dumpPath.c_str());
+    HANDLE f = CreateFileW(g_dumpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), e, FALSE};
+        const auto type =
+            static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
+        if (!MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, type, &info, nullptr, nullptr))
+            log("couldn't write the dump (error %lu)", GetLastError());
+        CloseHandle(f);
+    }
+    TerminateProcess(GetCurrentProcess(), code);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// The host's device is windowed (a fullscreen request becomes a borderless
+// window), so it never loses its device to focus or alt-tab: a Present that
+// says it's lost means the GPU's device is (a driver reset, or DXVK's
+// VK_ERROR_DEVICE_LOST). D3DERR_DEVICELOST counts only if TestCooperativeLevel
+// agrees (D3DERR_DEVICENOTRESET would be a failed Reset, not the GPU).
+bool deviceLost(HRESULT presented, HRESULT* cooperative)
+{
+    if (presented == D3DERR_DEVICEHUNG || presented == D3DERR_DEVICEREMOVED) return true;
+    if (presented != D3DERR_DEVICELOST) return false;
+    IDirect3DDevice9* dev = replay::currentDevice();
+    *cooperative = dev ? dev->TestCooperativeLevel() : D3DERR_DEVICELOST;
+    return *cooperative == D3DERR_DEVICELOST;
+}
+
+// Out at once with kHostExitDeviceLost: DXVK's teardown on a lost device can
+// hang, and the game only needs to hear it's over (the proxy sees the exit
+// code). The window is let go with the process.
+[[noreturn]] void exitDeviceLost(ring::Header* rh)
+{
+    log("exiting (code %u) without releasing the device", ring::kHostExitDeviceLost);
+    rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone), std::memory_order_release);
+    TerminateProcess(GetCurrentProcess(), ring::kHostExitDeviceLost);
+    for (;;) Sleep(INFINITE);
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
@@ -104,7 +165,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     DWORD game = 0;
     std::wstring d3d9Path = L"d3d9.dll", logPath = L"RenderHost.log";
     bool show = false, present = false, hangAtStart = false;
-    unsigned long long quitAfter = 0;
+    unsigned long long quitAfter = 0, failAfter = 0;
+    std::wstring failHow;
     std::map<unsigned long long, std::wstring> dumps;
     std::wstring bad;
     for (int i = 1; i < argc; ++i) {
@@ -115,13 +177,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         else if (!wcscmp(argv[i], L"--present")) present = true;
         else if (!wcscmp(argv[i], L"--quit-after") && i + 1 < argc) quitAfter = _wtoi64(argv[++i]);
         else if (!wcscmp(argv[i], L"--hang-at-start")) hangAtStart = true;
-        else if (!wcscmp(argv[i], L"--dump") && i + 2 < argc) {
+        else if (!wcscmp(argv[i], L"--fail-after") && i + 2 < argc) {
+            failAfter = _wtoi64(argv[++i]);
+            failHow = argv[++i];
+            if (failHow != L"hang" && failHow != L"crash" && failHow != L"device-lost") bad = L"--fail-after ... " + failHow;
+        } else if (!wcscmp(argv[i], L"--dump") && i + 2 < argc) {
             const unsigned long long frame = _wtoi64(argv[++i]);
             dumps[frame] = besideExe(argv[++i]);
         } else bad = argv[i];
     }
     FILE* f = nullptr;
     if (_wfreopen_s(&f, besideExe(logPath).c_str(), L"w", stdout) != 0) return 255;
+    g_dumpPath = besideExe(logPath);
+    if (g_dumpPath.size() > 4 && !_wcsicmp(g_dumpPath.c_str() + g_dumpPath.size() - 4, L".log")) g_dumpPath.resize(g_dumpPath.size() - 4);
+    g_dumpPath += L".dmp";
+    SetUnhandledExceptionFilter(onCrash);
     log("RenderHost (x64): game process %lu%s", game, present ? ", presenting into the game's window" : " (mirror)");
     if (!bad.empty()) log("unknown option %ls (ignored)", bad.c_str());
 
@@ -300,11 +370,31 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
             if (replay::isPresent(op)) {
                 ++frames;
                 ++reportFrames;
+                HRESULT cooperative = D3D_OK;
+                if (deviceLost(replay::lastOutcome().hr, &cooperative)) {
+                    log("frame %llu: the GPU device was lost: Present said 0x%08lX, TestCooperativeLevel 0x%08lX",
+                        frames, static_cast<unsigned long>(replay::lastOutcome().hr),
+                        static_cast<unsigned long>(cooperative));
+                    exitDeviceLost(rh);
+                }
                 pump();
                 if (quitAfter && frames >= quitAfter) {
                     why = "--quit-after";
                     ok = false;
                     break;
+                }
+                if (failAfter && frames >= failAfter) {
+                    if (failHow == L"hang") {
+                        log("frame %llu: --fail-after: hanging (reading and replying no more)", frames);
+                        for (;;) Sleep(1000);
+                    } else if (failHow == L"crash") {
+                        log("frame %llu: --fail-after: crashing", frames);
+                        volatile int* nowhere = nullptr;
+                        *nowhere = 1;
+                    } else {
+                        log("frame %llu: --fail-after: acting as if the GPU device was lost", frames);
+                        exitDeviceLost(rh);
+                    }
                 }
             }
         }

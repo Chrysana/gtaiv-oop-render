@@ -58,9 +58,24 @@
 //   HostAnswers=0          off: the game takes its own DXVK's answers, and the
 //                          host's are only checked (D3D9PROXY_HOST_ANSWERS)
 //
-// If the host exits, or reads nothing for 10 s while the ring is full, the
-// proxy stops streaming (logged) and the game carries on. In wait mode, a
-// reply that takes over 5 s ends the waiting (checking carries on).
+// If the host exits, or gets nothing done for HostHangSeconds while the ring
+// is full, the proxy stops streaming (logged) and the game carries on. In
+// wait mode, a reply that takes over 5 s ends the waiting (checking carries on).
+//
+// Milestone 5b, the host stops mid-game with no DXVK in the game
+// (GameDxvk=0): nothing else can draw, so the game can't carry on. If the
+// host exits, crashes, says its GPU device was lost, or gets nothing done
+// (reads nothing, answers nothing) for HostHangSeconds while the game waits
+// for it (a Present ahead of it, an answer, ring space), the proxy ends the
+// host if it's still there, minimizes the game's window, shows a message (the
+// reason from the host's exit code, that progress since the last save is
+// lost, where the logs are) and ends the game (ring::kGameExitHostLost). With
+// GameDxvk=0 the game's waits for the host have no time limit of their own:
+// they last as long as it gets on with it.
+//   HostHangSeconds=<n>    default 10 (2-300); before the host's first frame,
+//                          at least 30 (D3D9PROXY_HOST_HANG_SECONDS)
+//   HostLostMessage=0      no message box (the bench tests); the game still
+//                          ends (D3D9PROXY_HOST_LOST_MESSAGE)
 //
 // Milestone 5a, the start: start() waits until the host says it's ready (its
 // DXVK loaded, its IDirect3D9 made, the rings from the same build). With

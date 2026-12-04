@@ -36,6 +36,13 @@ namespace proxy::ring {
 constexpr uint32_t kVersion = 3;  // 2: the reply ring; 3: the writer's build (streamVersion, opHash)
 constexpr uint64_t kReplyCapacity = 1 << 20;
 
+// RenderHost's exit codes: its replay error count (0-255; 255 also when it
+// can't start), a crash's exception code, or this one:
+constexpr uint32_t kHostExitDeviceLost = 260;  // its GPU device was lost (most likely a driver reset)
+// The game's exit code when the proxy ends it because the render host stopped
+// mid-game with no DXVK in the game (milestone 5b, host.h).
+constexpr uint32_t kGameExitHostLost = 0x5B;
+
 enum class Reader : uint32_t {
     Starting = 0,  // the host hasn't opened the ring yet
     Ready = 1,     // the host is reading (its D3D9 loaded and its IDirect3D9 made)
