@@ -879,16 +879,106 @@ Queries, `GetRenderTargetData`, `Reset`, device loss, alt-tab, resolution
 changes. Every call that has to wait for the host stalls the pipeline, so keep
 them few and make them asynchronous where possible.
 
-- **Surviving a GPU crash (late goal).** Out of process, a lost Vulkan
-  device (`VK_ERROR_DEVICE_LOST`, which DXVK can't recover from) kills only
-  RenderHost, not GTA IV. The proxy already notices the host exiting and
-  lets the game carry on, but the screen goes dead. A real recovery means
-  starting a new host and rebuilding every texture, buffer, shader and piece
-  of state. The game won't send those again, so the proxy or host would
-  have to keep copies of them (milestone 4 moves resource data out of the
-  game, which shapes where they'd live). Big, so not planned yet. A first
-  step that's cheap: when the host dies, the proxy shows the player a
-  message and ends the game cleanly, instead of leaving a dead screen.
+**Where it starts (draft, 2026-12-03).** Milestones 3 and 4 already did the
+everyday half of this, so what's left is mostly what happens when things go
+wrong:
+- **Queries:** created on the game side; `GetData` asks only the host, about
+  once a frame (54,363 in run 24's 14 minutes), with a median round trip of
+  0.01 ms. Nothing to do here unless milestone 6's frame times point at it.
+- **Read-backs:** GTA IV made none in any run so far (run 3's capture, and
+  every `GameDraws=0` run since, where a read-back would have turned the
+  game's drawing back on).
+- **Reset:** answered by the host and tested in game: the graphics menu's
+  resolution changes in runs 20b, 21 and 23.
+- **Fullscreen and alt-tab:** the host never goes exclusive. A fullscreen
+  request becomes a borderless window over the monitor, so the host's device
+  is never lost and an alt-tab needs no Reset. In FusionFix's borderless mode
+  that's tested; the plain game's fullscreen request is built but untested.
+- **The weak spots:** with no DXVK in the game (`GameDxvk=0`) there's no
+  fallback. If `RenderHost.exe` can't start, the game says it can't start
+  Direct3D. If the host dies mid-game (a crash, or a GPU hang like the
+  LiveKernelEvent 141s this PC logs), `Present` says `D3DERR_DEVICELOST`
+  forever: the screen freezes while the game keeps running. A hung host is
+  noticed (10 s without reading, or a reply or pace timeout) but ends the
+  same way.
+
+Steps, roughly in order of what a public release needs:
+
+- [ ] **5a. The host can't start: the game runs on its own DXVK.** Today
+      `decideGameDxvk` picks `GameDxvk=0` at the first export call, and the
+      host starts later, at the first `Direct3DCreate9`. Start the host at
+      that decision instead, and if it can't start (missing, refused, or
+      the rings are from another build), load the game's DXVK and run as
+      the normal game, with the reason logged. Bench: a `test-proxy.ps1`
+      mode with a bad `HostPath`.
+- [ ] **5b. The host dies or hangs mid-game: a clear message and a clean
+      exit.** Instead of a frozen screen: the game's window leaves its
+      borderless fullscreen (so the message can be seen), a message box
+      says the renderer stopped and why (the host's exit code, or "hung"),
+      that progress since the last save is lost, and where the logs are;
+      then the game exits. The host tells a GPU device loss apart from its
+      own crash: when DXVK reports the device lost, it logs that and exits
+      with its own code, so the message can say "the graphics driver
+      reset". Bench: kill the host during a proxytest run. In game: end
+      `RenderHost.exe` from Task Manager mid-session. Optional: a real
+      driver reset with `dxcap -forcetdr` (Windows SDK graphics tools).
+- [ ] **5c. The host never outlives the game.** It already exits when the
+      game does (it waits on the game's process). Make it certain: the
+      proxy puts the host in a job object that kills it when the game's
+      last handle closes, so a game crash or Task Manager kill can't leave
+      a `RenderHost.exe` behind holding the GPU. In game: end `GTAIV.exe`
+      from Task Manager and check the host is gone, and its log says why.
+- [ ] **5d. Fullscreen, focus and Windows events, tested.** With
+      `-NoGameDxvk`, and FusionFix set to fullscreen rather than borderless
+      (as the plain game runs, and the Nvidia tester's package):
+      - start in fullscreen; alt-tab out and back; minimize; Win+D;
+      - a resolution below the monitor's (the host scales the back buffer
+        to the window) and a different refresh rate (the host keeps to it);
+      - the game on a second monitor;
+      - lock and unlock (Win+L), the monitor going to sleep and waking;
+        sleep and resume of the PC (optional).
+      Each should carry on with no Reset the game didn't ask for. The
+      exclusive-fullscreen hang seen in normal play (STATUS, open
+      questions) can't happen here, since nothing goes exclusive; worth
+      noting if a long fullscreen session confirms it.
+- [ ] **5e. Read-backs and the calls GTA IV never makes.** The rest of
+      `noReal`'s list, for other mods and tools that might make them:
+      - **First, look for read-backs in game:** the phone camera (taking
+        and saving a photo), and anything else that saves an image.
+        `noReal` logs the first of each by name.
+      - **A read-back path,** if anything needs one: `GetRenderTargetData`,
+        `GetFrontBufferData` and read-only locks run on the host, and the
+        data comes back on the reply ring (which already carries
+        `GetData`'s results), in pieces if it's large. A real round trip,
+        so only when asked.
+      - **The cheap answers on the game side:** `GetType`, `GetLevelCount`,
+        `GetLOD`, `GetPriority`, private data, `GetStreamSourceFreq`, and
+        the states the shadow doesn't keep yet (transforms, lights,
+        materials, clip planes, shader constants). Bench-tested through
+        proxytest.
+      - **A texture only a state block holds:** keep its wrapper until the
+        block lets it go, so `GetTexture` after the block's `Apply` finds
+        it.
+      - **A create that fails on the host** (out of video memory, say):
+        the game was told `D3D_OK` at the deferred create. Count these and
+        say so in the session's end lines; real D3D9 would have failed the
+        call, but the game can't be told after the fact.
+
+- **Surviving a GPU crash (late goal, after milestone 6).** Out of process,
+  a lost Vulkan device (`VK_ERROR_DEVICE_LOST`, which DXVK can't recover
+  from) kills only RenderHost, not GTA IV. 5b makes that a clean exit; a
+  real recovery means starting a new host and rebuilding every texture,
+  buffer, shader and piece of state. The game won't send those again, so
+  someone has to keep copies, and not in the game's address space, which
+  is what milestone 4 freed. One way: the resource data goes into
+  pagefile-backed sections that the game holds open by handle but never
+  maps (no address space used), and only the host maps them; a new host
+  maps the same sections and rebuilds. Then the proxy reports a device
+  loss to the game once, so GTA IV runs its own lost-device path
+  (`TestCooperativeLevel`, `Reset`, its default-pool resources made again).
+  That path has never been tested through the proxy (proxytest only does a
+  windowed Reset), so a bench test of it comes first. Big, but on this PC,
+  where GPU hangs happen, it would turn a lost session into a pause.
 
 ### 6. Performance and compatibility
 GTA IV is CPU-bound and makes many draw calls, so the per-call encode cost has

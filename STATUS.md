@@ -886,8 +886,13 @@ captures\runs\24a captures\runs\24b`:
 2. ~~Step 4c part 4b~~: tested in game (run 23).
 3. ~~Milestone 4's last step~~: measured in run 24 (2026-12-03), milestone
    4 complete.
-4. Milestone 5: list what's left of sync points and lifecycle (see
-   "Resume here").
+4. Milestone 5: drafted in ROADMAP.md (2026-12-03), steps 5a–5e. 5a (the
+   game falls back to its own DXVK when the host can't start), 5b (a clean
+   exit when the host dies) and 5c (the host never outlives the game) need
+   no game until their in-game checks.
+5. The Nexus page (the mod is to be called **Headroom**): a plan in
+   `docs/nexus-page.md` (2026-12-03), with what it
+   needs first and the decisions made (name, permissions, AI disclosure).
 
 ## Open questions and loose ends
 

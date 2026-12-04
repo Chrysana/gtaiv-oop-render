@@ -174,19 +174,35 @@
       "id": "5",
       "name": "Sync points and lifecycle",
       "weight": 10,
-      "works": "-",
-      "next": "Queries, read-backs, Reset, device loss, alt-tab and resolution changes across processes.",
+      "works": "Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset.",
+      "next": "5a: the game falls back to its own DXVK when the render host can't start. Then a clear message and a clean exit when the host dies (5b), and no host left behind (5c).",
       "steps": [
         {
-          "name": "queries and read-backs",
+          "name": "queries through the host",
+          "state": "done"
+        },
+        {
+          "name": "Reset through the host (resolution changes)",
+          "state": "done"
+        },
+        {
+          "name": "5a: the game's own DXVK when the host can't start",
           "state": "todo"
         },
         {
-          "name": "Reset and device loss",
+          "name": "5b: the host dies or hangs: a message and a clean exit",
           "state": "todo"
         },
         {
-          "name": "alt-tab and resolution changes",
+          "name": "5c: the host never outlives the game",
+          "state": "todo"
+        },
+        {
+          "name": "5d: fullscreen, focus and Windows events",
+          "state": "built"
+        },
+        {
+          "name": "5e: read-backs and the calls GTA IV never makes",
           "state": "todo"
         }
       ]
