@@ -6,9 +6,9 @@ Last updated: 2026-12-03. For the plan and the detailed findings, see
 
 ## Resume here (2026-12-03)
 
-**Where it stopped:** **milestone 5 started: 5a is built and
-bench-tested.** If the render host can't start, the game runs on its own
-DXVK, the normal game, and the log says why:
+**Where it stopped:** **milestone 5 started: 5a is done** (run 25, in
+game). If the render host can't start, the game runs on its own DXVK, the
+normal game, and the log says why:
 - **When:** with `GameDxvk=0` the host starts at the first export call
   (`decideGameDxvk`), not at the first `Direct3DCreate9`, and
   `host::start()` waits for its `Ready`: its DXVK loaded, its IDirect3D9
@@ -35,7 +35,8 @@ DXVK, the normal game, and the log says why:
   (`Real=`), for the release's plain-game install to set. The host dying
   *after* it was ready is 5b.
 
-**Next:** run 25, 5a's short in-game check (below), then 5b.
+**Next:** 5b, a clear message and a clean exit when the host dies or hangs
+mid-game (ROADMAP). No game needed until its in-game check.
 
 **Before that, milestone 4 was completed.** Run 24 measured it: the
 same 14-minute route, played as the game normally runs and with no DXVK in
@@ -144,14 +145,14 @@ the game.
 | 4c, step 4b: no DXVK in the game (`GameDxvk=0`) | **Tested in game** (run 23, 2026-12-02: a 5-minute session with two Resets, no DXVK or GPU driver in the game process, no call that needed a real object, host 0 errors, ~60 fps; peak address space 1,879 MB against run 22's 3,523). The proxy loads no DXVK; `CreateDevice` and `Reset` run DXVK's checks, fill the present parameters in and take the host's answer; counts, `Present` and `GetContainer` on the game side; calls that would need a real object get DXVK's failure (`noReal`, logged and counted). Then measuring the address space |
 | 4: measuring the address space (run 24) | **Done** (2026-12-03): the same 14-minute route, normal game against no DXVK in the game. Peak use 3,638 → 1,943 MB, lowest largest free block 331 → 1,890 MB; the GPU driver's 747 MB and ~930 MB of unrecorded memory gone; SISCO's brake (budget 4000 → 2133 MB) not needed |
 | **Milestone 4** | **Complete** (2026-12-03): the game runs with no DXVK and no GPU driver in its process, and gets ~1.7 GB of its address space back |
-| 5a: the host can't start → the game's own DXVK (`host.cpp`, `loopback.cpp`) | **Built** (2026-12-03), bench-tested in three ways (missing, exits during its start, hangs). The host starts at the GameDxvk=0 decision and must say `Ready` within `HostStartSeconds`; otherwise pass-through on `Real=`. Run 25 checks it in game |
-| 5 | Started: queries and Reset through the host (tested), 5a built, 5d built |
+| 5a: the host can't start → the game's own DXVK (`host.cpp`, `loopback.cpp`) | **Tested in game** (run 25, 2026-12-03): a host that exits during its start, and one that hangs (ended after 15 s); each time the game ran as normal on FusionFix's DXVK, the reason logged. Bench: missing, exits, hangs. The host starts at the GameDxvk=0 decision and must say `Ready` within `HostStartSeconds`; otherwise pass-through on `Real=` |
+| 5 | Started: queries and Reset through the host (tested), 5a done, 5d built |
 | 6 | Not started |
 
-**Game folder right now:** run 24's session B (`-Dev -Loopback -RenderHost
--Present -NoGameDraws -NoGameDxvk`, the proxy as `vulkan.dll`), with the
-proxy and host from before 5a. Run `.\tools\gta-mode.ps1 -Normal` before
-normal play; run 25 installs the new builds.
+**Game folder right now:** run 25's session B (`-Dev -Loopback -RenderHost
+-Present -NoGameDraws -NoGameDxvk -HostArgs "--hang-at-start"`, the proxy
+as `vulkan.dll`): every launch waits 15 s for a host that never starts.
+Run `.\tools\gta-mode.ps1 -Normal` before normal play.
 
 **Crash dumps:** on (`tools\crash-dumps.ps1 -Enable`, minidumps, newest 5
 in `crashdumps\`).
@@ -907,7 +908,7 @@ captures\runs\24a captures\runs\24b`:
   Windows' file cache, so the start of the two isn't a fair comparison.
 - **Milestone 4 is complete.**
 
-## Run 25 (the host can't start, 5a): to do
+## Run 25 (the host can't start, 5a): done, 2026-12-03
 
 A short check that the game falls back to FusionFix's DXVK when the render
 host can't start. No route, no timing: get in game, look, quit. Both
@@ -932,6 +933,26 @@ should find DXVK as usual (`SISCO.log`). Where the 15 s wait lands
 (before the window, or on a black window) is worth noting: it's what a
 player would see if the host ever hung.
 
+**Results** (`captures\runs\25a-1`, `25a-2`, `25b`). The first try at A
+stuttered (a cold file cache after the changes, as at 24a's start) and
+wasn't saved; A was played twice more to be sure, both smooth.
+
+| Session | The host | The proxy fell back after | The game |
+|---|---|---|---|
+| 25a-1 | exited, code 255 (`can't load Direct3DCreate9 from ...nothere.dll`) | 0.2 s | as normal |
+| 25a-2 | the same (the exe took ~1.1 s to start this time) | 1.1 s | as normal |
+| 25b | `--hang-at-start`: `wasn't ready after 15 s (ended it)` | 16.1 s | as normal |
+
+- Each time: `mode: pass-through`, `real D3D9: ...dxvk_d3d9.dll`, and
+  FusionFix's DXVK drew (its `GTAIV_d3d9.log` is there). SISCO found DXVK
+  as usual, and its brake held at 62–83 s (run 24a: 81 s): the fallback
+  is the normal game, address space and all.
+- **The 15 s wait shows on the Rockstar Launcher's window**, so to a
+  player a hung host looks like slow loading, not a dead game. A healthy
+  host is ready within ~1 s (0.13 s on the bench), so 15 s is generous;
+  left as it is.
+- **5a is done.**
+
 ## Next work (no game needed)
 
 1. ~~Optimistic creates~~: not worth it for speed (run 10b), but needed for
@@ -940,8 +961,8 @@ player would see if the host ever hung.
 3. ~~Milestone 4's last step~~: measured in run 24 (2026-12-03), milestone
    4 complete.
 4. Milestone 5: drafted in ROADMAP.md (2026-12-03), steps 5a–5e. 5a (the
-   game falls back to its own DXVK when the host can't start) is built and
-   bench-tested (run 25 to check in game). 5b (a clean exit when the host
+   game falls back to its own DXVK when the host can't start) is done
+   (run 25). 5b (a clean exit when the host
    dies) and 5c (the host never outlives the game) need no game until
    their in-game checks.
 5. The Nexus page (the mod is to be called **Headroom**): a plan in
