@@ -69,7 +69,10 @@
 // for it (a Present ahead of it, an answer, ring space), the proxy ends the
 // host if it's still there, minimizes the game's window, shows a message (the
 // reason from the host's exit code, that progress since the last save is
-// lost, where the logs are) and ends the game (ring::kGameExitHostLost). With
+// lost, where the logs are) and ends the game (ring::kGameExitHostLost). The
+// message is shown by RenderHost.exe --message, which stays up after the
+// game has gone (in the game, the box's OK took no mouse clicks: run 26); only
+// if that can't start is it shown in the game, which ends after OK. With
 // GameDxvk=0 the game's waits for the host have no time limit of their own:
 // they last as long as it gets on with it.
 //   HostHangSeconds=<n>    default 10 (2-300); before the host's first frame,

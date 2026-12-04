@@ -396,10 +396,35 @@ void describeExit(DWORD code, char* why, size_t size)
         snprintf(why, size, "it exited (code %lu)", code);
 }
 
-// The message box, on a thread of its own: the thread that noticed may be the
-// game's window thread, and a message box there would run the game's window
-// procedure while the stream is half written. This one waits without
-// dispatching anything, holding the proxy's lock, so the game stands still.
+// The message, from a process of its own (RenderHost.exe --message), and the
+// game ends once its window is up. Shown in the game's process, the box gets
+// the keyboard but no mouse clicks (run 26): something of the game's still
+// holds the mouse (it reads it through DirectInput and a hook) and would let
+// go only on its window thread, which is stuck waiting for the proxy. With
+// the game gone nothing of it is left to hold the mouse or cover the screen.
+bool showMessageApart(const wchar_t* text)
+{
+    std::wstring cmd = L"\"" + g_path + L"\" --message " + text;  // the rest of the line, as it is
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(g_path.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        log("host: can't start RenderHost.exe --message (error %lu); showing it here", GetLastError());
+        return false;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);  // the game has the foreground; it hands it on
+    const DWORD idle = WaitForInputIdle(pi.hProcess, 5000);
+    log("host: showing the message (RenderHost.exe --message, pid %lu%s)", pi.dwProcessId,
+        idle == 0 ? "" : idle == WAIT_TIMEOUT ? ", not up after 5 s" : ", can't tell if it's up");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+// The fallback: the message box in the game, on a thread of its own: the
+// thread that noticed may be the game's window thread, and a message box there
+// would run the game's window procedure while the stream is half written. This
+// one waits without dispatching anything, holding the proxy's lock, so the
+// game stands still. Its OK takes the keyboard only (Enter, Space).
 DWORD WINAPI showMessage(void* text)
 {
     MessageBoxW(nullptr, static_cast<const wchar_t*>(text), L"GTA IV: the renderer stopped",
@@ -444,10 +469,12 @@ BOOL CALLBACK minimizeOurs(HWND w, LPARAM)
                    L"GTA IV can't carry on without it and will close. Progress since your last save is lost.\n\n"
                    L"The logs say more: D3D9Proxy.log in\n%s\nand RenderHost.log in\n%s",
                    reason, moduleDir().c_str(), hostDir.c_str());
-        log("host: showing the message");
-        if (HANDLE t = CreateThread(nullptr, 0, showMessage, text, 0, nullptr)) {
-            WaitForSingleObject(t, INFINITE);
-            CloseHandle(t);
+        if (!showMessageApart(text)) {
+            log("host: showing the message");
+            if (HANDLE t = CreateThread(nullptr, 0, showMessage, text, 0, nullptr)) {
+                WaitForSingleObject(t, INFINITE);
+                CloseHandle(t);
+            }
         }
     } else {
         log("host: no message (HostLostMessage=0)");

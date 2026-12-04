@@ -21,6 +21,9 @@
 //                           (stop reading and replying), crash (an access violation) or device-lost
 //                           (as if its GPU device was lost)
 //
+//   RenderHost.exe --message <text>   only shows the proxy's message that the
+//                           host stopped mid-game (milestone 5b), then exits
+//
 // It exits when the game closes the stream or exits. The exit code is the
 // replayer's error count (at most 255). Milestone 5b: if its GPU device is
 // lost it exits at once with ring::kHostExitDeviceLost, and if it crashes it
@@ -162,6 +165,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // Milestone 5b: the proxy's message that the host stopped mid-game, shown
+    // apart from the game so the game can end under it (host.cpp,
+    // showMessageApart). The text is the rest of the command line as it is
+    // (its paths end in '\', which argv parsing would take as an escape).
+    // Before the log is opened: the one there is the host's that stopped.
+    if (argc >= 2 && !wcscmp(argv[1], L"--message")) {
+        const wchar_t* text = wcsstr(GetCommandLineW(), L" --message ");
+        MessageBoxW(nullptr, text ? text + wcslen(L" --message ") : L"", L"GTA IV: the renderer stopped",
+                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+        return 0;
+    }
     DWORD game = 0;
     std::wstring d3d9Path = L"d3d9.dll", logPath = L"RenderHost.log";
     bool show = false, present = false, hangAtStart = false;

@@ -63,6 +63,11 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 with exit code 91 (no message box: HostLostMessage=0), log
                 why, and leave no RenderHost.exe behind; a crash must leave
                 RenderHost.dmp
+  host-nodxvk-message
+                host-nodxvk-quits with the message on: the proxy must start
+                RenderHost.exe --message and end proxytest (91) without
+                waiting for it; the message's window must still be up after,
+                with the reason. The test closes it
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -80,7 +85,8 @@ param(
     [string[]]$Modes = @("passthrough", "loopback", "verify", "watch", "capture", "host", "host-wait", "host-present",
                          "host-present-fallback", "host-present-nodraw", "host-present-fullscreen", "host-nodxvk",
                          "host-nodxvk-nohost", "host-nodxvk-hostfails", "host-nodxvk-hosthangs", "host-nodxvk-quits",
-                         "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls"),
+                         "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls",
+                         "host-nodxvk-message"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -132,7 +138,8 @@ $hostLog = Join-Path $Bench "RenderHost.log"
 foreach ($mode in $Modes) {
     "=== $mode"
     $isNoHost = $mode -in "host-nodxvk-nohost", "host-nodxvk-hostfails", "host-nodxvk-hosthangs"  # the host can't start (5a)
-    $isLost = $mode -in "host-nodxvk-quits", "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls"  # it stops mid-game (5b)
+    $isLost = $mode -in "host-nodxvk-quits", "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls", "host-nodxvk-message"  # it stops mid-game (5b)
+    $isMessage = $mode -eq "host-nodxvk-message"
     $isHost = $mode -like "host*" -and -not $isNoHost -and -not $isLost
     $isPresent = $mode -like "host-present*"
     $isFallback = $mode -eq "host-present-fallback"
@@ -167,12 +174,13 @@ foreach ($mode in $Modes) {
         $env:D3D9PROXY_HOST_PATH = $hostExe
         $fail = switch ($mode) {
             "host-nodxvk-quits" { "--quit-after 30" }
+            "host-nodxvk-message" { "--quit-after 30" }
             "host-nodxvk-crashes" { "--fail-after 30 crash" }
             "host-nodxvk-devicelost" { "--fail-after 30 device-lost" }
             "host-nodxvk-stalls" { "--fail-after 30 hang" }
         }
         $env:D3D9PROXY_HOST_ARGS = "--d3d9 `"$Dxvk64`" --log `"$hostLog`" $fail"
-        $env:D3D9PROXY_HOST_LOST_MESSAGE = "0"
+        $env:D3D9PROXY_HOST_LOST_MESSAGE = if ($isMessage) { $null } else { "0" }
         if ($mode -eq "host-nodxvk-stalls") { $env:D3D9PROXY_HOST_HANG_SECONDS = "2" }
         Remove-Item $hostLog, $hostDump -ErrorAction SilentlyContinue
     }
@@ -235,13 +243,29 @@ foreach ($mode in $Modes) {
         # ended, no host left behind, and the host's log says what it did.
         $why = switch ($mode) {
             "host-nodxvk-quits" { "it exited \(code 0\)" }
+            "host-nodxvk-message" { "it exited \(code 0\)" }
             "host-nodxvk-crashes" { "it crashed \(exception 0xC0000005\)" }
             "host-nodxvk-devicelost" { "its graphics device was lost" }
             "host-nodxvk-stalls" { "it stopped responding \(nothing read or answered for 2 s\)" }
         }
         if (-not ($log | Select-String "GameDxvk=0: the game's DXVK isn't loaded")) { "FAIL  GameDxvk=0 wasn't taken up"; $failures++ }
         if (-not ($log | Select-String "host: the render host stopped mid-game: $why")) { "FAIL  the log doesn't give the reason ($why)"; $failures++ }
-        if (-not ($log | Select-String "host: no message \(HostLostMessage=0\)")) { "FAIL  no sign the message was left out"; $failures++ }
+        if ($isMessage) {
+            # The message comes from a process of its own, which outlives proxytest (run 26: in the game's
+            # process its OK took no mouse clicks).
+            $shown = ($log | Select-String "host: showing the message \(RenderHost\.exe --message, pid (\d+)\)").Matches | Select-Object -First 1
+            if (-not $shown) { "FAIL  the proxy didn't show the message from RenderHost.exe --message (or it wasn't up in 5 s)"; $failures++ }
+            else {
+                $msgPid = [int]$shown.Groups[1].Value
+                $msg = Get-Process -Id $msgPid -ErrorAction SilentlyContinue
+                $cmdLine = (Get-CimInstance Win32_Process -Filter "ProcessId=$msgPid" -ErrorAction SilentlyContinue).CommandLine
+                if (-not $msg) { "FAIL  the message's process (pid $msgPid) is gone: it didn't outlive proxytest"; $failures++ }
+                elseif ($msg.MainWindowTitle -ne "GTA IV: the renderer stopped") { "FAIL  the message's window is '$($msg.MainWindowTitle)'"; $failures++ }
+                else { "  message: '$($msg.MainWindowTitle)' up in pid $msgPid after proxytest ended" }
+                if ($cmdLine -notlike "*has stopped: it exited (code 0).*RenderHost.log in*") { "FAIL  the message doesn't give the reason: $cmdLine"; $failures++ }
+                if ($msg) { Stop-Process -Id $msgPid -Force; $msg.WaitForExit(5000) | Out-Null }
+            }
+        } elseif (-not ($log | Select-String "host: no message \(HostLostMessage=0\)")) { "FAIL  no sign the message was left out"; $failures++ }
         if (-not ($log | Select-String "host: the game exits \(code 91\)")) { "FAIL  the proxy didn't say it ends the game"; $failures++ }
         if ($mode -eq "host-nodxvk-stalls" -and -not ($log | Select-String "host: ended RenderHost\.exe \(it's gone\)")) {
             "FAIL  the proxy didn't end the hung host"; $failures++
@@ -255,6 +279,7 @@ foreach ($mode in $Modes) {
         $hl | Select-String "stopped:|fail-after|crashed|device was lost|exiting" | ForEach-Object { "  host: " + ($_.Line -replace '^[\d:.]+\s+', '') }
         $hostSays = switch ($mode) {
             "host-nodxvk-quits" { "stopped: --quit-after" }
+            "host-nodxvk-message" { "stopped: --quit-after" }
             "host-nodxvk-crashes" { "crashed: exception 0xC0000005 at RenderHost\.exe\+0x" }
             "host-nodxvk-devicelost" { "exiting \(code 260\) without releasing the device" }
             "host-nodxvk-stalls" { "--fail-after: hanging" }

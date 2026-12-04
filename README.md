@@ -20,7 +20,7 @@ itself. See [ROADMAP.md](ROADMAP.md) for the plan and the reasoning.
 | **2. Command stream, in one process** | ✅ done | Calls go through a command buffer at a steady 60 fps in game; game-side state, caches and reference counts match DXVK on every check. A 1,300-frame game capture replays in a 64-bit process through DXVK x64 with 0 errors, frames identical to the game's. | - |
 | **3. Out-of-process render host** | ✅ done | RenderHost.exe, a 64-bit process, draws every frame the player sees through x64 DXVK at 60 fps, with the game's DXVK profile; the game's own DXVK draws nothing (0.5% GPU against the host's 28%). The host answers the game's sync calls (0 mismatches) and paces the game. | - |
 | **4. Resources out of the game** | ✅ done | The game runs with no DXVK and no GPU driver in its process: the render host makes the devices, answers every query and draws every frame. Over the same 14-minute route, peak address space use fell from 3,638 to 1,943 MB and the largest free block never went below 1,890 MB (331 MB in the normal game). | - |
-| **5. Sync points and lifecycle** | 🚧 in progress (64%) | Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset. If the render host can't start, the game runs on its own DXVK (tested in game). | 5b (a message and a clean exit when the host stops mid-game) is built and bench-tested; its in-game check is run 26. Then no host left behind (5c). |
+| **5. Sync points and lifecycle** | 🚧 in progress (64%) | Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset. If the render host can't start, the game runs on its own DXVK (tested in game). | 5b (a message and a clean exit when the host stops mid-game) worked in game (run 26) except that its message took no mouse clicks; the message now comes from a process of its own, checked in run 26d. Then no host left behind (5c). |
 | **6. Performance, compatibility, release** | ⬜ not started | - | Frame times close to in-process; tested with popular mods (FusionFix, SISCO, DXVK, ReShade, ENB, trainers, texture packs); an installer and a public release. |
 
 *Updated 2026-12-03. How the estimate works: `docs/progress.json`.*
@@ -355,7 +355,10 @@ crashes, says its GPU device was lost, or gets nothing done for
 `HostHangSeconds` while the game waits for it, the proxy ends it if it's
 still there, minimizes the game's window, shows a message saying what
 happened (progress since the last save is lost; where the logs are), and
-ends the game with exit code 91. The host logs a crash's exception and
+ends the game with exit code 91. The message comes from `RenderHost.exe
+--message`, a process of its own: the game ends as soon as its window is
+up, and it stays until OK. (Shown in the game's process, its OK took no
+mouse clicks: the game still held the mouse.) The host logs a crash's exception and
 where it happened, and writes `RenderHost.dmp` next to its log. A
 `Present` of its own that says the device is lost (its device is
 windowed, so that's the GPU, not focus) makes it exit at once with code

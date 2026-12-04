@@ -937,7 +937,18 @@ Steps, roughly in order of what a public release needs:
       `RenderHost.exe` from Task Manager mid-session. Optional: a real
       driver reset with `dxcap -forcetdr` (Windows SDK graphics tools).
 
-      **Built (2026-12-03), bench-tested; in game next (run 26).** With
+      **Tested in game (run 26, 2026-12-04) but for the mouse; the fix
+      is built, in game next (run 26d).** In run 26 an ended, a hung and
+      a crashed host each gave the right reason, exit code 91 and no host
+      left, but the message box (in the game's process) showed the cursor
+      and took no clicks; Space pressed OK. GTA IV reads the mouse through
+      DirectInput and a hook, and its window thread, which would let go,
+      is stuck waiting for the proxy. So the message now comes from
+      `RenderHost.exe --message`, a process of its own: the proxy lets it
+      take the foreground, waits until its window is up (at most 5 s) and
+      ends the game, leaving the message on the desktop. If it can't
+      start, the box is shown in the game as before. Bench:
+      `host-nodxvk-message`. With
       `GameDxvk=0`, the host stopping is the end of the game: it exits,
       crashes, says its device was lost, or gets nothing done (reads
       nothing, answers nothing) for `HostHangSeconds` (default 10; 30
@@ -945,9 +956,9 @@ Steps, roughly in order of what a public release needs:
       `GameDxvk=0` those waits (`Present` pacing, the host's answers, ring
       space) have no time limit of their own: they last as long as the
       host gets on with it. Then the proxy ends the host if it's still
-      there, minimizes the game's window, shows a message on a thread of
-      its own (the reason from the host's exit code, that progress since
-      the last save is lost, where the logs are) and ends the game with
+      there, minimizes the game's window, shows the message (the reason
+      from the host's exit code, that progress since the last save is
+      lost, where the logs are) and ends the game with
       `TerminateProcess` (code 91): other game threads are stuck in D3D
       calls, so a normal exit's teardown could hang. The host logs a
       crash's exception and module offset, writes `RenderHost.dmp`, and
