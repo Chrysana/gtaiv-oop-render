@@ -978,7 +978,19 @@ wasn't saved; A was played twice more to be sure, both smooth.
   left as it is.
 - **5a is done.**
 
-## Run 26 (the host stops mid-game, 5b): to do
+## Run 26 (the host stops mid-game, 5b): A done, B and C to do
+
+**So far** (`captures\runs\26a`, `26b`): **A passed.** `RenderHost.exe`
+was ended in Task Manager at 16:01:15. The proxy logged `the render host
+stopped mid-game: it exited (code 1)` at once, then `showing the message`,
+and the game exited with code 91 after OK. The message box read as planned
+and its OK could be clicked. **B never hung:** the plan's `--fail-after 6000`
+was wrong. The host counts presented frames, and the game is capped at
+60 fps, so frame 6000 comes about 100 s in, not a minute. The game was quit
+at 103.5 s after 5,823 frames, so the hang never started. That says nothing
+about 5b. B and C are now set to frame 3600 (about 65 s in: about 10 s at
+25-40 fps through the menus, then 60 fps). Save them as `26b-2` and `26c`
+(`26b` is taken).
 
 A short check that the game ends cleanly, with a message, when the render
 host stops mid-game. Each session: load the save, drive until things look
@@ -992,12 +1004,14 @@ minimized, how long until the message).
    message should come at once: `has stopped: it exited (code 1)`. Then
    `.\tools\save-run.ps1 26a`.
 2. **Session B, the host hangs:** the same with `-HostArgs "--fail-after
-   6000 hang"` (frame 6000: about a minute in, menus included). The game
+   3600 hang"` (frame 3600: about 65 s after launch, menus included; it
+   counts presented frames, capped at 60 fps). Keep playing past 90 s if
+   it hasn't hung by then. The game
    should freeze for ~10 s, then the message: `it stopped responding
    (nothing read or answered for 10 s)`. Task Manager afterwards: no
-   `RenderHost.exe`, no `GTAIV.exe`. Then `.\tools\save-run.ps1 26b`.
+   `RenderHost.exe`, no `GTAIV.exe`. Then `.\tools\save-run.ps1 26b-2`.
 3. **Session C, the host crashes (optional):** `-HostArgs "--fail-after
-   6000 crash"`: `it crashed (exception 0xC0000005)`, and
+   3600 crash"`: `it crashed (exception 0xC0000005)`, and
    `renderhost\RenderHost.dmp` in the game folder. Then
    `.\tools\save-run.ps1 26c`.
 4. `.\tools\gta-mode.ps1 -Normal` before normal play.
