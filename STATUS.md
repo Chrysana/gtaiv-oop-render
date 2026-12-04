@@ -108,9 +108,10 @@ normal game, and the log says why:
   (`Real=`), for the release's plain-game install to set. The host dying
   *after* it was ready is 5b.
 
-**Next:** 5d's in-game checks (fullscreen, focus,
-Windows events) and 5e (the host never outlives the game:
-a job object).
+**Next:** run 28 (plan below, "Run 28"): 5d's in-game checks (fullscreen,
+focus, Windows events) and 5e's first step (does the phone camera read a
+frame back?). Then the rest of 5e (read-backs and the calls GTA IV never
+makes).
 
 **Before that, milestone 4 was completed.** Run 24 measured it: the
 same 14-minute route, played as the game normally runs and with no DXVK in
@@ -1113,6 +1114,64 @@ carry on: ending it`, then (B) `host: ended RenderHost.exe (it's gone)`,
 noting: whether the message is in front and the mouse can reach it
 (GTA IV clips and hides the cursor; the proxy lets the clip go), and
 whether the game's window minimized.
+
+## Run 28 (fullscreen, focus and Windows events, 5d; read-backs, 5e): to do
+
+Two sessions, both with no DXVK in the game, so whatever happens is the
+proxy's and the host's doing: `.\tools\gta-mode.ps1 -Dev -Loopback
+-RenderHost -Present -NoGameDraws -NoGameDxvk` (no `-HostArgs`: that also
+clears run 27's hang settings). FusionFix is set to borderless windowed now
+(`Windowed = 1`, `BorderlessWindowed = 1` in `GTAIV.EFLC.FusionFix.cfg`);
+session A switches the game to fullscreen in its own menu, so the proxy's
+"fullscreen shown borderless" path runs in the game for the first time.
+After each step, note what the screen did (fine; black; frozen; stretched
+or cut off; flicker) and anything odd, with the time if it's easy (the
+logs are matched up by time). If the game hangs, end `GTAIV.exe` in Task
+Manager and still save the run.
+
+**Session A: fullscreen and Windows events (~10 min).**
+1. Launch, load the save. In the game's graphics settings, set
+   **Windowed: Off** and apply. Expected: one `Reset` (the game asks for
+   fullscreen), the picture fills the screen, sharp, no mode change (the
+   screen shouldn't go black for a second as a real mode change does).
+2. **Alt-tab** to the desktop, wait ~5 s, back. Twice.
+3. **Win+D** (show desktop), then click the game on the taskbar.
+4. **A lower resolution:** in the settings, 1920x1080, apply. Expected: a
+   `Reset`, the picture still fills the screen (scaled up, a little soft).
+   If the menu offers a **refresh rate**, pick a lower one (60 Hz) too.
+   Drive a few seconds, then back to 2560x1440 at the refresh rate it had.
+5. **Lock** (Win+L), wait ~10 s, unlock.
+6. *Optional:* the **monitor off and on** (its power button, ~10 s off).
+   Over DisplayPort this unplugs it as far as Windows knows, a harder test
+   than sleep.
+7. *Optional, with a second monitor:* **Win+Shift+Right** (or Left) moves
+   the game's window to the other monitor; then back.
+8. Quit from the game's menu (a normal exit). Then `.\tools\save-run.ps1
+   28a`.
+
+**Session B: starting in fullscreen, and the phone camera (~5 min).**
+1. Launch again: the game now starts in fullscreen. Load the save.
+2. **The phone camera:** take a photo (if the save has the camera), and if
+   the phone offers to save or send it, do that; look at the photo on the
+   phone. Note what it shows: the scene, black, or garbage. This is 5e's
+   question: does GTA IV ever read a frame back from the GPU? With no DXVK
+   in the game, a read-back can't be answered, and the log names it
+   (`calls without a real object (no DXVK): ...`). If the camera isn't
+   unlocked, anything else in the game that shows a still of the screen
+   will do; otherwise skip it.
+3. Quit from the menu. Then `.\tools\save-run.ps1 28b` and
+   `.\tools\gta-mode.ps1 -Normal`. The game stays set to fullscreen, now
+   real exclusive fullscreen on FusionFix's DXVK; set **Windowed: On**
+   again in the game's settings if you want borderless back for normal
+   play (exclusive fullscreen is where the alt-tab GPU hangs were seen).
+
+What the logs should show (`D3D9Proxy.log`, `RenderHost.log`): `present:
+the game asked for fullscreen (WxH at N Hz): its window becomes borderless
+over its monitor ...`; a `Reset` only at the start, at the Windowed change
+and at each resolution change, none at alt-tab, Win+D, lock or the
+monitor; the host's `frame rate: kept to N Hz`; 0 host errors; and in
+session B, whether a read-back turned up in the list of calls without a
+real object.
 
 ## Run 27 (the host never outlives the game, 5c): done, 2026-12-04
 
