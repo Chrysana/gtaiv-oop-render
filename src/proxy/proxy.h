@@ -263,6 +263,7 @@ bool bindDeferred(WrapperCore* c, void* real);
 namespace creates {
 // DeferCreates is on (read once; logged the first time).
 bool deferring();
+void readAgain();  // lb::init() fell back to pass-through (5a): deferring() is read again (off)
 // Each true if answered on the game side (*pp is the new wrapper; the create
 // is queued for whoever runs the stream), false to take the sync path.
 bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,

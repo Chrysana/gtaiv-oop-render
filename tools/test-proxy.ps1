@@ -47,6 +47,13 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 find no real object are DXVK's own failures (a level or swap
                 chain that doesn't exist, a null size). proxytest leaves out
                 the read-backs and the getters GTA IV never calls
+  host-nodxvk-nohost, host-nodxvk-hostfails, host-nodxvk-hosthangs
+                host-nodxvk's settings, but the render host can't start
+                (milestone 5a): its exe is missing; it exits during its
+                start (a D3D9 that isn't there); it never says it's ready
+                (--hang-at-start, with a 2 s limit). Each time the proxy
+                must load proxytest's DXVK after all and run pass-through,
+                log why, and leave no RenderHost.exe behind
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -62,7 +69,8 @@ GTAIV.exe is running.
 #>
 param(
     [string[]]$Modes = @("passthrough", "loopback", "verify", "watch", "capture", "host", "host-wait", "host-present",
-                         "host-present-fallback", "host-present-nodraw", "host-present-fullscreen", "host-nodxvk"),
+                         "host-present-fallback", "host-present-nodraw", "host-present-fullscreen", "host-nodxvk",
+                         "host-nodxvk-nohost", "host-nodxvk-hostfails", "host-nodxvk-hosthangs"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -113,7 +121,8 @@ $hostExe = Join-Path $x64 "host\RelWithDebInfo\RenderHost.exe"
 $hostLog = Join-Path $Bench "RenderHost.log"
 foreach ($mode in $Modes) {
     "=== $mode"
-    $isHost = $mode -like "host*"
+    $isNoHost = $mode -like "host-nodxvk-*"  # the host can't start (5a): pass-through with proxytest's DXVK
+    $isHost = $mode -like "host*" -and -not $isNoHost
     $isPresent = $mode -like "host-present*"
     $isFallback = $mode -eq "host-present-fallback"
     $isFullscreen = $mode -eq "host-present-fullscreen"
@@ -133,6 +142,24 @@ foreach ($mode in $Modes) {
     $env:D3D9PROXY_GAME_DXVK = if ($isNoDxvk) { "0" } else { $null }
     $env:D3D9PROXY_STAGE_WATCH = if ($mode -eq "watch") { "1" } else { $null }
     $env:D3D9PROXY_TEST_FULLSCREEN = if ($isFullscreen) { "30" } else { $null }
+    $env:D3D9PROXY_TEST_NO_HOST = $null
+    $env:D3D9PROXY_HOST_START_SECONDS = $null
+    if ($isNoHost) {
+        # host-nodxvk's settings; then what breaks the host's start.
+        $env:D3D9PROXY_HOST = "present"
+        $env:D3D9PROXY_HOST_REPLIES = "check"
+        $env:D3D9PROXY_GAME_DRAWS = "0"
+        $env:D3D9PROXY_GAME_DXVK = "0"
+        $env:D3D9PROXY_TEST_NO_HOST = "1"
+        $env:D3D9PROXY_HOST_PATH = if ($mode -eq "host-nodxvk-nohost") { Join-Path $Bench "missing\RenderHost.exe" } else { $hostExe }
+        $env:D3D9PROXY_HOST_ARGS = switch ($mode) {
+            "host-nodxvk-hostfails" { "--d3d9 `"$(Join-Path $Bench 'missing-d3d9.dll')`" --log `"$hostLog`"" }
+            "host-nodxvk-hosthangs" { "--hang-at-start --log `"$hostLog`"" }
+            default { $null }
+        }
+        if ($mode -eq "host-nodxvk-hosthangs") { $env:D3D9PROXY_HOST_START_SECONDS = "2" }
+        Remove-Item $hostLog -ErrorAction SilentlyContinue
+    }
     # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
     # built in (its GTAIV.exe profile): the IDirect3D9 answers must agree.
     $env:DXVK_CONFIG_FILE = if ($isHost) { Join-Path (Split-Path -Parent $hostExe) "dxvk.conf" } else { $null }
@@ -145,7 +172,30 @@ foreach ($mode in $Modes) {
         ForEach-Object { "  " + ($_.Line -replace '^[\d:.]+\s+', '') }
     if ($log | Select-String "mismatch:") { "FAIL  mismatches in the log"; $failures++ }
     if ($log | Select-String "loopback error") { "FAIL  loopback errors in the log (stale handles, malformed commands)"; $failures++ }
-    if ($mode -ne "passthrough") {
+    if ($isNoHost) {
+        # Milestone 5a: no host, so proxytest's own DXVK, pass-through, the reason logged, no host left behind.
+        if (-not ($log | Select-String "GameDxvk=0: the render host didn't start")) { "FAIL  the proxy didn't say the host didn't start"; $failures++ }
+        if ($log | Select-String "GameDxvk=0: the game's DXVK isn't loaded") { "FAIL  GameDxvk=0 was taken up without a host"; $failures++ }
+        if (-not ($log | Select-String "real D3D9: .*dxvk_d3d9\.dll")) { "FAIL  the proxy didn't load proxytest's DXVK"; $failures++ }
+        if (-not ($log | Select-String "mode: pass-through")) { "FAIL  the proxy didn't fall back to pass-through"; $failures++ }
+        $why = switch ($mode) {
+            "host-nodxvk-nohost" { "host: .*missing\\RenderHost\.exe isn't there \(error [23]\)" }
+            "host-nodxvk-hostfails" { "host: started RenderHost\.exe \(pid \d+\), but it exited during its start \(code 255\)" }
+            "host-nodxvk-hosthangs" { "host: started RenderHost\.exe \(pid \d+\), but it wasn't ready after 2 s \(ended it\); not streaming" }
+        }
+        if (-not ($log | Select-String $why)) { "FAIL  the log doesn't give the reason ($why)"; $failures++ }
+        $hostPid = ($log | Select-String "started RenderHost\.exe \(pid (\d+)\)").Matches | Select-Object -First 1
+        if ($hostPid -and (Get-Process -Id ([int]$hostPid.Groups[1].Value) -ErrorAction SilentlyContinue)) {
+            "FAIL  RenderHost.exe (pid $($hostPid.Groups[1].Value)) is still running"; $failures++
+        }
+        $hostSays = @{ "host-nodxvk-hostfails" = "can't load Direct3DCreate9"; "host-nodxvk-hosthangs" = "--hang-at-start: not saying it's ready" }[$mode]
+        if ($hostSays) {
+            $hl = if (Test-Path $hostLog) { Get-Content $hostLog } else { @() }
+            $hl | ForEach-Object { "  host: " + ($_ -replace '^[\d:.]+\s+', '') }
+            if (-not ($hl | Select-String -SimpleMatch $hostSays)) { "FAIL  RenderHost.log doesn't say: $hostSays"; $failures++ }
+        }
+    }
+    if ($mode -ne "passthrough" -and -not $isNoHost) {
         # Texture and static buffer locks answered on the game side (milestone 4): proxytest leaves part of
         # a texture lock and of a buffer lock unwritten, which the proxy leaves out of the upload (its
         # read-backs check that the old contents stayed).
@@ -317,6 +367,7 @@ foreach ($mode in $Modes) {
     Remove-Item Env:D3D9PROXY_HOST, Env:D3D9PROXY_HOST_PATH, Env:D3D9PROXY_HOST_ARGS, Env:D3D9PROXY_HOST_REPLIES -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_GAME_DRAWS, Env:DXVK_CONFIG_FILE, Env:D3D9PROXY_TEST_FULLSCREEN -ErrorAction SilentlyContinue
     Remove-Item Env:D3D9PROXY_STAGE_WATCH, Env:D3D9PROXY_GAME_DXVK -ErrorAction SilentlyContinue
+    Remove-Item Env:D3D9PROXY_TEST_NO_HOST, Env:D3D9PROXY_HOST_START_SECONDS -ErrorAction SilentlyContinue
 }
 ""
 if ($failures) { "$failures failure(s)"; exit 1 } else { "all passed" }

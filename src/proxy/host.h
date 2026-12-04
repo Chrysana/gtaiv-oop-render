@@ -61,6 +61,13 @@
 // If the host exits, or reads nothing for 10 s while the ring is full, the
 // proxy stops streaming (logged) and the game carries on. In wait mode, a
 // reply that takes over 5 s ends the waiting (checking carries on).
+//
+// Milestone 5a, the start: start() waits until the host says it's ready (its
+// DXVK loaded, its IDirect3D9 made, the rings from the same build). With
+// GameDxvk=0 the host starts at the first export call, so if it can't start
+// the game loads its own D3D9 instead (loopback.h).
+//   HostStartSeconds=<n>   how long to wait for it, default 15 (1-120); then
+//                          it's ended (D3D9PROXY_HOST_START_SECONDS)
 #pragma once
 
 #include <windows.h>
@@ -77,7 +84,9 @@ bool configure();  // from cap::configure(): true if Host=mirror or Host=present
 bool presenting();  // Host=present is configured (whether or not the host is still there)
 bool gameDraws();   // false: Host=present with GameDraws=0
 bool streaming();   // the host is started and still taking the stream
-// At the first device: makes the rings and starts the host. False on failure (logged).
+// Makes the rings, starts the host and waits until it's ready (at the first
+// Direct3DCreate9, or with GameDxvk=0 at the first export call). False on
+// failure (logged): then the host is ended and its rings let go. Only tries once.
 bool start();
 // Appends bytes to the ring, waiting for space if it's full. False once the
 // host is gone (then the stream has stopped).

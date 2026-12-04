@@ -127,6 +127,8 @@ WrapperCore* surface(Device9Proxy& d, const D3DSURFACE_DESC& desc, bool implicit
 
 bool deferring() { return enabled(); }
 
+void readAgain() { g_enabled = -1; }
+
 bool texture(Device9Proxy& d, UINT width, UINT height, UINT levels, DWORD usage, D3DFORMAT format, D3DPOOL pool,
              IDirect3DTexture9** pp, HANDLE* shared)
 {

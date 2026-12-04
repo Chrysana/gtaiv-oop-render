@@ -59,7 +59,10 @@ extern bool g_verifyShadow;
 // host's answers, deferred creates and staged locks, and without
 // ShadowVerify (which needs DXVK to check against); otherwise the game's
 // DXVK is loaded and the reason logged. Decided by init(), which exports.cpp
-// calls before it would load DXVK.
+// calls before it would load DXVK. Milestone 5a: init() starts the render
+// host there and then, and if it isn't ready (host.h, HostStartSeconds) the
+// game's DXVK is loaded after all and the proxy runs pass-through: the
+// normal game, without the host.
 extern bool g_gameDxvk;
 void init();            // reads the mode; logs it
 

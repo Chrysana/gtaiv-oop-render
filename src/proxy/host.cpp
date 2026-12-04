@@ -22,6 +22,7 @@ bool g_present = false;  // Host=present: the host shows the frames (step 3a)
 bool g_gameDraws = true;  // GameDraws=0: the game's DXVK stops drawing (step 3b)
 bool g_hostAnswers = true;  // HostAnswers (step 4c part 3): the game takes the host's answers
 unsigned g_framesAhead = 2;
+unsigned g_startSeconds = 15;  // HostStartSeconds: how long start() waits for the host to be ready
 std::wstring g_path, g_args;
 uint64_t g_capacity = 64ull << 20;
 Replies g_replies = Replies::Check;
@@ -368,7 +369,58 @@ ring::Header* makeRing(const wchar_t* what, uint64_t capacity, HANDLE* mapping)
         *mapping = nullptr;
     }
     void* view = *mapping ? MapViewOfFile(*mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
-    return view ? ring::init(view, capacity) : nullptr;
+    return view ? ring::init(view, capacity, lb::kCaptureVersion, lb::opTableHash()) : nullptr;
+}
+
+void closeHandle(HANDLE* h)
+{
+    if (*h) CloseHandle(*h);
+    *h = nullptr;
+}
+
+// start() failed: the host (if it started) is ended and everything of its is
+// let go, so the game can load its own D3D9 with all of its address space.
+void giveUp()
+{
+    if (g_process) {
+        if (WaitForSingleObject(g_process, 0) == WAIT_TIMEOUT) {
+            TerminateProcess(g_process, 255);
+            WaitForSingleObject(g_process, 2000);
+        }
+        closeHandle(&g_process);
+    }
+    if (g_ring) UnmapViewOfFile(g_ring);
+    if (g_replyRing) UnmapViewOfFile(g_replyRing);
+    g_ring = g_replyRing = nullptr;
+    for (HANDLE* h : {&g_mapping, &g_replyMapping, &g_dataEvent, &g_spaceEvent, &g_replyDataEvent, &g_replySpaceEvent})
+        closeHandle(h);
+}
+
+// Until the host says it's ready (its DXVK loaded, its IDirect3D9 made) or
+// fails. False, with the reason, if it exits, refuses the rings, or takes too long.
+bool waitReady(ULONGLONG limitMs, char* why, size_t whySize)
+{
+    const ULONGLONG t0 = GetTickCount64();
+    for (;;) {
+        const auto r = static_cast<ring::Reader>(g_ring->reader.load(std::memory_order_acquire));
+        if (r == ring::Reader::Ready) return true;
+        DWORD code = 0;
+        if (r == ring::Reader::Gone || hostExited(&code)) {
+            // It may still be on its way out: its exit code says more than "gone".
+            if (!hostExited(&code) && WaitForSingleObject(g_process, 2000) == WAIT_OBJECT_0)
+                GetExitCodeProcess(g_process, &code);
+            if (hostExited(&code))
+                snprintf(why, whySize, "it exited during its start (code %lu)", code);
+            else
+                snprintf(why, whySize, "it gave up during its start");
+            return false;
+        }
+        if (GetTickCount64() - t0 > limitMs) {
+            snprintf(why, whySize, "it wasn't ready after %llu s (ended it)", limitMs / 1000);
+            return false;
+        }
+        WaitForSingleObject(g_process, 10);
+    }
 }
 
 }  // namespace
@@ -396,6 +448,8 @@ bool configure()
     }
     g_framesAhead = std::clamp<UINT>(
         GetPrivateProfileIntW(L"Proxy", L"HostFramesAhead", 2, (moduleDir() + L"D3D9Proxy.ini").c_str()), 1, 8);
+    g_startSeconds =
+        std::clamp(_wtoi(setting(L"D3D9PROXY_HOST_START_SECONDS", L"HostStartSeconds", L"15").c_str()), 1, 120);
     const std::wstring draws = setting(L"D3D9PROXY_GAME_DRAWS", L"GameDraws", L"1");
     g_gameDraws = draws != L"0";
     if (!g_gameDraws && !g_present) {
@@ -419,6 +473,10 @@ bool start()
 {
     if (!g_configured || g_started) return g_streaming;
     g_started = true;
+    if (GetFileAttributesW(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        log("host: %s isn't there (error %lu); not streaming", narrow(g_path).c_str(), GetLastError());
+        return false;
+    }
     const DWORD id = GetCurrentProcessId();
     g_ring = makeRing(L"ring", g_capacity, &g_mapping);
     g_replyRing = makeRing(L"reply", ring::kReplyCapacity, &g_replyMapping);
@@ -428,6 +486,7 @@ bool start()
     g_replySpaceEvent = CreateEventW(nullptr, FALSE, FALSE, ring::name(id, L"reply-space").c_str());
     if (!g_ring || !g_replyRing || !g_dataEvent || !g_spaceEvent || !g_replyDataEvent || !g_replySpaceEvent) {
         log("host: can't make the rings (%llu MB, error %lu); not streaming", g_capacity >> 20, GetLastError());
+        giveUp();
         return false;
     }
 
@@ -441,13 +500,26 @@ bool start()
     if (!CreateProcessW(g_path.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
                         dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
         log("host: can't start %s (error %lu); not streaming", narrow(g_path).c_str(), GetLastError());
+        giveUp();
         return false;
     }
     CloseHandle(pi.hThread);
     g_process = pi.hProcess;
+
+    // Ready means its DXVK loaded and its IDirect3D9 made: only then is it
+    // safe to leave the game without a D3D9 of its own (GameDxvk=0).
+    const ULONGLONG t0 = GetTickCount64();
+    char why[128];
+    if (!waitReady(g_startSeconds * 1000ull, why, sizeof why)) {
+        log("host: started RenderHost.exe (pid %lu), but %s; not streaming. See RenderHost.log",
+            pi.dwProcessId, why);
+        giveUp();
+        return false;
+    }
     g_streaming = true;
     g_checking = g_replies != Replies::Off;
-    log("host: started RenderHost.exe (pid %lu), streaming through a %llu MB ring", pi.dwProcessId, g_capacity >> 20);
+    log("host: started RenderHost.exe (pid %lu), ready after %llu ms, streaming through a %llu MB ring",
+        pi.dwProcessId, GetTickCount64() - t0, g_capacity >> 20);
     return true;
 }
 
@@ -652,7 +724,7 @@ std::string direct3DStats(bool onlyIfNew)
 
 std::string stats()
 {
-    if (!g_started) return {};
+    if (!g_started || (!g_streaming && !g_total.bytes)) return {};  // never streamed: nothing to say
     char line[256];
     snprintf(line, sizeof line,
              "host%s: %.1f MB sent this interval (%.1f MB in all); waited for ring space %llu times, %.1f ms",

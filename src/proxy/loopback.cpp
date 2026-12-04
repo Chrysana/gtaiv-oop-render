@@ -433,7 +433,10 @@ void execute(Op op, Reader& r)
 }
 
 // GameDxvk=0 (part 4b): only when everything the game needs is answered
-// without its DXVK.
+// without its DXVK, and (milestone 5a) only once the render host is running.
+// The host starts here, at the first export call, rather than at the first
+// Direct3DCreate9: if it can't start (missing, refused, the wrong build, too
+// slow), the game loads its own D3D9 and runs as it would without the proxy.
 void decideGameDxvk(const std::wstring& ini)
 {
     wchar_t v[8] = L"";
@@ -450,6 +453,16 @@ void decideGameDxvk(const std::wstring& ini)
                                                        : nullptr;
     if (needs) {
         log("GameDxvk=0 needs %s: the game's DXVK is loaded", needs);
+        return;
+    }
+    if (!host::start()) {
+        // The normal game: pass-through to its own D3D9, nothing recorded or sent.
+        g_enabled = false;
+        std::vector<uint8_t>().swap(g_buf);
+        creates::readAgain();  // both were read above, with loopback on
+        staging::readAgain();
+        log("GameDxvk=0: the render host didn't start (see above): the game loads its own D3D9 and runs without "
+            "the render host (pass-through: no loopback, deferred creates or lock staging)");
         return;
     }
     g_gameDxvk = false;
@@ -477,9 +490,9 @@ void init()
             g_verifyShadow = g_enabled && _wtoi(verify) != 0;
             if (g_enabled) g_buf.resize(kBufferBytes);
             if (g_enabled) cap::configure();
+            decideGameDxvk(ini);  // may start the render host, or fall back to pass-through
             log("mode: %s%s", g_enabled ? "loopback (calls go through the command buffer)" : "pass-through",
                 g_verifyShadow ? ", shadow state in verify mode" : "");
-            decideGameDxvk(ini);
             return TRUE;
         },
         nullptr, nullptr);

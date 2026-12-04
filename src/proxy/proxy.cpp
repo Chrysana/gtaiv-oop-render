@@ -287,11 +287,12 @@ IDirect3D9* wrapDirect3D9(IDirect3D9* real)
     lb::init();  // decides the mode once, before any device exists
     if (lb::g_enabled) {
         lb::lock();
-        cap::onDirect3D();  // the render host starts here, to answer IDirect3D9's queries too
+        cap::onDirect3D();  // the host starts here (GameDxvk=0: it has), to answer IDirect3D9's queries too
         lb::unlock();
     }
-    // GameDxvk=0: the host is all there is. Without it the game gets no
-    // IDirect3D9, and says it can't start Direct3D.
+    // GameDxvk=0: the host is all there is. It was ready at the first export
+    // call (or the game would have its own D3D9), so this is a host that died
+    // since: the game gets no IDirect3D9, and says it can't start Direct3D.
     if (!real && !host::streaming()) {
         log("Direct3DCreate9: no DXVK in the game and the render host isn't running: no IDirect3D9");
         return nullptr;

@@ -911,6 +911,20 @@ Steps, roughly in order of what a public release needs:
       the rings are from another build), load the game's DXVK and run as
       the normal game, with the reason logged. Bench: a `test-proxy.ps1`
       mode with a bad `HostPath`.
+
+      **Built (2026-12-03), bench-tested; run 25 checks it in game.** With
+      `GameDxvk=0`, `decideGameDxvk` starts the host at the first export
+      call and `host::start()` waits for its `Ready` (its DXVK loaded, its
+      IDirect3D9 made), up to `HostStartSeconds` (default 15). The ring
+      header now carries the proxy's stream version and op table hash, and
+      the host refuses another build's before `Ready`. If the host isn't
+      there, exits during its start, or isn't ready in time (then it's
+      ended), its rings are let go, the proxy loads the game's own D3D9 and
+      runs pass-through, and the log says why. Started this way, the host
+      is ready ~0.13 s after it starts. Bench: `host-nodxvk-nohost`,
+      `-hostfails` (a D3D9 that isn't there) and `-hosthangs`
+      (`--hang-at-start`, a 2 s limit), each checking that proxytest runs
+      on its own DXVK and no `RenderHost.exe` is left.
 - [ ] **5b. The host dies or hangs mid-game: a clear message and a clean
       exit.** Instead of a frozen screen: the game's window leaves its
       borderless fullscreen (so the message can be seen), a message box

@@ -174,8 +174,8 @@
       "id": "5",
       "name": "Sync points and lifecycle",
       "weight": 10,
-      "works": "Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset.",
-      "next": "5a: the game falls back to its own DXVK when the render host can't start. Then a clear message and a clean exit when the host dies (5b), and no host left behind (5c).",
+      "works": "Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset. If the render host can't start, the game runs on its own DXVK (bench-tested).",
+      "next": "5a's in-game check (run 25). Then a clear message and a clean exit when the host dies (5b), and no host left behind (5c).",
       "steps": [
         {
           "name": "queries through the host",
@@ -187,7 +187,7 @@
         },
         {
           "name": "5a: the game's own DXVK when the host can't start",
-          "state": "todo"
+          "state": "built"
         },
         {
           "name": "5b: the host dies or hangs: a message and a clean exit",

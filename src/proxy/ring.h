@@ -33,12 +33,12 @@
 
 namespace proxy::ring {
 
-constexpr uint32_t kVersion = 2;  // 2: the reply ring
+constexpr uint32_t kVersion = 3;  // 2: the reply ring; 3: the writer's build (streamVersion, opHash)
 constexpr uint64_t kReplyCapacity = 1 << 20;
 
 enum class Reader : uint32_t {
     Starting = 0,  // the host hasn't opened the ring yet
-    Ready = 1,     // the host is reading
+    Ready = 1,     // the host is reading (its D3D9 loaded and its IDirect3D9 made)
     Gone = 2,      // the host stopped reading (an error, or it's done)
 };
 
@@ -49,6 +49,11 @@ struct Header {
     uint32_t version;
     uint32_t headerBytes;
     uint64_t capacity;  // data bytes after the header
+    // The writer's build: its capture version and op table (protocol.h). The
+    // host checks them before it says Ready, so a host from another build is
+    // refused at the start, while the game can still load its own D3D9.
+    uint32_t streamVersion;
+    uint32_t opHash;
     alignas(64) std::atomic<uint64_t> written;  // writer: bytes written so far
     alignas(64) std::atomic<uint64_t> read;     // reader: bytes consumed so far
     alignas(64) std::atomic<uint32_t> writerClosed;  // 1: nothing more will be written
@@ -61,13 +66,15 @@ static_assert(sizeof(Header) == 256, "the ring header must have the same layout 
 inline uint8_t* data(Header* h) { return reinterpret_cast<uint8_t*>(h) + h->headerBytes; }
 
 // A new ring's header, in a fresh mapping of sizeof(Header) + capacity bytes.
-inline Header* init(void* view, uint64_t capacity)
+inline Header* init(void* view, uint64_t capacity, uint32_t streamVersion, uint32_t opHash)
 {
     auto* h = new (view) Header{};
     std::memcpy(h->magic, "D3D9RNG", 8);
     h->version = kVersion;
     h->headerBytes = sizeof(Header);
     h->capacity = capacity;
+    h->streamVersion = streamVersion;
+    h->opHash = opHash;
     return h;
 }
 inline bool valid(const Header* h) { return std::memcmp(h->magic, "D3D9RNG", 8) == 0 && h->version == kVersion; }

@@ -498,6 +498,8 @@ Copy copyOf(const WrapperCore& c, UINT face, UINT level, D3DFORMAT format, uint3
 
 bool locksStaged() { return enabled(); }
 
+void readAgain() { g_enabled = -1; }
+
 bool lockRect(WrapperCore& c, UINT face, UINT level, D3DLOCKED_RECT* out, const RECT* rect, DWORD flags)
 {
     if (!lb::g_enabled || !out || (flags & D3DLOCK_READONLY) || !enabled()) return false;

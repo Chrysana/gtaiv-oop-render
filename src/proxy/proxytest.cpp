@@ -89,7 +89,13 @@ int wmain(int argc, wchar_t** argv)
     }
     const int seconds = argc > 2 ? _wtoi(argv[2]) : 3;
     // The proxy's settings, as the proxy decides them (environment, then its ini).
-    const bool loopback = _wcsicmp(proxySetting(argv[1], L"D3D9PROXY_MODE", L"Mode").c_str(), L"loopback") == 0;
+    // D3D9PROXY_TEST_NO_HOST=1: the render host is set up to fail its start
+    // (milestone 5a), so the proxy falls back to pass-through whatever the mode.
+    wchar_t noHost[4] = L"";
+    GetEnvironmentVariableW(L"D3D9PROXY_TEST_NO_HOST", noHost, _countof(noHost));
+    const bool loopback = _wcsicmp(proxySetting(argv[1], L"D3D9PROXY_MODE", L"Mode").c_str(), L"loopback") == 0 &&
+                          _wtoi(noHost) == 0;
+    if (_wtoi(noHost)) std::printf("note  the render host won't start: expecting pass-through\n");
     // No-draw (Host=present, GameDraws=0): the proxy's own DXVK doesn't draw, so
     // reading pixels back would find nothing; only the render host draws.
     const bool noDraw = loopback && proxySetting(argv[1], L"D3D9PROXY_GAME_DRAWS", L"GameDraws") == L"0";

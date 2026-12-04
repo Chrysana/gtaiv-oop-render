@@ -16,6 +16,7 @@
 //     --dump <frame> <bmp>  save the back buffer just before that present
 //                           (1-based, relative paths next to this exe); may be given several times
 //     --quit-after <n>      stop after n presents, as if the host had died (tests the game's fallback)
+//     --hang-at-start       never say it's ready, as if it hung starting (tests the proxy's start limit)
 //
 // It exits when the game closes the stream or exits. The exit code is the
 // replayer's error count (at most 255).
@@ -102,7 +103,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD game = 0;
     std::wstring d3d9Path = L"d3d9.dll", logPath = L"RenderHost.log";
-    bool show = false, present = false;
+    bool show = false, present = false, hangAtStart = false;
     unsigned long long quitAfter = 0;
     std::map<unsigned long long, std::wstring> dumps;
     std::wstring bad;
@@ -113,6 +114,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         else if (!wcscmp(argv[i], L"--show")) show = true;
         else if (!wcscmp(argv[i], L"--present")) present = true;
         else if (!wcscmp(argv[i], L"--quit-after") && i + 1 < argc) quitAfter = _wtoi64(argv[++i]);
+        else if (!wcscmp(argv[i], L"--hang-at-start")) hangAtStart = true;
         else if (!wcscmp(argv[i], L"--dump") && i + 2 < argc) {
             const unsigned long long frame = _wtoi64(argv[++i]);
             dumps[frame] = besideExe(argv[++i]);
@@ -141,10 +143,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         if (rh) rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone));
         return 255;
     }
+    // Refused before Ready, so the game can still load its own D3D9 (milestone 5a).
     if (!ring::valid(rh) || !ring::valid(replies)) {
         log("the rings are from another version of the proxy; exiting");
         rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone));
         return 255;
+    }
+    if (rh->streamVersion != proxy::lb::kCaptureVersion || rh->opHash != proxy::lb::opTableHash()) {
+        log("the proxy is from another build (stream version %u, op table %08X; this host: %u, %08X); exiting",
+            rh->streamVersion, rh->opHash, proxy::lb::kCaptureVersion, proxy::lb::opTableHash());
+        rh->reader.store(static_cast<uint32_t>(ring::Reader::Gone));
+        return 255;
+    }
+    if (hangAtStart) {
+        log("--hang-at-start: not saying it's ready");
+        for (;;) Sleep(1000);
     }
 
     // A reply for the record just executed (protocol.h). If the game stops
