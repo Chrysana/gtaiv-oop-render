@@ -44,7 +44,9 @@ takes its own DXVK's answers to Present, GetData, Reset and the queries
 instead of the host's, step 4c part 3; -NoGameDxvk, with -NoGameDraws, sets
 GameDxvk=0, so the game loads no DXVK at all and the host does everything,
 step 4c part 4b). -HostReplies wait|off sets HostReplies=
-(default check: the host's replies are checked as they come in). The folder
+(default check: the host's replies are checked as they come in).
+-HostHangSeconds sets HostHangSeconds= (default 10: how long the host may get
+nothing done while the game waits before it counts as hung, milestone 5b). The folder
 stays after -Normal, where nothing loads it.
 -NoStageLocks sets StageLocks=0: texture, surface and static buffer locks go
 to the game's DXVK instead of being answered on the game side (milestone 4;
@@ -86,6 +88,8 @@ param(
     [switch]$NoDeferCreates,  # loopback: creates are sync calls again (DeferCreates=0)
     [ValidateSet("check", "wait", "off")]
     [string]$HostReplies = "check",  # the host's replies: checked as they come, waited for, or none
+    [ValidateRange(0, 300)]
+    [int]$HostHangSeconds = 0,  # HostHangSeconds= (0: the default, 10)
     [string]$HostDxvk = (Join-Path (Split-Path -Parent $PSScriptRoot) "dxvk-3.1.1\x64\d3d9.dll"),
     [string]$GameDir  # default: $env:GTAIV_DIR, or found through Steam
 )
@@ -173,7 +177,8 @@ function Show-State {
             $nd = if ((Get-ProxySetting "GameDxvk") -eq "0") { ", no DXVK in the game" }
                   elseif ((Get-ProxySetting "GameDraws") -eq "0") { ", the game's DXVK not drawing" } else { "" }
             $ahead = if ($h -eq "present") { ", frames ahead: $(if ($f) { $f } else { 2 })" } else { "" }
-            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead$nd)"
+            $hang = Get-ProxySetting "HostHangSeconds"
+            "render host:   $h $(Get-ProxySetting "HostArgs") (replies: $(if ($r) { $r } else { "check" })$ahead$nd$(if ($hang) { ", hung after $hang s" }))"
         }
         $i = Get-ProxySetting "Interop"
         if ($i) { "DXVK interop:  $i" }
@@ -288,6 +293,7 @@ elseif ($Dev) {
         Set-ProxySetting "GameDraws" $(if ($NoGameDraws) { "0" } else { $null })
         Set-ProxySetting "HostAnswers" $(if ($NoHostAnswers) { "0" } else { $null })
         Set-ProxySetting "GameDxvk" $(if ($NoGameDxvk) { "0" } else { $null })
+        Set-ProxySetting "HostHangSeconds" $(if ($HostHangSeconds) { $HostHangSeconds } else { $null })
         $drawing = if ($NoGameDxvk) { ", no DXVK in the game" } elseif ($NoGameDraws) { ", the game's DXVK not drawing" } else { "" }
         $ahead = if ($Present) { ", frames ahead: $FramesAhead$drawing, $(if ($NoHostAnswers) { "the game's own answers" } else { "the host's answers" })" } else { "" }
         "render host: $hostMode, renderhost\RenderHost.exe with DXVK $(Get-DxvkVersion $HostDxvk) x64$(if ($HostArgs) { " ($HostArgs)" }), replies: $HostReplies$ahead"
@@ -299,6 +305,7 @@ elseif ($Dev) {
         Set-ProxySetting "GameDraws" $null
         Set-ProxySetting "HostAnswers" $null
         Set-ProxySetting "GameDxvk" $null
+        Set-ProxySetting "HostHangSeconds" $null
     }
     if ($Capture) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $CapturePath) | Out-Null

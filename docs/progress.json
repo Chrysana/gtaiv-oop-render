@@ -175,7 +175,7 @@
       "name": "Sync points and lifecycle",
       "weight": 10,
       "works": "Queries and Reset go through the render host (tested in game, including resolution changes). Fullscreen is shown borderless, so the host's device is never lost and alt-tab needs no Reset. If the render host can't start, the game runs on its own DXVK; if it stops mid-game, the game ends cleanly with a message saying why (both tested in game).",
-      "next": "5c: the render host never outlives the game (a job object).",
+      "next": "5c (the render host never outlives the game) is built and bench-tested; its in-game check is run 27.",
       "steps": [
         {
           "name": "queries through the host",
@@ -195,7 +195,7 @@
         },
         {
           "name": "5c: the host never outlives the game",
-          "state": "todo"
+          "state": "built"
         },
         {
           "name": "5d: fullscreen, focus and Windows events",

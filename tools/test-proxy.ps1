@@ -68,6 +68,13 @@ x86 DXVK as dxvk_d3d9.dll; it's copied from the game folder the first time
                 RenderHost.exe --message and end proxytest (91) without
                 waiting for it; the message's window must still be up after,
                 with the reason. The test closes it
+  host-nodxvk-gamekilled, host-nodxvk-gamekilled-stuck
+                host-nodxvk, with proxytest ended from outside (as Task
+                Manager would) 3 s in (milestone 5c). The render host must
+                go with it: a working one notices, logs "stopped: the game
+                exited" and its summary, and exits at once; a stuck one
+                (--fail-after 30 hang) ends itself after its --exit-grace
+                (2 s here), logging where it was, with exit code 261
 
 Fails if proxytest reports a failure, the log has any "mismatch:" or
 "loopback error" line, a replay has errors, the render host has errors or
@@ -86,7 +93,7 @@ param(
                          "host-present-fallback", "host-present-nodraw", "host-present-fullscreen", "host-nodxvk",
                          "host-nodxvk-nohost", "host-nodxvk-hostfails", "host-nodxvk-hosthangs", "host-nodxvk-quits",
                          "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls",
-                         "host-nodxvk-message"),
+                         "host-nodxvk-message", "host-nodxvk-gamekilled", "host-nodxvk-gamekilled-stuck"),
     [int]$Seconds = 2,
     [string]$Bench = (Join-Path (Split-Path -Parent $PSScriptRoot) "build\bench"),
     [string]$GameDir,  # where to copy DXVK from (default: $env:GTAIV_DIR, or found through Steam)
@@ -140,14 +147,15 @@ foreach ($mode in $Modes) {
     $isNoHost = $mode -in "host-nodxvk-nohost", "host-nodxvk-hostfails", "host-nodxvk-hosthangs"  # the host can't start (5a)
     $isLost = $mode -in "host-nodxvk-quits", "host-nodxvk-crashes", "host-nodxvk-devicelost", "host-nodxvk-stalls", "host-nodxvk-message"  # it stops mid-game (5b)
     $isMessage = $mode -eq "host-nodxvk-message"
-    $isHost = $mode -like "host*" -and -not $isNoHost -and -not $isLost
+    $isKilled = $mode -in "host-nodxvk-gamekilled", "host-nodxvk-gamekilled-stuck"  # the game is ended from outside (5c)
+    $isHost = $mode -like "host*" -and -not $isNoHost -and -not $isLost -and -not $isKilled
     $isPresent = $mode -like "host-present*"
     $isFallback = $mode -eq "host-present-fallback"
     $isFullscreen = $mode -eq "host-present-fullscreen"
     $isNoDraw = $mode -eq "host-present-nodraw" -or $isFullscreen
     $isNoDxvk = $mode -eq "host-nodxvk"
     if ($isNoDxvk) { $isPresent = $true }
-    if (($isHost -or $isLost) -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
+    if (($isHost -or $isLost -or $isKilled) -and -not (Test-Path $Dxvk64)) { "(no x64 DXVK at ${Dxvk64}: skipping)"; continue }
     $env:D3D9PROXY_MODE = if ($mode -eq "passthrough") { "passthrough" } else { "loopback" }
     $env:D3D9PROXY_VERIFY = if ($mode -eq "verify") { "1" } else { "0" }
     $env:D3D9PROXY_CAPTURE = if ($mode -eq "capture") { $capture } else { $null }
@@ -184,6 +192,18 @@ foreach ($mode in $Modes) {
         if ($mode -eq "host-nodxvk-stalls") { $env:D3D9PROXY_HOST_HANG_SECONDS = "2" }
         Remove-Item $hostLog, $hostDump -ErrorAction SilentlyContinue
     }
+    if ($isKilled) {
+        # host-nodxvk's settings, the proxy's hang limit out of the way: the test ends proxytest itself.
+        $env:D3D9PROXY_HOST = "present"
+        $env:D3D9PROXY_HOST_REPLIES = "check"
+        $env:D3D9PROXY_GAME_DRAWS = "0"
+        $env:D3D9PROXY_GAME_DXVK = "0"
+        $env:D3D9PROXY_HOST_PATH = $hostExe
+        $env:D3D9PROXY_HOST_ARGS = "--d3d9 `"$Dxvk64`" --log `"$hostLog`" --exit-grace 2$(if ($mode -like '*-stuck') { ' --fail-after 30 hang' })"
+        $env:D3D9PROXY_HOST_HANG_SECONDS = "60"
+        $env:D3D9PROXY_HOST_LOST_MESSAGE = "0"
+        Remove-Item $hostLog -ErrorAction SilentlyContinue
+    }
     if ($isNoHost) {
         # host-nodxvk's settings; then what breaks the host's start.
         $env:D3D9PROXY_HOST = "present"
@@ -202,9 +222,48 @@ foreach ($mode in $Modes) {
     }
     # With the host, proxytest's DXVK gets the host's dxvk.conf, as the game's DXVK has the same settings
     # built in (its GTAIV.exe profile): the IDirect3D9 answers must agree.
-    $env:DXVK_CONFIG_FILE = if ($isHost -or $isLost) { Join-Path (Split-Path -Parent $hostExe) "dxvk.conf" } else { $null }
+    $env:DXVK_CONFIG_FILE = if ($isHost -or $isLost -or $isKilled) { Join-Path (Split-Path -Parent $hostExe) "dxvk.conf" } else { $null }
     if ($isHost) { Remove-Item $hostLog -ErrorAction SilentlyContinue }
+    if ($isKilled) {
+        # Milestone 5c: proxytest (asked for 60 s) is ended 3 s in, as from Task Manager, and the render
+        # host must go with it, with its log saying why.
+        $outFile = Join-Path $Bench "proxytest-out.txt"
+        $game = Start-Process (Join-Path $Bench "proxytest.exe") -ArgumentList "`"$(Join-Path $Bench 'vulkan.dll')`"", 60 `
+            -NoNewWindow -PassThru -RedirectStandardOutput $outFile
+        Start-Sleep -Seconds 3
+        $hostProc = $null
+        $hostInfo = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($game.Id) and Name='RenderHost.exe'" | Select-Object -First 1
+        if ($hostInfo) {
+            $hostProc = Get-Process -Id $hostInfo.ProcessId -ErrorAction SilentlyContinue
+            if ($hostProc) { $null = $hostProc.Handle }  # held, for its exit code
+        }
+        if ($game.HasExited) { "FAIL  proxytest ended by itself (code $($game.ExitCode)) before it was ended" ; $failures++ }
+        Stop-Process -Id $game.Id -Force
+        $killedAt = Get-Date
+        $game.WaitForExit()
+        if (-not $hostProc) { "FAIL  no RenderHost.exe running under proxytest"; $failures++ }
+        else {
+            $gone = $hostProc.WaitForExit(12000)
+            $after = ((Get-Date) - $killedAt).TotalSeconds
+            if (-not $gone) {
+                "FAIL  RenderHost.exe (pid $($hostProc.Id)) still running 12 s after proxytest was ended"; $failures++
+                Stop-Process -Id $hostProc.Id -Force
+            } else {
+                "  host: gone $([math]::Round($after, 1)) s after proxytest was ended, exit code $($hostProc.ExitCode)"
+                if ($mode -like '*-stuck') {
+                    if ($hostProc.ExitCode -ne 261) { "FAIL  the stuck host's exit code is $($hostProc.ExitCode), not 261"; $failures++ }
+                    if ($after -lt 1.5) { "FAIL  the stuck host went before its 2 s grace"; $failures++ }
+                } else {
+                    if ($hostProc.ExitCode -ne 0) { "FAIL  the host's exit code is $($hostProc.ExitCode), not 0 (no replay errors)"; $failures++ }
+                    if ($after -gt 1.9) { "FAIL  the working host took $([math]::Round($after, 1)) s to go (its watchdog's grace is 2 s)"; $failures++ }
+                }
+            }
+        }
+        $out = if (Test-Path $outFile) { Get-Content $outFile } else { @() }
+        $LASTEXITCODE = 0
+    } else {
     $out = & (Join-Path $Bench "proxytest.exe") (Join-Path $Bench "vulkan.dll") $Seconds 2>&1
+    }
     if ($isLost) {
         # The proxy ends proxytest itself, with its own exit code (ring.h, kGameExitHostLost).
         if ($LASTEXITCODE -ne 0x5B) { "FAIL  proxytest's exit code is $LASTEXITCODE, not 91 (ended by the proxy)"; $failures++ }
@@ -289,7 +348,20 @@ foreach ($mode in $Modes) {
             "FAIL  the host's crash left no RenderHost.dmp"; $failures++
         }
     }
-    if ($mode -ne "passthrough" -and -not $isNoHost -and -not $isLost) {
+    if ($isKilled) {
+        $hl = if (Test-Path $hostLog) { Get-Content $hostLog } else { @() }
+        $hl | Select-String "stopped:|fail-after|^replayed|^errors|the game exited" | ForEach-Object { "  host: " + ($_.Line -replace '^[\d:.]+\s+', '') }
+        if ($mode -like '*-stuck') {
+            if (-not ($hl | Select-String "the game exited 2 s ago and the host is still here \(replaying, frame 30\): stuck; ending it \(code 261\)")) {
+                "FAIL  RenderHost.log doesn't say the stuck host ended itself"; $failures++
+            }
+        } else {
+            if (-not ($hl | Select-String "stopped: the game exited;")) { "FAIL  RenderHost.log doesn't say the game exited"; $failures++ }
+            if (-not ($hl | Select-String "^errors: 0 result mismatches")) { "FAIL  RenderHost.log has no summary (or errors)"; $failures++ }
+            if ($hl | Select-String "is still here") { "FAIL  the working host's watchdog fired"; $failures++ }
+        }
+    }
+    if ($mode -ne "passthrough" -and -not $isNoHost -and -not $isLost -and -not $isKilled) {
         # Texture and static buffer locks answered on the game side (milestone 4): proxytest leaves part of
         # a texture lock and of a buffer lock unwritten, which the proxy leaves out of the upload (its
         # read-backs check that the old contents stayed).

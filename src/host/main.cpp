@@ -20,6 +20,8 @@
 //     --fail-after <n> <how>  after n presents, fail as it might mid-game (tests milestone 5b): hang
 //                           (stop reading and replying), crash (an access violation) or device-lost
 //                           (as if its GPU device was lost)
+//     --exit-grace <s>      once the game is gone, how long the host may take to stop
+//                           before it ends itself (milestone 5c; default 10, 1-120)
 //
 //   RenderHost.exe --message <text>   only shows the proxy's message that the
 //                           host stopped mid-game (milestone 5b), then exits
@@ -29,10 +31,13 @@
 // lost it exits at once with ring::kHostExitDeviceLost, and if it crashes it
 // logs where, writes RenderHost.dmp next to its log and exits with the
 // exception's code, so the proxy can tell the player which it was.
+// Milestone 5c: if it's still there --exit-grace after the game has gone
+// (stuck), it ends itself with ring::kHostExitGameGone (watchGame).
 
 #include <windows.h>
 #include <d3d9.h>
 #include <dbghelp.h>
+#include <io.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -78,6 +83,42 @@ void log(const char* format, ...)
     va_end(args);
     std::fputc('\n', stdout);
     std::fflush(stdout);
+}
+
+// Milestone 5c: the host never outlives the game. The main loop sees the game
+// exit and stops, its summary in the log; this thread is for when it can't
+// (stuck in a D3D call, as on a GPU hang, or in its teardown). Once the game
+// is gone the main loop has the grace time to finish; then this thread says
+// where it was and ends the process (ring::kHostExitGameGone), so a stuck host
+// never keeps the GPU and the game's window. Its line goes straight to the log
+// file, not through the CRT's stdout, whose lock the stuck thread may hold.
+// (A job object that kills the host when the game's last handle closes would
+// kill it at every game exit too, before its summary.)
+std::atomic<const char*> g_stage{"starting"};
+std::atomic<unsigned long long> g_frames{0};
+struct Watch {
+    HANDLE game;
+    DWORD graceMs;
+};
+
+DWORD WINAPI watchGame(void* p)
+{
+    const Watch w = *static_cast<Watch*>(p);
+    WaitForSingleObject(w.game, INFINITE);
+    Sleep(w.graceMs);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char line[320];
+    const int n = snprintf(line, sizeof line,
+                           "%02u:%02u:%02u.%03u  the game exited %.0f s ago and the host is still here (%s, frame "
+                           "%llu): stuck; ending it (code %u)\n",
+                           t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, w.graceMs / 1000.0, g_stage.load(),
+                           g_frames.load(), ring::kHostExitGameGone);
+    DWORD written = 0;
+    const auto file = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stdout)));
+    if (file != INVALID_HANDLE_VALUE && n > 0) WriteFile(file, line, static_cast<DWORD>(n), &written, nullptr);
+    TerminateProcess(GetCurrentProcess(), ring::kHostExitGameGone);
+    return 0;
 }
 
 LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
@@ -180,6 +221,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     std::wstring d3d9Path = L"d3d9.dll", logPath = L"RenderHost.log";
     bool show = false, present = false, hangAtStart = false;
     unsigned long long quitAfter = 0, failAfter = 0;
+    DWORD exitGraceMs = 10000;
     std::wstring failHow;
     std::map<unsigned long long, std::wstring> dumps;
     std::wstring bad;
@@ -191,6 +233,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         else if (!wcscmp(argv[i], L"--present")) present = true;
         else if (!wcscmp(argv[i], L"--quit-after") && i + 1 < argc) quitAfter = _wtoi64(argv[++i]);
         else if (!wcscmp(argv[i], L"--hang-at-start")) hangAtStart = true;
+        else if (!wcscmp(argv[i], L"--exit-grace") && i + 1 < argc)
+            exitGraceMs = static_cast<DWORD>(std::clamp(_wtoi(argv[++i]), 1, 120)) * 1000;
         else if (!wcscmp(argv[i], L"--fail-after") && i + 2 < argc) {
             failAfter = _wtoi64(argv[++i]);
             failHow = argv[++i];
@@ -215,6 +259,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         return *mapping ? static_cast<ring::Header*>(MapViewOfFile(*mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)) : nullptr;
     };
     HANDLE gameProcess = game ? OpenProcess(SYNCHRONIZE, FALSE, game) : nullptr;
+    static Watch watch;
+    watch = {gameProcess, exitGraceMs};
+    if (gameProcess) {
+        if (HANDLE t = CreateThread(nullptr, 64 * 1024, watchGame, &watch, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr))
+            CloseHandle(t);
+        else
+            log("can't start the thread that watches the game (error %lu)", GetLastError());
+    }
     HANDLE mapping = nullptr, replyMapping = nullptr;
     ring::Header* rh = openRing(L"ring", &mapping);
     ring::Header* replies = openRing(L"reply", &replyMapping);
@@ -318,6 +370,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     replay::setup(d3d, window, !show || present, present);
     replay::limitRate(present);  // the game's fullscreen refresh rate, without exclusive mode
     rh->reader.store(static_cast<uint32_t>(ring::Reader::Ready), std::memory_order_release);
+    g_stage = "replaying";
 
     // Read and replay.
     std::vector<uint8_t> buf;  // bytes read and not yet replayed: [start, buf.size())
@@ -383,6 +436,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
             start += total;
             if (replay::isPresent(op)) {
                 ++frames;
+                g_frames.store(frames, std::memory_order_relaxed);
                 ++reportFrames;
                 HRESULT cooperative = D3D_OK;
                 if (deviceLost(replay::lastOutcome().hr, &cooperative)) {
@@ -440,6 +494,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
             pump();
         }
     }
+    g_stage = "finishing: the summary and the devices' release";
     const double total = seconds(now() - t0);
     log("stopped: %s; %.1f s, busy %.1f s replaying, %llu replies sent", why, total, busy, repliesSent);
 

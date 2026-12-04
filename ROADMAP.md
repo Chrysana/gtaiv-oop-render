@@ -978,6 +978,23 @@ Steps, roughly in order of what a public release needs:
       last handle closes, so a game crash or Task Manager kill can't leave
       a `RenderHost.exe` behind holding the GPU. In game: end `GTAIV.exe`
       from Task Manager and check the host is gone, and its log says why.
+
+      **Built (2026-12-04), bench-tested; in game next (run 27).** Not a
+      job object after all: one that kills the host when the game's last
+      handle closes would kill it at every game exit, normal ones too,
+      before it writes its summary. The host already stops when the game
+      exits (its main loop checks the game's process); what was missing is
+      a host that can't, stuck in a D3D call (a GPU hang) or its teardown.
+      So a thread of the host's (`watchGame`) waits on the game's process
+      and, if the host is still there `--exit-grace` seconds later (default
+      10), logs where it was (`starting`, `replaying` and the frame,
+      `finishing`) straight to the log file and ends the process with exit
+      code 261. Bench: `host-nodxvk-gamekilled` (proxytest ended from
+      outside: the host goes in 0.2 s with its summary) and
+      `-gamekilled-stuck` (the host hung: it goes after its 2 s grace, code
+      261, the reason logged). In game: end `GTAIV.exe` with the host
+      working, and with it hung (`-HostHangSeconds 120` so the proxy
+      doesn't end it first).
 - [ ] **5d. Fullscreen, focus and Windows events, tested.** With
       `-NoGameDxvk`, and FusionFix set to fullscreen rather than borderless
       (as the plain game runs, and the Nvidia tester's package):

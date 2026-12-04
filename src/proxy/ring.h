@@ -37,8 +37,9 @@ constexpr uint32_t kVersion = 3;  // 2: the reply ring; 3: the writer's build (s
 constexpr uint64_t kReplyCapacity = 1 << 20;
 
 // RenderHost's exit codes: its replay error count (0-255; 255 also when it
-// can't start), a crash's exception code, or this one:
+// can't start), a crash's exception code, or one of these:
 constexpr uint32_t kHostExitDeviceLost = 260;  // its GPU device was lost (most likely a driver reset)
+constexpr uint32_t kHostExitGameGone = 261;    // the game was gone and the host stuck (milestone 5c)
 // The game's exit code when the proxy ends it because the render host stopped
 // mid-game with no DXVK in the game (milestone 5b, host.h).
 constexpr uint32_t kGameExitHostLost = 0x5B;
