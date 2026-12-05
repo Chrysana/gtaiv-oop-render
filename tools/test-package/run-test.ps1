@@ -3,8 +3,9 @@ The GTA IV render test: run by RUN-TEST.bat (or UNINSTALL.bat with -Uninstall).
 Windows PowerShell 5.1 or later. See README.txt next to the .bat files.
 
   1. Baseline: the game as it is, with AddrSpaceMon watching its memory.
-  2. The render host: our d3d9.dll in the game folder (with DXVK and
-     renderhost\), the game rendered by RenderHost.exe; AddrSpaceMon again.
+  2. The render host: our d3d9.dll in the game folder (with renderhost\, and
+     a DXVK only loaded if the host can't start), the game rendered by
+     RenderHost.exe with no DXVK in the game; AddrSpaceMon again.
   3. The logs and a short system summary go into a .zip on the Desktop, and
      the game folder is put back as it was.
 
@@ -50,6 +51,14 @@ function Wait-GameClosed {
     if (Get-Process GTAIV -ErrorAction SilentlyContinue) {
         Say "GTA IV is running. Please quit it; this waits until it has closed." Yellow
         while (Get-Process GTAIV -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }
+    }
+    # The render host finishes a moment after the game; if it stopped mid-game, its message
+    # ("GTA IV: the renderer stopped") stays open until OK. Its folder can't be removed until then.
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Process RenderHost -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    if (Get-Process RenderHost -ErrorAction SilentlyContinue) {
+        Say "A 'GTA IV: the renderer stopped' message may still be open: click its OK. This waits until it's closed." Yellow
+        while (Get-Process RenderHost -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }
     }
 }
 
@@ -164,6 +173,7 @@ try {
     Copy-Item (Join-Path $gameFiles "*") $GameDir -Recurse -Force
     Say "Installed the test files. Now the same again, about 5 minutes:"
     Say " - Start GTA IV and load your game. The first minute or two may stutter (DXVK builds its shaders)."
+    Say " - If a message says 'the renderer stopped', click OK: the game closes. That's a useful result too." Yellow
     Say " - Play normally (walk, drive), then quit to the desktop."
     Say " - If the screen stays black or frozen for over 30 seconds, close the game with Alt+F4 or Task Manager." Yellow
     Say "   That's a useful result too: this window carries on." Yellow
@@ -175,7 +185,7 @@ try {
         $p = Join-Path $GameDir $n
         if (Test-Path $p) { Copy-Item $p $results }
     }
-    foreach ($n in @("RenderHost.log", "RenderHost_d3d9.log")) {
+    foreach ($n in @("RenderHost.log", "RenderHost_d3d9.log", "RenderHost.dmp")) {
         $p = Join-Path $GameDir "renderhost\$n"
         if (Test-Path $p) { Copy-Item $p $results }
     }

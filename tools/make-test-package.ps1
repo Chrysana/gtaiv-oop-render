@@ -5,8 +5,9 @@ their PC, with the base game (no FusionFix or SISCO needed).
 
 .DESCRIPTION
 The package (tools\test-package\README.txt is what the tester reads) has the
-proxy as d3d9.dll (the game loads it itself), the game-side DXVK 3.1.1 x86 as
-dxvk_d3d9.dll, D3D9Proxy.ini (loopback, Host=present, GameDraws=0), and
+proxy as d3d9.dll (the game loads it itself), DXVK 3.1.1 x86 as dxvk_d3d9.dll
+(only loaded if the render host can't start, milestone 5a), D3D9Proxy.ini
+(loopback, Host=present, GameDraws=0, GameDxvk=0: no DXVK in the game), and
 renderhost\ with RenderHost.exe, DXVK 3.1.1 x64 and dxvk.conf, plus
 AddrSpaceMon.exe. Its RUN-TEST.bat runs a baseline session and a render host
 session with AddrSpaceMon watching, then zips the logs onto the Desktop and
@@ -93,7 +94,9 @@ Copy-Item $game $st -Recurse
 Copy-Item $built.Test $st
 $saved = @{}
 foreach ($v in "D3D9PROXY_MODE", "D3D9PROXY_HOST", "D3D9PROXY_HOST_PATH", "D3D9PROXY_HOST_ARGS", "D3D9PROXY_HOST_REPLIES",
-               "D3D9PROXY_GAME_DRAWS", "D3D9PROXY_VERIFY", "D3D9PROXY_CAPTURE", "D3D9PROXY_INTEROP", "DXVK_CONFIG_FILE") {
+               "D3D9PROXY_GAME_DRAWS", "D3D9PROXY_GAME_DXVK", "D3D9PROXY_HOST_ANSWERS", "D3D9PROXY_HOST_LOST_MESSAGE",
+               "D3D9PROXY_HOST_HANG_SECONDS", "D3D9PROXY_HOST_START_SECONDS", "D3D9PROXY_TEST_NO_HOST",
+               "D3D9PROXY_VERIFY", "D3D9PROXY_CAPTURE", "D3D9PROXY_INTEROP", "DXVK_CONFIG_FILE") {
     $saved[$v] = [Environment]::GetEnvironmentVariable($v)
     [Environment]::SetEnvironmentVariable($v, $null)
 }
@@ -119,9 +122,10 @@ try {
         Start-Sleep -Milliseconds 250
     }
     $checks = @(
-        @{ Ok = [bool]($log | Select-String "real D3D9: .*dxvk_d3d9\.dll"); What = "the proxy loaded the package's DXVK" },
         @{ Ok = [bool]($log | Select-String "host: present configured"); What = "D3D9Proxy.ini: Host=present" },
-        @{ Ok = [bool]($log | Select-String "no-draw: the game's DXVK skips draws"); What = "D3D9Proxy.ini: GameDraws=0" },
+        @{ Ok = [bool]($log | Select-String "GameDxvk=0: the game's DXVK isn't loaded"); What = "D3D9Proxy.ini: GameDxvk=0 taken up" },
+        @{ Ok = [bool]($log | Select-String "real D3D9: none \(GameDxvk=0\)"); What = "no DXVK loaded in the game" },
+        @{ Ok = [bool]($log | Select-String "present: no DXVK in the game: the render host makes the device"); What = "the device made by the host" },
         @{ Ok = [bool]($log | Select-String "present: the game asked for fullscreen .*borderless"); What = "fullscreen shown borderless" },
         @{ Ok = [bool]($log | Select-String "IDirect3D9 answers from the host: \d+ checked, 0 differ"); What = "IDirect3D9 answers the same" },
         @{ Ok = -not ($log | Select-String "mismatch:|loopback error"); What = "no mismatches in the proxy's log" },

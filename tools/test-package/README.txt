@@ -33,6 +33,9 @@ If something goes wrong
 - Black screen, or frozen for more than 30 seconds in step 2: close the game
   (Alt+F4, or end GTAIV.exe in Task Manager). The test window carries on and
   still collects the logs; that result is useful too.
+- A message "GTA IV: the renderer stopped" in step 2: click OK. The game
+  closes (progress since your last save is lost), and the test window
+  carries on. That's a useful result too.
 - "Can't write to the game folder": right-click RUN-TEST.bat and choose
   "Run as administrator".
 - If Windows asks whether to run the .bat file ("Windows protected your
@@ -62,7 +65,8 @@ RUN-TEST.bat, UNINSTALL.bat       start the test / undo it
 files\run-test.ps1               the script they run (plain text, readable)
 files\AddrSpaceMon.exe           watches the game's memory from outside (read-only)
 files\game\d3d9.dll              the test: passes the game's graphics on
-files\game\dxvk_d3d9.dll         DXVK 3.1.1, 32-bit (see DXVK-LICENSE.txt)
+files\game\dxvk_d3d9.dll         DXVK 3.1.1, 32-bit (see DXVK-LICENSE.txt); only
+                                 used if RenderHost.exe can't start
 files\game\D3D9Proxy.ini         the test's settings
 files\game\renderhost\           RenderHost.exe (draws the frames), DXVK 3.1.1
                                  64-bit as d3d9.dll, and its dxvk.conf
