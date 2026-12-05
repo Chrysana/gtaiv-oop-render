@@ -622,6 +622,51 @@ several times.**
   waited 0.25–1.6 ms a frame. Round trips: `Present` median ~2 ms.
 - **Host:** 0 errors over 48,690 frames in 679 s; 0 reply mismatches.
 
+## Nvidia run 1 (package dc478d0): done, 2026-12-04
+
+The first results from the Nvidia PC (`captures\runs\nvidia-1`, the
+results .zip as sent). The PC: i9-12900K (16 cores, 24 threads), 32 GB, RTX
+4070 Ti SUPER (driver 32.0.16.2124), two 1920x1080 monitors at 165 Hz,
+Windows 11 build 26300, the plain Steam game (no FusionFix, no mods).
+- **The render host session worked:** 5.5 minutes with no DXVK in the game
+  (`GameDxvk=0: the game's DXVK isn't loaded`, `real D3D9: none`). The game
+  asked for fullscreen at 1920x1080, 165 Hz, and got the borderless window;
+  the host kept to 165 Hz (`frame rate: kept to 165 Hz`). **35,378 frames,
+  0 errors**, and 165 fps in most intervals once in the city (the plain game
+  has no frame cap, so the host's pacing at the refresh rate set it). The
+  host was busy 15–53% per interval. It stopped with `the game exited` and
+  its summary.
+- **5 Resets, all D3D_OK:** at the start, at 22:30:31 and 22:31:08 (in the
+  menus; the second after 31 s at 1.6 fps, probably the game in the
+  background: in fullscreen GTA IV Resets on its own when it gets focus
+  back, which run 28 will show here too), and two at 22:32:52 and
+  22:33:00, around a reload (the wrappers fell from 22,595 to 3,700).
+- **No memory readings:** AddrSpaceMon got `cannot open the process: error
+  5` (access denied) in both sessions, gave up, and with `--once` that
+  ended its watch. On this PC it opens the game fine, so there the game
+  most likely runs as administrator. Fixed in bd7ed3e (below).
+- **The plain game crashed in step 1,** 0.1 s after it started (WER:
+  `c0000005`, a DEP violation in code of no module, from ntdll), before any
+  of the test's files were in. No second launch was seen. So there's no
+  baseline either. Whether the plain game starts at all on that PC is a
+  question for the tester.
+- **Windows' leak detector** (`RADAR_PRE_LEAK_64`) noted RenderHost.exe at
+  22:31:29, while the city was loading: a report on fast-growing memory,
+  not a crash. The host's own memory isn't logged anywhere yet; worth
+  adding to its 10-second report line.
+- No `notes.txt`: the tester left the last question blank.
+
+**The fix, package bd7ed3e** (`GTAIV-render-test-bd7ed3e.zip`, self-test
+passed): AddrSpaceMon keeps trying to open the game every second while that
+process runs, and after 10 s of access denied says the game probably runs as
+administrator; with `--once` a run counts only once it was watched for 20
+s, so a game that exits before it can be opened, or crashes sooner, is
+followed by waiting for the next launch. `RUN-TEST.bat` asks for
+administrator rights first (once; if declined the test runs anyway), and
+`system.txt` says whether it ran so. Tested here against PING.EXE (a 2 s
+run not counted, a 25 s one counted) and services.exe (refused: the
+retries and the hint).
+
 ## Next: the test package on an Nvidia PC
 
 `.\tools\make-test-package.ps1` makes `build\package\GTAIV-render-test-<commit>.zip`
