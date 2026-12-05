@@ -15,9 +15,13 @@ What to do
 
 1. Unzip this folder anywhere (the Desktop is fine).
 2. Make sure GTA IV is closed.
-3. Double-click RUN-TEST.bat and follow what the window says:
+3. Double-click RUN-TEST.bat. Windows asks whether to let it make changes:
+   click Yes (the memory watcher needs it to read the game's memory). The
+   test continues in a new window; follow what it says:
    - Step 1: start GTA IV from Steam, load your game, play about 5 minutes
-     (walk, drive, look around), quit to the desktop.
+     (walk, drive, look around), quit to the desktop. If the game crashes
+     or closes at once, just start it again: the window waits for a game
+     that keeps running.
    - Step 2: the window installs the test files. Do the same again. The
      first minute may stutter while shaders are built.
    - Answer the last question (anything that looked or felt different).
@@ -36,8 +40,9 @@ If something goes wrong
 - A message "GTA IV: the renderer stopped" in step 2: click OK. The game
   closes (progress since your last save is lost), and the test window
   carries on. That's a useful result too.
-- "Can't write to the game folder": right-click RUN-TEST.bat and choose
-  "Run as administrator".
+- "Can't write to the game folder", or the window says the game's memory
+  can't be read: close it, right-click RUN-TEST.bat and choose "Run as
+  administrator".
 - If Windows asks whether to run the .bat file ("Windows protected your
   PC"), click "More info", then "Run anyway". Some antivirus programs may
   also be wary of the test's d3d9.dll; it's only loaded by GTA IV itself.

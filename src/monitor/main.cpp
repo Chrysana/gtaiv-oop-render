@@ -14,6 +14,8 @@
 //
 //   AddrSpaceMon.exe [--interval <seconds>] [--csv <path>] [--once]
 //     --once   exit after the game exits, instead of waiting for the next launch
+//              (a run counts once it was watched for 20 s; one that couldn't be
+//              opened, or crashed sooner, is followed by waiting for the next)
 
 #include <windows.h>
 #include <psapi.h>
@@ -307,16 +309,67 @@ void writeCsv(FILE* f, DWORD pid, const Sample& s)
     fflush(f);
 }
 
-// Watches one run of the game until it exits.
-void watch(DWORD pid, const Options& opt, FILE* csv)
+bool elevated()
 {
-    HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid);
-    if (!proc) {
-        printf("%s cannot open the process (pid %lu): error %lu\n", clock().c_str(), pid, GetLastError());
+    HANDLE token = nullptr;
+    TOKEN_ELEVATION e{};
+    DWORD size = 0;
+    const bool ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) &&
+                    GetTokenInformation(token, TokenElevation, &e, sizeof e, &size);
+    if (token) CloseHandle(token);
+    return ok && e.TokenIsElevated;
+}
+
+// Opens the game to read its memory, trying again every second while that
+// process is there: it may refuse at first (a launcher still setting it up),
+// or for good if it runs as administrator and this doesn't (error 5; a test
+// package's tester did). Null if it exits first.
+HANDLE openGame(DWORD pid, const std::wstring& exe)
+{
+    HANDLE alive = OpenProcess(SYNCHRONIZE, FALSE, pid);  // allowed even when reading isn't, as a rule
+    DWORD lastError = 0;
+    bool hinted = false;
+    for (int tries = 0;; ++tries) {
+        if (HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid)) {
+            if (tries) printf("%s opened the process (pid %lu) after %d s\n", clock().c_str(), pid, tries);
+            fflush(stdout);
+            if (alive) CloseHandle(alive);
+            return proc;
+        }
+        const DWORD error = GetLastError();
+        if (error != lastError) {
+            printf("%s cannot open the process (pid %lu): error %lu; trying again while it runs\n", clock().c_str(),
+                   pid, error);
+            lastError = error;
+        }
+        if (error == ERROR_ACCESS_DENIED && tries >= 10 && !hinted && !elevated()) {
+            printf("%s !! still refused: the game probably runs as administrator and this doesn't. Run this as "
+                   "administrator to watch it\n",
+                   clock().c_str());
+            hinted = true;
+        }
         fflush(stdout);
-        Sleep(opt.intervalSec * 1000);
-        return;
+        bool gone;
+        if (alive) {
+            gone = WaitForSingleObject(alive, 1000) != WAIT_TIMEOUT;
+        } else {
+            Sleep(1000);
+            gone = findGame(exe) != pid;
+        }
+        if (gone) {
+            printf("%s the process (pid %lu) exited before it could be watched\n", clock().c_str(), pid);
+            fflush(stdout);
+            if (alive) CloseHandle(alive);
+            return nullptr;
+        }
     }
+}
+
+// Watches one run of the game until it exits. False if it never could.
+bool watch(DWORD pid, const Options& opt, FILE* csv)
+{
+    HANDLE proc = openGame(pid, opt.process);
+    if (!proc) return false;
     const uint64_t top = userTop(proc);
     const std::string exe = narrow(opt.process);
     printf("%s watching %s (pid %lu), every %d s, %s address space\n", clock().c_str(), exe.c_str(), pid,
@@ -375,6 +428,14 @@ void watch(DWORD pid, const Options& opt, FILE* csv)
     if (table) UnmapViewOfFile(table);
     if (section) CloseHandle(section);
     CloseHandle(proc);
+    const double lasted = (GetTickCount64() - start) / 1000.0;
+    if (lasted < 20) {
+        printf("%s (it ran for under 20 s, so it doesn't count as the session: waiting for the next launch)\n",
+               clock().c_str());
+        fflush(stdout);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -407,8 +468,9 @@ int wmain(int argc, wchar_t** argv)
 
     for (;;) {
         if (const DWORD pid = findGame(opt.process)) {
-            watch(pid, opt, csv);
-            if (opt.once) break;
+            // --once: the run that was watched; a process that exited before
+            // it could be opened (a launcher's first try, say) doesn't count.
+            if (watch(pid, opt, csv) && opt.once) break;
             printf("%s waiting for %s to start again\n", clock().c_str(), exe.c_str());
             fflush(stdout);
         }

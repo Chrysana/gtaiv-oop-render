@@ -96,6 +96,7 @@ function Clear-Names([string]$dir) {
 function Watch-Game([string]$name, [string]$results) {
     Say "Waiting for GTA IV to start (start it from Steam now). This window shows its memory every 2 seconds." Yellow
     Say "When you've finished playing, quit the game normally; this window carries on by itself." Yellow
+    Say "If the game crashes or closes within seconds, just start it again: this waits for one that keeps running." Yellow
     & $monitor --once --interval 2 --csv (Join-Path $results "$name.csv") |
         Tee-Object -FilePath (Join-Path $results "$name-monitor.txt")
 }
@@ -158,6 +159,9 @@ New-Item -ItemType Directory -Force $results | Out-Null
 $started = Get-Date
 try {
     Get-SystemSummary $GameDir | Set-Content (Join-Path $results "system.txt") -Encoding utf8
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    "Test window: $(if ($admin) { 'as administrator' } else { 'not as administrator' })" | Add-Content (Join-Path $results "system.txt")
     $moved = Clear-Names $GameDir
     if ($moved) { "Moved aside for the test (put back at the end): $($moved -join ', ')" | Add-Content (Join-Path $results "system.txt") }
     $settings = Join-Path $env:LOCALAPPDATA "Rockstar Games\GTA IV\Settings\SETTINGS.CFG"
