@@ -626,11 +626,19 @@ several times.**
 
 `.\tools\make-test-package.ps1` makes `build\package\GTAIV-render-test-<commit>.zip`
 (fbe79cc went out first; 8654031, built 2026-12-01, adds lock staging, the
-kept copies and the device queries: check which one the results came from);
-the tester runs `RUN-TEST.bat` and sends back the results .zip. It's the
-plain Steam game there, so it's also the first run of: the proxy loaded as
-`d3d9.dll` by the game itself, the game without FusionFix's changes, and
-fullscreen shown borderless. What to look for in the results:
+kept copies and the device queries; **dc478d0, built 2026-12-04, is the
+current one: no DXVK in the game (`GameDxvk=0`)**, with 5a's fallback to
+the package's `dxvk_d3d9.dll` and 5b's message, and `run-test.ps1` waits
+for `RenderHost.exe` too and collects `RenderHost.dmp`. Check `build.txt`
+in the results for which one ran). The tester runs `RUN-TEST.bat` and sends
+back the results .zip. It's the plain Steam game there, so it's also the
+first run of: the proxy loaded as `d3d9.dll` by the game itself, the game
+without FusionFix's changes, and fullscreen shown borderless. What to look
+for in the results (dc478d0: `GameDxvk=0: the game's DXVK isn't loaded`
+and `real D3D9: none`, or 5a's reason if it fell back; then
+`1-baseline-monitor.txt` against `2-render-host-monitor.txt` is native D3D9
+against no D3D9 driver in the game at all, the address space milestone 4
+freed, on Nvidia):
 - the same as run 14 in `D3D9Proxy.log` and `RenderHost.log` (IDirect3D9
   answers, reply mismatches, host errors), now on Nvidia's driver, with
   DXVK's `hideNvidiaGpu` in effect on both sides;
